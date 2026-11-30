@@ -1,5 +1,5 @@
 {
-  "verified_date": "2026-11-22",
+  "verified_date": "2026-11-30",
   "policy": {
     "verified_date": "2026-10-30",
     "primary_fallback": "Requesty",
@@ -11,7 +11,8 @@
     "Frozen benchmark-comparison rates and explicit fallbacks; review sources before updating this snapshot.",
     "Applied when writing config_prices.js so a catalog refresh does not discard the benchmark pricing policy.",
     "2026-11-05: added Luna and Haiku pricing; historical Qwen3.6 Plus free routes use the current paid OpenRouter reference price at user request. Other frozen entries retain their individual verification dates.",
-    "2026-11-22: added Kimi K3.1 Pro Requesty reference pricing, including cached input, for e-infra and the Requesty publisher route. Other frozen entries retain their individual verification dates."
+    "2026-11-22: added Kimi K3.1 Pro Requesty reference pricing, including cached input, for e-infra and the Requesty publisher route. Other frozen entries retain their individual verification dates.",
+    "2026-11-30: added UFAL Inkling 2 Small Requesty reference rates and OpenRouter Gemini 4 Neon endpoint rates, including Flex and cached input. Other reviewed entries retain their verification dates."
   ],
   "providers": {
     "e-infra": {
@@ -1107,6 +1108,39 @@
         "qwen36": {
           "pricing_ref": "qwen3.6",
           "alias_kind": "verified_benchmark_alias"
+        },
+        "MAC1.Inkling-2-Small-oQ4e": {
+          "service_tiers": {
+            "standard": {
+              "input_usd_per_mtokens": 0.3,
+              "cached_input_usd_per_mtokens": 0.06,
+              "output_usd_per_mtokens": 1.0,
+              "reference_note": "Requesty nebius/inkling-2-small standard reference rates; not actual UFAL hosting charges. Quantization and hosting differ; token rates exclude gateway fees, taxes and cache writes/storage."
+            }
+          },
+          "sources": [
+            {
+              "label": "Requesty Inkling 2 Small endpoint pricing",
+              "url": "https://www.requesty.ai/models/nebius/inkling-2-small",
+              "model_id": "nebius/inkling-2-small",
+              "checked_at": "2026-11-30",
+              "requested_tier": "standard",
+              "quoted_tier": "standard"
+            }
+          ],
+          "notes": [
+            "Benchmark reference for MAC1.Inkling-2-Small-oQ4e using the same Inkling 2 Small family. The reference does not identify the actual hosting provider or quantization."
+          ],
+          "pricing_basis": "reference",
+          "verified_at": "2026-11-30"
+        },
+        "mac1inkling2smalloq4e": {
+          "pricing_ref": "MAC1.Inkling-2-Small-oQ4e",
+          "alias_kind": "legacy_slug"
+        },
+        "inkling-2-small": {
+          "pricing_ref": "MAC1.Inkling-2-Small-oQ4e",
+          "alias_kind": "reviewed_alias"
         }
       }
     },
@@ -1736,6 +1770,49 @@
         },
         "qwen36": {
           "pricing_ref": "qwen/qwen3.6-plus",
+          "alias_kind": "legacy_slug"
+        },
+        "google/gemini-4-neon": {
+          "service_tiers": {
+            "standard": {
+              "input_usd_per_mtokens": 3.0,
+              "cached_input_usd_per_mtokens": 0.15,
+              "output_usd_per_mtokens": 15.0
+            },
+            "flex": {
+              "input_usd_per_mtokens": 1.5,
+              "cached_input_usd_per_mtokens": 0.075,
+              "output_usd_per_mtokens": 7.5
+            },
+            "priority": {
+              "input_usd_per_mtokens": 5.4,
+              "cached_input_usd_per_mtokens": 0.27,
+              "output_usd_per_mtokens": 27.0
+            }
+          },
+          "sources": [
+            {
+              "label": "OpenRouter Gemini 4 Neon endpoint pricing",
+              "url": "https://openrouter.ai/api/v1/models/google/gemini-4-neon/endpoints",
+              "checked_at": "2026-11-30"
+            }
+          ],
+          "notes": [
+            "Published endpoint token rates for standard, Flex and Priority; fees, taxes and cache writes/storage are excluded."
+          ],
+          "pricing_basis": "current_provider_rates",
+          "verified_at": "2026-11-30"
+        },
+        "gemini-4-neon": {
+          "pricing_ref": "google/gemini-4-neon",
+          "alias_kind": "reviewed_alias"
+        },
+        "googlegemini4neon": {
+          "pricing_ref": "google/gemini-4-neon",
+          "alias_kind": "legacy_slug"
+        },
+        "gemini4neon": {
+          "pricing_ref": "google/gemini-4-neon",
           "alias_kind": "legacy_slug"
         }
       }
