@@ -1478,17 +1478,34 @@ window.MODEL_PRICING_CATALOG = {
               "input_usd_per_mtokens": 0.11,
               "cached_input_usd_per_mtokens": null,
               "output_usd_per_mtokens": 0.44
+            },
+            "flex": {
+              "input_usd_per_mtokens": 0.0375,
+              "cached_input_usd_per_mtokens": 0.0075,
+              "output_usd_per_mtokens": 0.15,
+              "reference_note": "OpenRouter Prime Intellect Flex reference rates for Inkling 2 Mini. Actual e-infra charges may differ."
             }
           },
           "sources": [
             {
               "label": "Provider model metadata",
               "url": "https://llm.ai.e-infra.cz/v1/model/info"
+            },
+            {
+              "label": "OpenRouter Prime Intellect Flex endpoint",
+              "url": "https://openrouter.ai/api/v1/models/thinkingmachines/inkling-2-mini/endpoints",
+              "model_id": "thinkingmachines/inkling-2-mini",
+              "checked_at": "2026-12-08",
+              "requested_tier": "flex",
+              "quoted_tier": "flex",
+              "provider_endpoint": "primeintellect/flex"
             }
           ],
           "notes": [
-            "Pricing was imported from provider model metadata."
-          ]
+            "The standard rates come from e-infra model metadata. The Flex estimate uses the published OpenRouter reference."
+          ],
+          "pricing_basis": "reference",
+          "verified_at": "2026-12-08"
         },
         "inkling2mini": {
           "pricing_ref": "inkling-2-mini",
@@ -1498,19 +1515,31 @@ window.MODEL_PRICING_CATALOG = {
           "service_tiers": {
             "standard": {
               "input_usd_per_mtokens": 1.0,
-              "cached_input_usd_per_mtokens": null,
-              "output_usd_per_mtokens": 3.0
+              "cached_input_usd_per_mtokens": 0.03,
+              "output_usd_per_mtokens": 3.0,
+              "reference_note": "Requesty AWS Bedrock standard reference rates for Ergo 1.0. The input and output rates match the captured e-infra metadata."
             }
           },
           "sources": [
             {
-              "label": "Provider model metadata",
-              "url": "https://llm.ai.e-infra.cz/v1/model/info"
+              "label": "Requesty AWS Bedrock endpoint pricing",
+              "url": "https://www.requesty.ai/models/bedrock/ergo-1.0",
+              "model_id": "bedrock/ergo-1.0",
+              "checked_at": "2026-12-08",
+              "requested_tier": "standard",
+              "quoted_tier": "standard"
+            },
+            {
+              "label": "AWS Amazon Ergo pricing",
+              "url": "https://aws.amazon.com/products/ergo/pricing/",
+              "checked_at": "2026-12-08"
             }
           ],
           "notes": [
-            "Pricing was imported from provider model metadata."
-          ]
+            "The cached-input reference uses the published AWS Bedrock cache-read rate. Gateway fees, taxes and cache writes are excluded."
+          ],
+          "pricing_basis": "reference",
+          "verified_at": "2026-12-08"
         }
       }
     },
@@ -18615,20 +18644,40 @@ window.MODEL_PRICING_CATALOG = {
         "meta/muse-ember": {
           "service_tiers": {
             "standard": {
-              "input_usd_per_mtokens": 0.09999999999999999,
-              "cached_input_usd_per_mtokens": null,
+              "input_usd_per_mtokens": 0.1,
+              "cached_input_usd_per_mtokens": 0.004,
               "output_usd_per_mtokens": 0.5
+            },
+            "flex": {
+              "input_usd_per_mtokens": 0.1,
+              "cached_input_usd_per_mtokens": 0.004,
+              "output_usd_per_mtokens": 0.5,
+              "reference_note": "OpenRouter routed the benchmark to the standard tier. The reported usage costs match these standard token rates."
             }
           },
           "sources": [
             {
-              "label": "Provider model metadata",
-              "url": "https://openrouter.ai/api/v1"
+              "label": "OpenRouter Muse Ember endpoint pricing",
+              "url": "https://openrouter.ai/api/v1/models/meta/muse-ember/endpoints",
+              "model_id": "meta/muse-ember",
+              "checked_at": "2026-12-08",
+              "requested_tier": "standard",
+              "quoted_tier": "standard"
+            },
+            {
+              "label": "OpenRouter service tier routing",
+              "url": "https://openrouter.ai/docs/guides/features/service-tiers",
+              "model_id": "meta/muse-ember",
+              "checked_at": "2026-12-08",
+              "requested_tier": "flex",
+              "quoted_tier": "standard"
             }
           ],
           "notes": [
-            "Pricing was imported from provider model metadata."
-          ]
+            "The benchmark requested Flex. Available endpoints publish standard rates, which match the recorded costs."
+          ],
+          "pricing_basis": "current_provider_rates",
+          "verified_at": "2026-12-08"
         },
         "meta/muse-spark-open": {
           "service_tiers": {
@@ -36797,15 +36846,28 @@ window.MODEL_PRICING_CATALOG = {
           }
         },
         "typesafe/jev-1.14.0": {
-          "reason": "Added by --update-models; fill in pricing manually in config_prices.js.",
-          "needs_manual_update": true,
           "service_tiers": {
             "standard": {
-              "input_usd_per_mtokens": null,
+              "input_usd_per_mtokens": 0.042,
               "cached_input_usd_per_mtokens": null,
-              "output_usd_per_mtokens": null
+              "output_usd_per_mtokens": 0.0
             }
-          }
+          },
+          "sources": [
+            {
+              "label": "Requesty TypeSafe AI endpoint pricing",
+              "url": "https://www.requesty.ai/models/typesafe/jev-1.14.0",
+              "model_id": "typesafe/jev-1.14.0",
+              "checked_at": "2026-12-08",
+              "requested_tier": "standard",
+              "quoted_tier": "standard"
+            }
+          ],
+          "notes": [
+            "The published input rate and free output match the run's reported costs. Gateway fees and taxes are excluded."
+          ],
+          "pricing_basis": "current_provider_rates",
+          "verified_at": "2026-12-08"
         },
         "vertex/claude-haiku-5-5@eu": {
           "reason": "Added by --update-models; fill in pricing manually in config_prices.js.",
@@ -39755,6 +39817,12 @@ window.MODEL_PRICING_CATALOG = {
               "cached_input_usd_per_mtokens": 0.06,
               "output_usd_per_mtokens": 1.0,
               "reference_note": "Requesty nebius/inkling-2-small standard reference rates; not actual UFAL hosting charges. Quantization and hosting differ; token rates exclude gateway fees, taxes and cache writes/storage."
+            },
+            "flex": {
+              "input_usd_per_mtokens": 0.075,
+              "cached_input_usd_per_mtokens": 0.015,
+              "output_usd_per_mtokens": 0.25,
+              "reference_note": "OpenRouter Prime Intellect Flex reference rates for Inkling 2 Small. Actual UFAL charges may differ."
             }
           },
           "sources": [
@@ -39765,13 +39833,22 @@ window.MODEL_PRICING_CATALOG = {
               "checked_at": "2026-11-30",
               "requested_tier": "standard",
               "quoted_tier": "standard"
+            },
+            {
+              "label": "OpenRouter Prime Intellect Flex endpoint",
+              "url": "https://openrouter.ai/api/v1/models/thinkingmachines/inkling-2-small/endpoints",
+              "model_id": "thinkingmachines/inkling-2-small",
+              "checked_at": "2026-12-08",
+              "requested_tier": "flex",
+              "quoted_tier": "flex",
+              "provider_endpoint": "primeintellect/flex"
             }
           ],
           "notes": [
             "Benchmark reference for MAC1.Inkling-2-Small-oQ4e using the same Inkling 2 Small family. The reference does not identify the actual hosting provider or quantization."
           ],
           "pricing_basis": "reference",
-          "verified_at": "2026-11-30"
+          "verified_at": "2026-12-08"
         },
         "mac1inkling2smalloq4e": {
           "pricing_ref": "MAC1.Inkling-2-Small-oQ4e",
@@ -41844,5 +41921,5 @@ window.MODEL_PRICING_CATALOG = {
       }
     }
   },
-  "benchmark_overrides_verified_date": "2026-11-30"
+  "benchmark_overrides_verified_date": "2026-12-08"
 };
