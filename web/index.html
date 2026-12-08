@@ -227,23 +227,20 @@
 
       <section class="grid">
         <article class="card card-wide">
-          <div class="leaderboard-head">
-            <h3>Leaderboard &amp; Agreement</h3>
-            <div class="leaderboard-controls">
-              <label class="field leaderboard-metric-field">
-                <span>Main Metric</span>
-                <select id="sortSelect">
-                  <option value="accuracy">Accuracy</option>
-                  <option value="cohen_kappa">Cohen's Kappa</option>
-                  <option value="macro_f1">Macro F1</option>
-                  <option value="macro_precision">Macro Precision</option>
-                  <option value="macro_recall">Macro Recall</option>
-                  <option value="calibration_ece">Calibration ECE</option>
-                </select>
-              </label>
-              <div id="leaderboardGroupSwitch" class="leaderboard-group-switch"></div>
-              <div id="leaderboardChartToggle" class="leaderboard-chart-toggle"></div>
-            </div>
+          <div class="leaderboard-controls">
+            <label class="field leaderboard-metric-field">
+              <span>Main Metric</span>
+              <select id="sortSelect">
+                <option value="accuracy">Accuracy</option>
+                <option value="cohen_kappa">Cohen's Kappa</option>
+                <option value="macro_f1">Macro F1</option>
+                <option value="macro_precision">Macro Precision</option>
+                <option value="macro_recall">Macro Recall</option>
+                <option value="calibration_ece">Calibration ECE</option>
+              </select>
+            </label>
+            <div id="leaderboardGroupSwitch" class="leaderboard-group-switch"></div>
+            <div id="leaderboardChartToggle" class="leaderboard-chart-toggle"></div>
           </div>
           <div id="leaderboardTabs" class="leaderboard-tabs"></div>
           <div id="leaderboardChart" class="chart"></div>

@@ -353,9 +353,10 @@ function customLabelConnector(pointX, pointY, rect) {
 function renderCustomLeaderboardScatter(container, rows, metric, onSelect, seriesStyles, linkSeries) {
   const numeric = rows.filter((row) => row.cost !== null);
   if (!numeric.length) return;
-  const labels = [];
   const toolbar = document.createElement("div");
   toolbar.className = "custom-chart-toolbar";
+  const labelControls = document.createElement("div");
+  labelControls.className = "time-series-controls";
   const toolbarLabel = document.createElement("span");
   toolbarLabel.className = "custom-chart-toolbar-label";
   toolbarLabel.textContent = "Point labels";
@@ -369,66 +370,162 @@ function renderCustomLeaderboardScatter(container, rows, metric, onSelect, serie
     updateLabels();
     persistUiState();
   });
-  toolbar.append(toolbarLabel, namesToggle);
+  const zoomButton = createTimeSeriesResetButton("Auto Zoom", () => {
+    setDomain(domain === fullDomain ? autoDomain : fullDomain);
+  });
+  labelControls.append(toolbarLabel, namesToggle);
+  toolbar.append(labelControls, zoomButton);
   container.append(toolbar);
   const note = document.createElement("p");
   note.className = "muted custom-chart-note";
   const unknownCount = rows.length - numeric.length;
-  note.textContent = `${unknownCount ? `${unknownCount} with unknown cost shown only in the table. ` : ""}Select a point for task details. Higher and further left is better.`;
+  note.textContent = `${unknownCount ? `${unknownCount} with unknown cost shown only in the table. ` : ""}Select a point for task details. Higher and further left is better. Drag to zoom into a region. Double-click to reset zoom.`;
   container.append(note);
   const width = 900, height = 410;
   const margin = { left: 78, right: 32, top: 30, bottom: 65 };
+  const right = width - margin.right;
+  const bottom = height - margin.bottom;
+  const plotWidth = right - margin.left;
+  const plotHeight = bottom - margin.top;
   const svg = createSvgNode("svg", { viewBox: `0 0 ${width} ${height}`, role: "group", "aria-label": `Weighted ${METRIC_LABELS[metric]} versus estimated USD per 1,000 predictions`, class: "custom-scatter" });
-  const maxCost = Math.max(...numeric.map((row) => row.cost)) * 1.05 || 1;
-  const x = (cost) => margin.left + cost / maxCost * (width - margin.left - margin.right);
-  const y = (score) => height - margin.bottom - score / 100 * (height - margin.top - margin.bottom);
-  const text = (label, attrs) => {
-    const node = createSvgNode("text", attrs); node.textContent = label; svg.append(node); return node;
+  const costs = numeric.map((row) => row.cost);
+  const costMax = Math.max(...costs);
+  const autoX = expandNumericDomain(Math.min(...costs), costMax, { clampMin: 0, fallbackPad: 0.01 });
+  const { full: fullY, auto: autoY } = getScatterMetricDomains(
+    numeric.map((row) => ({ metricValue: row.score })), metric
+  );
+  const fullDomain = { xMin: 0, xMax: costMax * 1.05 || 1, yMin: fullY.min, yMax: fullY.max };
+  const autoDomain = {
+    xMin: autoX.min, xMax: Math.min(fullDomain.xMax, autoX.max),
+    yMin: autoY.min, yMax: autoY.max,
   };
-  for (let i = 0; i <= 5; i += 1) {
-    const score = i * 20;
-    svg.append(createSvgNode("line", { x1: margin.left, x2: width - margin.right, y1: y(score), y2: y(score), class: "custom-grid-line" }));
-    text(`${score}%`, { x: margin.left - 12, y: y(score) + 4, "text-anchor": "end" });
-    const cost = maxCost * i / 5;
-    text(formatUsd(cost), { x: x(cost), y: height - margin.bottom + 25, "text-anchor": "middle" });
-  }
-  text("Estimated USD per 1,000 predictions", { x: width / 2, y: height - 12, "text-anchor": "middle" });
-  text(`Weighted ${METRIC_LABELS[metric]} (%)`, { transform: `translate(18 ${height / 2}) rotate(-90)`, "text-anchor": "middle" });
-  numeric.forEach((row) => {
+  let domain = fullDomain;
+  let labels = [];
+  const grid = createSvgNode("g");
+  const overlay = createSvgNode("rect", {
+    x: margin.left, y: margin.top, width: plotWidth, height: plotHeight,
+    class: "time-series-selection-overlay", "aria-hidden": "true",
+  });
+  svg.append(grid, overlay);
+  const points = numeric.map((row) => {
     const label = `${row.label}: ${formatNum(row.score, 2)}%, ${formatUsd(row.cost)} per 1,000 predictions, rank ${row.rank}`;
     const point = createSvgNode("g", { role: "button", tabindex: "0", "aria-label": label, class: "custom-point" });
     const title = createSvgNode("title"); title.textContent = label; point.append(title);
     const style = seriesStyles.get(row.key);
     point.dataset.shape = style.shape;
     point.dataset.color = style.color;
-    const marker = buildTimeSeriesShape(style.shape, x(row.cost), y(row.score), 18, style.color, "var(--ink)", 1.3);
+    const marker = buildTimeSeriesShape(style.shape, 0, 0, 18, style.color, "var(--ink)", 1.3);
     marker.classList.add("custom-point-mark");
     point.append(marker);
     linkSeries(point, row);
-    const connector = createSvgNode("line", {
-      x1: x(row.cost), y1: y(row.score), x2: x(row.cost), y2: y(row.score),
-      class: "custom-point-label-connector", "aria-hidden": "true",
-    });
+    const connector = createSvgNode("line", { class: "custom-point-label-connector", "aria-hidden": "true" });
     point.append(connector);
-    const rank = createSvgNode("text", { x: x(row.cost) + 10, y: y(row.score) - 10, class: "custom-point-label" });
-    labels.push({ node: rank, connector, row, pointX: x(row.cost), pointY: y(row.score) });
+    const rank = createSvgNode("text", { class: "custom-point-label" });
     point.append(rank);
     point.addEventListener("click", () => onSelect(row));
     point.addEventListener("keydown", (event) => {
       if (event.key === "Enter" || event.key === " ") { event.preventDefault(); onSelect(row); }
     });
     svg.append(point);
+    return { point, marker, node: rank, connector, row };
   });
+  const selection = createSvgNode("rect", { class: "time-series-selection-box", visibility: "hidden", "aria-hidden": "true" });
+  svg.append(selection);
   const viewport = document.createElement("div");
   viewport.className = "custom-chart-viewport";
   viewport.append(svg);
   container.append(viewport);
+
+  function setDomain(nextDomain) {
+    domain = nextDomain;
+    zoomButton.textContent = domain === fullDomain ? "Auto Zoom" : "Reset Zoom";
+    const { xMin, xMax, yMin, yMax } = domain;
+    const xSpan = xMax - xMin;
+    const ySpan = yMax - yMin;
+    const x = (cost) => margin.left + (cost - xMin) / xSpan * plotWidth;
+    const y = (score) => bottom - (score - yMin) / ySpan * plotHeight;
+    const text = (label, attrs) => {
+      const node = createSvgNode("text", attrs);
+      node.textContent = label;
+      grid.append(node);
+    };
+    grid.replaceChildren();
+    const yDigits = Math.max(0, Math.ceil(-Math.log10(ySpan / 5)));
+    buildNumericTicks(yMin, yMax, 6).forEach((score) => {
+      grid.append(createSvgNode("line", { x1: margin.left, x2: right, y1: y(score), y2: y(score), class: "custom-grid-line" }));
+      text(`${formatNum(score, yDigits)}%`, { x: margin.left - 12, y: y(score) + 4, "text-anchor": "end" });
+    });
+    const xDigits = Math.max(2, Math.min(10, Math.ceil(-Math.log10(xSpan / 5))));
+    buildNumericTicks(xMin, xMax, 6).forEach((cost) => {
+      const label = xDigits === 2 ? formatUsd(cost) : `$${formatNum(cost, xDigits)}`;
+      text(label, { x: x(cost), y: bottom + 25, "text-anchor": "middle" });
+    });
+    text("Estimated USD per 1,000 predictions", { x: width / 2, y: height - 12, "text-anchor": "middle" });
+    text(`Weighted ${METRIC_LABELS[metric]} (%)`, { transform: `translate(18 ${height / 2}) rotate(-90)`, "text-anchor": "middle" });
+
+    labels = points.filter(({ point, row }) => {
+      const visible = row.cost >= xMin && row.cost <= xMax && row.score >= yMin && row.score <= yMax;
+      point.setAttribute("display", visible ? "inline" : "none");
+      return visible;
+    });
+    labels.forEach((entry) => {
+      entry.pointX = x(entry.row.cost);
+      entry.pointY = y(entry.row.score);
+      entry.marker.setAttribute("transform", `translate(${entry.pointX} ${entry.pointY})`);
+    });
+    updateLabels();
+  }
+
+  let dragStart = null;
+  const plotPoint = (event) => {
+    const point = new DOMPoint(event.clientX, event.clientY).matrixTransform(svg.getScreenCTM().inverse());
+    return {
+      x: Math.max(margin.left, Math.min(right, point.x)),
+      y: Math.max(margin.top, Math.min(bottom, point.y)),
+    };
+  };
+  const selectionBounds = (event) => {
+    const end = plotPoint(event);
+    return {
+      x: Math.min(dragStart.x, end.x), y: Math.min(dragStart.y, end.y),
+      width: Math.abs(dragStart.x - end.x), height: Math.abs(dragStart.y - end.y),
+    };
+  };
+  overlay.addEventListener("pointerdown", (event) => {
+    if (event.button !== 0 || !event.isPrimary) return;
+    dragStart = plotPoint(event);
+    overlay.setPointerCapture(event.pointerId);
+  });
+  overlay.addEventListener("pointermove", (event) => {
+    if (!dragStart || !overlay.hasPointerCapture(event.pointerId)) return;
+    const box = selectionBounds(event);
+    Object.entries(box).forEach(([key, value]) => selection.setAttribute(key, value));
+    selection.setAttribute("visibility", "visible");
+  });
+  overlay.addEventListener("pointerup", (event) => {
+    if (!dragStart || !overlay.hasPointerCapture(event.pointerId)) return;
+    const box = selectionBounds(event);
+    if (box.width < 12 || box.height < 12) return;
+    const xValue = (px) => domain.xMin + (px - margin.left) / plotWidth * (domain.xMax - domain.xMin);
+    const yValue = (px) => domain.yMin + (bottom - px) / plotHeight * (domain.yMax - domain.yMin);
+    const nextDomain = clampTimeSeriesViewport({
+      xMin: xValue(box.x), xMax: xValue(box.x + box.width),
+      yMin: yValue(box.y + box.height), yMax: yValue(box.y),
+    }, domain, { x: (domain.xMax - domain.xMin) * 1e-9, y: 1e-9 });
+    if (nextDomain) setDomain(nextDomain);
+  });
+  overlay.addEventListener("lostpointercapture", () => {
+    dragStart = null;
+    selection.setAttribute("visibility", "hidden");
+  });
+  svg.addEventListener("dblclick", () => setDomain(fullDomain));
+
   function updateLabels() {
     const plotBounds = {
       x: margin.left + 3,
       y: margin.top + 3,
-      width: width - margin.left - margin.right - 6,
-      height: height - margin.top - margin.bottom - 6,
+      width: plotWidth - 6,
+      height: plotHeight - 6,
     };
     const markerRects = labels.map((entry) => ({
       entry, x: entry.pointX - 11, y: entry.pointY - 11, width: 22, height: 22,
@@ -484,5 +581,5 @@ function renderCustomLeaderboardScatter(container, rows, metric, onSelect, serie
       occupied.push(best);
     });
   }
-  updateLabels();
+  setDomain(fullDomain);
 }

@@ -52,7 +52,7 @@ In server mode the `Auto (Server)` source attempts, in order:
 
 The `Reload` button refreshes the current source.
 
-When `data/metrics/agreement_summary.json` is present, the dashboard loads it alongside the run metrics and enables the Agreement tab inside `Leaderboard & Agreement`. When `data/metrics/agreement_clusters.json` is also present, the Agreement tab can render same-model and cross-model similarity trees.
+When `data/metrics/agreement_summary.json` is present, the dashboard loads it alongside the run metrics and enables the Agreement tab. When `data/metrics/agreement_clusters.json` is also present, the Agreement tab can render same-model and cross-model similarity trees.
 
 Pricing metadata for the scatterplot and run details is loaded from `web/config_prices.js`.
 If you deploy the dashboard under a rewritten root or any setup that exposes only `web/`, make sure that file is published there as well.
@@ -207,6 +207,8 @@ Missing costs or prediction counts make the aggregate cost unknown rather than
 zero or a partial average. Such models remain in the table but are omitted from
 the numeric chart. Zero-cost estimates remain valid chart points. Select a point
 with the mouse or keyboard to open its model breakdown.
+`Auto Zoom` fits all plotted models. Drag across the plotting area to zoom into
+a region. Select `Reset Zoom` or double-click the plot to restore the full view.
 The `Model names` switch adds the model name after each point's rank number
 (for example, `#1 kimi-k3`). It defaults to off and is saved with the view and
 included in share links. Labels are placed automatically around their points,

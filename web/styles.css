@@ -1089,25 +1089,13 @@ select[multiple] option.is-selected {
   border-radius: 999px;
 }
 
-.leaderboard-head {
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-  gap: 0.8rem;
-  margin-bottom: 0.65rem;
-}
-
-.leaderboard-head h3 {
-  margin-bottom: 0;
-}
-
 .leaderboard-controls {
   display: flex;
   flex-wrap: wrap;
   justify-content: flex-end;
   align-items: flex-start;
   gap: 0.7rem;
-  margin-left: auto;
+  margin-bottom: 0.65rem;
 }
 
 .leaderboard-metric-field {
@@ -3206,11 +3194,6 @@ tbody tr.selected-row {
     font-size: 0.8rem;
   }
 
-  .leaderboard-head {
-    flex-direction: column;
-    align-items: flex-start;
-  }
-
   .agreement-head {
     flex-direction: column;
     align-items: flex-start;
@@ -3218,7 +3201,6 @@ tbody tr.selected-row {
 
   .leaderboard-controls {
     justify-content: flex-start;
-    margin-left: 0;
   }
 
   .leaderboard-metric-field {
