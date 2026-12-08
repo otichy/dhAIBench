@@ -8900,6 +8900,7 @@ function fillRunDetailsContent(run) {
     ["model_source", "Model Source"], ["quantization", "Quantization"],
     ["context_size", "Context Size"], ["max_output_tokens", "Max Output Tokens"],
     ["api_base_url", "API Base URL"], ["chat_completions_endpoint", "Chat Completions Endpoint"],
+    ["decisions_endpoint", "Decisions Endpoint"],
   ]);
   addPairs(model, ["temperature", "top_p", "top_k", "thinking_level", "reasoning_effort", "effort", "verbosity", "service_tier"]
     .map((key) => [fieldLabel(key), configured(key)]));

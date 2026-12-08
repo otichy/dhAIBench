@@ -1,6 +1,7 @@
 import argparse
 import base64
 import json
+import sys
 import tempfile
 from pathlib import Path
 from types import SimpleNamespace
@@ -17,6 +18,30 @@ def encoded(value):
 
 
 class JevTests(unittest.TestCase):
+    def test_requesty_base_url_allows_inline_env_comments(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            env_path = Path(tmpdir) / ".env"
+            env_path.write_text(
+                'REQUESTY_BASE_URL=https://router.requesty.ai/v1 #heslinki/v1\n'
+                'OTHER_BASE_URL="https://example.test/v1" # alternative "endpoint"\n'
+                "OPTION='literal # value' # comment\n"
+                "TOKEN=some#token\n"
+                "EMPTY= # unset\n",
+                encoding="utf-8",
+            )
+            env_map = ba.parse_env_file(str(env_path))
+
+        self.assertEqual(
+            env_map,
+            {
+                "REQUESTY_BASE_URL": "https://router.requesty.ai/v1",
+                "OTHER_BASE_URL": "https://example.test/v1",
+                "OPTION": "literal # value",
+                "TOKEN": "some#token",
+                "EMPTY": "",
+            },
+        )
+
     def test_criteria_validation(self):
         self.assertEqual(ba.decode_decision_criteria(encoded(CRITERIA)), CRITERIA)
         for invalid in ({}, {"NOUN": "noun"}, {"": "noun", "V": "verb"},
@@ -65,6 +90,56 @@ class JevTests(unittest.TestCase):
         self.assertEqual(request["response_format"]["questions"]["classification"]["criteria"], CRITERIA)
         self.assertEqual(logs[0]["span_verification"], "unavailable")
         self.assertEqual(logs[0]["parsed_payload"]["decision"]["confidence"], 0.99)
+
+    def test_openrouter_prediction_and_wire_request(self):
+        answer = {
+            "type": "choice", "choice": "NOUN", "confidence": 0.99,
+            "probabilities": {"NOUN": 0.7, "VERB": 0.3},
+        }
+        response = {
+            "answers": {"classification": answer},
+            "model": "typesafe/jev-1.14-20261014",
+            "usage": {"input_tokens": 30, "output_tokens": 12, "cost": 0.00000126},
+        }
+        client = Mock()
+        client.post.return_value = response
+        openai = SimpleNamespace(OpenAI=Mock(return_value=client))
+        with patch.dict(sys.modules, {"openai": openai}):
+            connector = ba.OpenAIConnector(
+                "test-key", "https://example.test/proxy/api/v1/", provider="openrouter",
+                request_timeout_seconds=20,
+            )
+        connector.decision_criteria = CRITERIA
+        prediction, logs = ba.classify_example(
+            connector=connector, example=ba.Example("1", "", "kočka", "", truth="SECRET_TRUTH"),
+            model="typesafe/jev-1.14", temperature=None, top_p=None, top_k=None,
+            verbosity=None, service_tier=None, include_logprobs=False,
+            reasoning_effort=None, thinking_level=None, effort=None,
+            system_prompt="Which class?", enable_cot=False, include_explanation=False,
+            prompt_layout="compact", few_shot_context=[ba.Example("2", "", "pes", "", truth="NOUN")],
+            max_retries=1, retry_delay=0, prompt_log_detail="full",
+        )
+
+        self.assertEqual(openai.OpenAI.call_args.kwargs["timeout"], 20)
+        client.chat.completions.create.assert_not_called()
+        client.post.assert_called_once()
+        self.assertEqual(client.post.call_args.args, ("https://example.test/proxy/api/alpha/decisions",))
+        request = client.post.call_args.kwargs["body"]
+        self.assertEqual(set(request), {"model", "state", "questions"})
+        self.assertEqual(request["model"], "typesafe/jev-1.14")
+        self.assertEqual(request["questions"], {"classification": {
+            "type": "choice", "instructions": "Which class?", "criteria": CRITERIA,
+        }})
+        self.assertIn("kočka", request["state"])
+        self.assertIn("NOUN", request["state"])
+        self.assertNotIn("SECRET_TRUTH", request["state"])
+        self.assertEqual(logs[0]["request"], request)
+        self.assertEqual(prediction.label, "NOUN")
+        self.assertEqual(prediction.confidence, 0.7)
+        self.assertEqual(prediction.total_tokens, 42)
+        self.assertEqual(json.loads(prediction.raw_response), response)
+        self.assertEqual(logs[0]["parsed_payload"]["decision"], answer)
+        self.assertEqual(logs[0]["response"]["usage_metadata"]["usage"], response["usage"])
 
     def test_bad_probability_is_rejected(self):
         for probs in ({"NOUN": 2, "VERB": -1}, {"NOUN": 0.4},
@@ -128,22 +203,26 @@ class JevTests(unittest.TestCase):
                         self.assertTrue(prediction.validator_reason)
 
     def test_load_params_restores_jev_settings_before_execution(self):
-        config = {"provider": "requesty", "model": "typesafe/jev-1.13.0",
-                  "system_prompt": "Which class?", "decision_criteria_b64": encoded(CRITERIA),
+        config = {"system_prompt": "Which class?", "decision_criteria_b64": encoded(CRITERIA),
                   "input": ["example_input.csv"]}
         class StopBeforeExecution(Exception):
             pass
         with tempfile.TemporaryDirectory() as directory:
             source = Path(directory) / "metrics.json"
-            source.write_text(json.dumps({"run_config": config}), encoding="utf-8")
-            with patch.object(ba, "ensure_data_layout", side_effect=StopBeforeExecution), \
-                 patch.object(ba, "build_run_config_snapshot", wraps=ba.build_run_config_snapshot) as snapshot:
-                with self.assertRaises(StopBeforeExecution):
-                    ba.main(["--load_params", str(source)])
-                args = snapshot.call_args.args[0]
-                self.assertTrue(args.no_explanation)
-                self.assertEqual(ba.decode_decision_criteria(args.decision_criteria_b64), CRITERIA)
-                self.assertEqual(args.system_prompt, "Which class?")
+            for provider, model in (("requesty", "typesafe/jev-1.13.0"), ("openrouter", "~typesafe/jev-latest")):
+                with self.subTest(provider=provider):
+                    source.write_text(json.dumps({
+                        "run_config": dict(config, provider=provider, model=model),
+                    }), encoding="utf-8")
+                    with patch.object(ba, "ensure_data_layout", side_effect=StopBeforeExecution), \
+                         patch.object(ba, "build_run_config_snapshot", wraps=ba.build_run_config_snapshot) as snapshot:
+                        with self.assertRaises(StopBeforeExecution):
+                            ba.main(["--load_params", str(source)])
+                        args = snapshot.call_args.args[0]
+                        self.assertTrue(args.no_explanation)
+                        self.assertEqual(args.model, model)
+                        self.assertEqual(ba.decode_decision_criteria(args.decision_criteria_b64), CRITERIA)
+                        self.assertEqual(args.system_prompt, "Which class?")
 
     def test_config_recovers_criteria_and_confidence_source(self):
         args = argparse.Namespace(model="typesafe/jev-1.13.0", system_prompt="Which class?",

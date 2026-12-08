@@ -1,5 +1,6 @@
 .env
 config_models.js
+/temp/*
 /tests/*
 !/tests/test_required_system_prompt.py
 !/tests/test_required_system_prompt_gui.js

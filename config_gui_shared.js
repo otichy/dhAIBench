@@ -203,6 +203,10 @@
       apiKeyVar: "E-INFRA_API_KEY",
       apiBaseVar: "E-INFRA_BASE_URL",
     },
+    openrouter: {
+      apiKeyVar: "OPENROUTER_API_KEY",
+      apiBaseVar: "OPENROUTER_BASE_URL",
+    },
     requesty: {
       apiKeyVar: "REQUESTY_API_KEY",
       apiBaseVar: "REQUESTY_BASE_URL",
@@ -217,6 +221,7 @@
     vertex: "Vertex AI (OpenAI proxy)",
     huggingface: "Hugging Face (OpenAI proxy)",
     "e-infra": "E-INFRA (OpenAI proxy)",
+    openrouter: "OpenRouter",
     requesty: "Requesty (OpenAI proxy)",
   };
 
@@ -3435,7 +3440,8 @@
   ];
 
   function isJevModel(model) {
-    return String(model || "").trim().toLowerCase().startsWith("typesafe/jev-");
+    const modelId = String(model || "").trim().toLowerCase();
+    return modelId.startsWith("typesafe/jev-") || modelId === "~typesafe/jev-latest";
   }
 
   function readDecisionRows() {
@@ -3511,7 +3517,9 @@
     if (!isJevModel(data.get("model"))) return;
     const criteria = Object.create(null);
     const rows = JSON.parse(data.get("decision_choices") || "[]");
-    if (data.get("provider") !== "requesty") throw new Error("Select Requesty for Jev.");
+    if (!["requesty", "openrouter"].includes(data.get("provider"))) {
+      throw new Error("Select Requesty or OpenRouter for Jev.");
+    }
     if (!String(data.get("system_prompt") || "").trim())
       throw new Error("Enter a choice question for Jev.");
     if (rows.length < 2) throw new Error("Add at least two choices.");

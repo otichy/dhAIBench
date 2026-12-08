@@ -14,6 +14,7 @@ import base64
 import copy
 import csv
 import hashlib
+import importlib
 import json
 import logging
 import math
@@ -354,7 +355,7 @@ def resolve_metrics_artifact_path_for_output(output_csv_path: str) -> str:
 
 
 def parse_env_file(path: str) -> Dict[str, str]:
-    """Parse KEY=VALUE entries from a .env-style file into a dictionary."""
+    """Parse KEY=VALUE entries and inline comments from a .env-style file."""
     values: Dict[str, str] = {}
     if not path:
         return values
@@ -373,7 +374,14 @@ def parse_env_file(path: str) -> Dict[str, str]:
                 continue
             key, value = striped.split("=", 1)
             key = key.strip()
-            value = value.strip().strip('"').strip("'")
+            quoted_value = re.match(
+                r"""(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')(?=\s*(?:#|$))""",
+                value.lstrip(),
+            )
+            if quoted_value:
+                value = quoted_value.group()[1:-1]
+            else:
+                value = re.split(r"\s+#", value, maxsplit=1)[0].strip().strip('"').strip("'")
             if key:
                 values[key] = value
     return values
@@ -2422,6 +2430,14 @@ def normalize_api_base(provider: str, api_base: Optional[str]) -> Optional[str]:
     return trimmed
 
 
+def openrouter_decisions_endpoint(api_base: Optional[str]) -> str:
+    """Resolve the Decisions endpoint alongside the configured OpenRouter API version."""
+    base = (api_base or PROVIDER_BASE_FALLBACKS["openrouter"]).rstrip("/")
+    api_root = re.sub(r"/v\d+(?:beta\d*)?$", "", base, flags=re.IGNORECASE)
+    return f"{api_root}/alpha/decisions"
+
+
+OPENROUTER_JEV_MODELS_QUERY = {"output_modalities": "decisions", "model_authors": "typesafe"}
 MODEL_METADATA_ENV_SUFFIXES = ("MODEL_METADATA_URL", "MODEL_INFO_URL")
 
 
@@ -2759,7 +2775,12 @@ def fetch_run_model_metadata(
         model_metadata.update(fetched_metadata)
 
     if not model_metadata and provider_slug in {"requesty", "inception", "openrouter", "ufal"}:
-        models, fetched_metadata, _error = fetch_provider_models(provider_slug, api_key, api_base_url)
+        if provider_slug == "openrouter" and is_jev_model(requested_model):
+            models, fetched_metadata, _error = fetch_provider_models(
+                provider_slug, api_key, api_base_url, query=OPENROUTER_JEV_MODELS_QUERY
+            )
+        else:
+            models, fetched_metadata, _error = fetch_provider_models(provider_slug, api_key, api_base_url)
         if models:
             model_metadata.update(fetched_metadata)
     return select_model_metadata(model_metadata, requested_model, model_for_requests)
@@ -2894,9 +2915,13 @@ def fetch_provider_models(
     api_key: str,
     api_base: str,
     token_provider: Optional[AccessTokenProvider] = None,
+    *,
+    query: Optional[Dict[str, str]] = None,
 ) -> Tuple[List[str], Dict[str, Dict[str, Any]], Optional[str]]:
     """Fetch available models for a provider using raw HTTP."""
     endpoint = f"{api_base.rstrip('/')}/models"
+    if query:
+        endpoint = f"{endpoint}?{urllib.parse.urlencode(query)}"
 
     def maybe_fetch_vertex_fallback(auth_token: str) -> Optional[Tuple[List[str], Dict[str, Dict[str, Any]], Optional[str]]]:
         if provider != "vertex":
@@ -3297,7 +3322,12 @@ def ensure_metrics_metadata_fields(metrics: Dict[str, Any], metrics_output_path:
     api_base_url = api_base_url_value.strip() if isinstance(api_base_url_value, str) else ""
     endpoint_value = model_details.get("chat_completions_endpoint")
     chat_completions_endpoint = endpoint_value.strip() if isinstance(endpoint_value, str) else ""
-    if not chat_completions_endpoint and api_base_url:
+    if provider_value.lower() == "openrouter" and is_jev_model(model_requested_value):
+        model_details["decisions_endpoint"] = model_details.get(
+            "decisions_endpoint"
+        ) or openrouter_decisions_endpoint(api_base_url)
+        chat_completions_endpoint = ""
+    elif not chat_completions_endpoint and api_base_url:
         chat_completions_endpoint = f"{api_base_url.rstrip('/')}/chat/completions"
 
     model_details["provider"] = provider_value
@@ -3325,10 +3355,13 @@ def build_run_model_details(
         "model_requested": str(requested_model or "").strip(),
         "model_for_requests": normalized_request_model,
         "api_base_url": api_base_url or "",
-        "chat_completions_endpoint": (
-            f"{api_base_url.rstrip('/')}/chat/completions" if api_base_url else ""
-        ),
     }
+    if provider_slug == "openrouter" and is_jev_model(requested_model):
+        details["decisions_endpoint"] = openrouter_decisions_endpoint(api_base_url)
+    else:
+        details["chat_completions_endpoint"] = (
+            f"{api_base_url.rstrip('/')}/chat/completions" if api_base_url else ""
+        )
     if provider_slug == "vertex":
         details["vertex_cache_model"] = _normalize_vertex_cache_model(
             api_base_url, requested_model
@@ -3912,6 +3945,16 @@ def update_model_catalog(
         models, model_metadata, error = fetch_provider_models(
             provider_slug, api_key, models_api_base, token_provider=token_provider
         )
+        if provider_slug == "openrouter" and not error:
+            jev_models, jev_metadata, _jev_error = fetch_provider_models(
+                provider_slug, api_key, models_api_base, query=OPENROUTER_JEV_MODELS_QUERY
+            )
+            for model_id in jev_models:
+                if is_jev_model(model_id):
+                    if model_id not in models:
+                        models.append(model_id)
+                    _merge_model_metadata(model_metadata, model_id, jev_metadata.get(model_id, {}))
+            models.sort()
         metadata_endpoint, metadata_endpoint_source = resolve_provider_model_metadata_endpoint(
             provider_slug,
             models_api_base,
@@ -6405,8 +6448,12 @@ def _strip_openrouter_cache_controls(messages: Any) -> bool:
     return removed
 
 
+JEV_PROVIDERS = frozenset({"requesty", "openrouter"})
+
+
 def is_jev_model(model: Optional[str]) -> bool:
-    return str(model or "").strip().lower().startswith("typesafe/jev-")
+    model_id = str(model or "").strip().lower()
+    return model_id.startswith("typesafe/jev-") or model_id == "~typesafe/jev-latest"
 
 
 def decode_decision_criteria(encoded: str) -> Dict[str, str]:
@@ -6438,7 +6485,9 @@ class JevAnswerValidationError(ValueError):
 
 
 def parse_jev_answer(raw: str, criteria: Dict[str, str]) -> Dict[str, Any]:
-    answer = extract_json_object(raw).get("classification")
+    response = extract_json_object(raw)
+    answers = response.get("answers", response)
+    answer = answers.get("classification") if isinstance(answers, dict) else None
     if not isinstance(answer, dict) or answer.get("type") != "choice":
         raise JevAnswerValidationError("Malformed Jev classification answer.")
     label = answer.get("choice")
@@ -6461,6 +6510,12 @@ def parse_jev_answer(raw: str, criteria: Dict[str, str]) -> Dict[str, Any]:
             "decision": answer}
 
 
+def build_openrouter_jev_request(
+    model: str, state: str, decision_format: Dict[str, Any]
+) -> Dict[str, Any]:
+    return {"model": model.strip(), "state": state, "questions": decision_format["questions"]}
+
+
 class OpenAIConnector:
     """Thin wrapper supporting both legacy and modern OpenAI Python SDKs."""
 
@@ -6475,6 +6530,7 @@ class OpenAIConnector:
     ) -> None:
         self.client_type: str
         self._provider = (provider or "openai").strip().lower()
+        self._api_base = base_url
         self.decision_criteria: Optional[Dict[str, str]] = None
         self._chat_incompatible_models: set[str] = set()
         self._chat_unsupported_params: Dict[str, set[str]] = {}
@@ -6576,6 +6632,29 @@ class OpenAIConnector:
                     time.sleep(remaining)
             self._last_request_started_at = time.perf_counter()
 
+    def _complete_openrouter_jev(self, request: Dict[str, Any]) -> CompletionResult:
+        if self.client_type == "legacy":
+            raise ValueError("OpenRouter Jev requires a current OpenAI Python SDK.")
+        response = self._client.post(
+            openrouter_decisions_endpoint(self._api_base), cast_to=dict, body=request
+        )
+        if not isinstance(response, dict):
+            raise JevAnswerValidationError("Malformed OpenRouter Decisions response.")
+        usage = response.get("usage")
+        usage = usage if isinstance(usage, dict) else {}
+        input_tokens = parse_optional_int(usage.get("input_tokens"))
+        output_tokens = parse_optional_int(usage.get("output_tokens"))
+        return CompletionResult(
+            text=json.dumps(response, ensure_ascii=False),
+            prompt_tokens=input_tokens,
+            completion_tokens=output_tokens,
+            total_tokens=(
+                input_tokens + output_tokens
+                if input_tokens is not None and output_tokens is not None else None
+            ),
+            usage_metadata={"usage": usage} if usage else None,
+        )
+
     def complete(
         self,
         model: str,
@@ -6596,17 +6675,21 @@ class OpenAIConnector:
         openrouter_cache_control: bool = False,
         decision_format: Optional[Dict[str, Any]] = None,
     ) -> CompletionResult:
-        """Dispatch a chat completion request and return the message content."""
+        """Dispatch a completion or decision request and return the result."""
         if decision_format is not None:
-            if self._provider != "requesty" or not is_jev_model(model):
-                raise ValueError("Decision questions require a Requesty Jev model.")
-            if self.client_type != "chat_v1":
+            if self._provider not in JEV_PROVIDERS or not is_jev_model(model):
+                raise ValueError("Decision questions require a Jev model on Requesty or OpenRouter.")
+            if self._provider == "requesty" and self.client_type != "chat_v1":
                 raise ValueError("Jev requires a current SDK with Chat Completions support.")
+            self._refresh_access_token_if_needed()
+            self._throttle_request_if_needed()
+            if self._provider == "openrouter":
+                return self._complete_openrouter_jev(
+                    build_openrouter_jev_request(model, messages[0]["content"], decision_format)
+                )
             request = {"model": model, "messages": messages, "response_format": decision_format}
             if self._request_timeout_seconds is not None:
                 request["timeout"] = self._request_timeout_seconds
-            self._refresh_access_token_if_needed()
-            self._throttle_request_if_needed()
             response = self._client.chat.completions.create(**request)
             if not response.choices or not response.choices[0].message.content:
                 raise ValueError("Malformed Jev completion: missing answer.")
@@ -8348,6 +8431,52 @@ def compute_metrics(
 PLOTTING_DEPS_AVAILABLE: Optional[bool] = None
 
 
+def _offer_dependency_install(packages: List[str], purpose: str) -> bool:
+    message = (
+        f"The following packages are required for {purpose} but missing: {', '.join(packages)}.\n"
+        "Install them now? [y/N]: "
+    )
+    try:
+        user_reply = input(message)
+    except EOFError:
+        user_reply = ""
+
+    if user_reply.strip().lower() not in {"y", "yes"}:
+        return False
+
+    try:
+        subprocess.check_call([sys.executable, "-m", "pip", "install", *packages])
+    except (subprocess.CalledProcessError, OSError) as exc:
+        logging.error("Failed to install required packages: %s", exc)
+        return False
+
+    importlib.invalidate_caches()
+    return True
+
+
+def ensure_openai_dependency() -> bool:
+    """Offer to install the SDK if it is absent from the current environment."""
+    try:
+        importlib.import_module("openai")
+        return True
+    except ImportError as exc:
+        if not isinstance(exc, ModuleNotFoundError) or exc.name != "openai":
+            logging.error("Unable to import the OpenAI Python SDK: %s", exc)
+            return False
+
+    if not _offer_dependency_install(["openai"], "model API requests"):
+        return False
+
+    try:
+        importlib.import_module("openai")
+    except ImportError as exc:
+        logging.error("Unable to import the OpenAI Python SDK after installation: %s", exc)
+        return False
+
+    logging.info("Successfully installed the OpenAI Python SDK.")
+    return True
+
+
 def ensure_calibration_dependencies(purpose: str = "plotting") -> bool:
     """Verify plotting dependencies are installed, installing if user agrees."""
     global PLOTTING_DEPS_AVAILABLE
@@ -8367,23 +8496,8 @@ def ensure_calibration_dependencies(purpose: str = "plotting") -> bool:
         PLOTTING_DEPS_AVAILABLE = True
         return PLOTTING_DEPS_AVAILABLE
 
-    message = (
-        f"The following packages are required for {purpose} but missing: {', '.join(missing)}.\n"
-        "Install them now? [y/N]: "
-    )
-    try:
-        user_reply = input(message)
-    except EOFError:
-        user_reply = ""
-
-    if user_reply.strip().lower() not in {"y", "yes"}:
-        logging.info("Skipping installation; calibration plots will be disabled.")
-        return False
-
-    try:
-        subprocess.check_call([sys.executable, "-m", "pip", "install", *missing])
-    except (subprocess.CalledProcessError, FileNotFoundError) as exc:
-        logging.error("Failed to install required packages: %s", exc)
+    if not _offer_dependency_install(missing, purpose):
+        logging.info("Calibration plots will be disabled.")
         return False
 
     # Verify installation succeeded.
@@ -9014,6 +9128,7 @@ def classify_example(
 
     detail_mode = normalize_prompt_log_detail(prompt_log_detail)
     include_full_prompt_log = detail_mode == PROMPT_LOG_DETAIL_FULL
+    uses_openrouter_decisions = decision_format is not None and getattr(connector, "_provider", None) == "openrouter"
 
     attempt = 0
     while True:
@@ -9048,9 +9163,15 @@ def classify_example(
             },
         }
         if include_full_prompt_log:
-            log_entry["request"] = copy.deepcopy(messages)
+            if uses_openrouter_decisions:
+                log_entry["request"] = build_openrouter_jev_request(
+                    model, messages[0]["content"], decision_format
+                )
+            else:
+                log_entry["request"] = copy.deepcopy(messages)
         if decision_format is not None:
-            log_entry["response_format"] = decision_format
+            if not uses_openrouter_decisions:
+                log_entry["response_format"] = decision_format
             log_entry["confidence_source"] = "choice_probability"
             log_entry["span_verification"] = "unavailable"
         attempt_started_at = time.perf_counter()
@@ -12052,7 +12173,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     )
     parser.add_argument(
         "--decision_criteria_b64",
-        help="Base64-encoded JSON mapping of choice labels to descriptions for Requesty Jev.",
+        help="Base64-encoded JSON mapping of choice labels to descriptions for Jev.",
     )
     parser.add_argument(
         "--few_shot_examples",
@@ -12541,8 +12662,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         )
     decision_criteria = None
     if is_jev_model(args.model) and not args.metrics_only:
-        if str(args.provider).strip().lower() != "requesty":
-            parser.error("Jev requires --provider requesty.")
+        if str(args.provider).strip().lower() not in JEV_PROVIDERS:
+            parser.error("Jev requires --provider requesty or --provider openrouter.")
         try:
             decision_criteria = decode_decision_criteria(args.decision_criteria_b64 or "")
         except ValueError as exc:
@@ -12861,7 +12982,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     if api_base_url:
         logging.info("Using API base URL from %s: %s", args.api_base_var, api_base_url)
 
-    if provider != "openai":
+    if provider == "openrouter" and decision_criteria is not None:
+        logging.info("Using OpenRouter Decisions endpoint: %s", openrouter_decisions_endpoint(api_base_url))
+    elif provider != "openai":
         logging.info(
             "Provider '%s' selected. Ensure the endpoint at %s is OpenAI-compatible.",
             provider,
@@ -12878,6 +13001,13 @@ def main(argv: Optional[List[str]] = None) -> int:
         label_map = read_label_file(labels_path)
     else:
         logging.info("Using truth column embedded in the input files.")
+
+    if not ensure_openai_dependency():
+        logging.error(
+            "The OpenAI Python SDK is required for model API requests. "
+            "Run `python -m pip install openai` with the same Python interpreter and retry."
+        )
+        return 1
 
     if args.timeout_probe:
         if args.output:
