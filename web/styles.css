@@ -592,7 +592,7 @@ html[data-theme="light"] .theme-icon::after {
   cursor: default;
 }
 
-.task-choices {
+.filter-choices {
   max-height: 15rem;
   overflow-y: auto;
   overscroll-behavior: contain;

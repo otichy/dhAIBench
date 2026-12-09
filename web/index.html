@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="./styles.css?v=20261209-expanded-filter-lists">
+  <link rel="stylesheet" href="./styles.css?v=20261209-model-list-scroll">
 </head>
 <body>
   <div class="app-shell">
@@ -113,7 +113,7 @@
             </button>
             <div id="taskPickerBody" class="filter-picker-body" hidden>
               <button id="clearTaskSelection" class="filter-clear-btn" type="button" disabled>All Tasks</button>
-              <div id="taskChoices" class="task-choices" role="group" aria-label="Available tasks"></div>
+              <div id="taskChoices" class="filter-choices" role="group" aria-label="Available tasks"></div>
               <p id="noTaskChoices" class="filter-empty" hidden>No tasks match your search.</p>
             </div>
           </div>
@@ -149,7 +149,7 @@
             <div id="activeModelFilters" class="chips active-model-filters" role="group" aria-label="Active model filters" hidden></div>
             <div id="modelPickerBody" class="filter-picker-body" hidden>
               <button id="clearModelSelection" class="filter-clear-btn" type="button" disabled>All Models</button>
-              <div id="modelChoices" role="group" aria-label="Available models"></div>
+              <div id="modelChoices" class="filter-choices" role="group" aria-label="Available models"></div>
               <p id="noModelChoices" class="filter-empty" hidden>No models match your search and filters.</p>
             </div>
           </div>
