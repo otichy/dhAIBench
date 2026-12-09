@@ -521,7 +521,7 @@ html[data-theme="light"] .theme-icon::after {
 }
 
 .task-picker-toggle,
-.model-picker-header {
+.filter-picker-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -535,7 +535,7 @@ html[data-theme="light"] .theme-icon::after {
   text-align: left;
 }
 
-.model-picker-header {
+.filter-picker-header {
   flex-wrap: wrap;
 }
 
@@ -572,12 +572,10 @@ html[data-theme="light"] .theme-icon::after {
   white-space: nowrap;
 }
 
-.filter-picker-actions .model-filters-toggle {
-  font-size: 0.75rem;
-}
-
-.model-filters-toggle[aria-expanded="true"] {
+.filter-options-toggle[aria-expanded="true"],
+.filter-options-toggle.has-active-filters {
   border-color: var(--accent);
+  color: var(--accent);
 }
 
 .filter-picker-body {
@@ -622,6 +620,17 @@ html[data-theme="light"] .theme-icon::after {
   background: color-mix(in srgb, var(--accent) 15%, var(--surface-input));
 }
 
+.filter-choice.is-unavailable,
+.filter-options-panel .is-unavailable {
+  opacity: 0.58;
+}
+
+.filter-choice.is-unavailable:has(input:disabled),
+.filter-options-panel .is-unavailable:has(input:disabled) {
+  background: transparent;
+  cursor: not-allowed;
+}
+
 .filter-choice-details:not([hidden]) {
   display: block;
 }
@@ -630,7 +639,7 @@ html[data-theme="light"] .theme-icon::after {
   margin: 0.25rem 0.5rem;
 }
 
-.model-filters-panel {
+.filter-options-panel {
   margin: 0 0.45rem 0.45rem;
   padding: 0.55rem;
   border: 1px solid var(--line-strong);
@@ -638,14 +647,14 @@ html[data-theme="light"] .theme-icon::after {
   background: var(--paper-strong);
 }
 
-.model-filters-panel fieldset {
+.filter-options-panel fieldset {
   min-width: 0;
   margin: 0 0 0.4rem;
   padding: 0;
   border: 0;
 }
 
-.model-filters-panel legend {
+.filter-options-panel legend {
   padding: 0;
   font-size: 0.8rem;
   font-weight: 600;
@@ -659,7 +668,8 @@ html[data-theme="light"] .theme-icon::after {
   overflow-y: auto;
 }
 
-.model-weights-option {
+.model-weights-option,
+.run-accuracy-option {
   padding: 0.5rem 0.45rem 0.1rem;
   border-top: 1px solid var(--line);
   color: var(--ink);
@@ -741,10 +751,6 @@ html[data-theme="light"] .theme-icon::after {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-
-#timeRangeSummary:empty {
-  display: none;
 }
 
 input:not([type="checkbox"]),
@@ -1146,6 +1152,13 @@ select option {
   margin: 0;
   color: var(--muted);
   line-height: 1.55;
+}
+
+.footer-copy {
+  display: grid;
+  gap: 0.35rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .dashboard-footer a {
@@ -3278,6 +3291,10 @@ tbody tr.selected-row {
   .filter-choice,
   .filter-clear-btn {
     min-height: 44px;
+  }
+
+  .filter-picker-actions .filter-options-toggle {
+    width: 44px;
   }
 
   .chip {

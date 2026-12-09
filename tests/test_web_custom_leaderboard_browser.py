@@ -230,20 +230,22 @@ class CustomLeaderboardBrowserTests(unittest.TestCase):
         threading.Thread(target=server.serve_forever, daemon=True).start()
         fixtures = {}
         for index, (model, provider, task, requested, tags) in enumerate([
-            ("gemini-3.1-pro-preview", "vertex", "A", "", ""),
+            ("gemini-3.1-pro-preview", "vertex", "A", "", "red"),
             ("gemini-3.1-pro-preview", "requesty", "A", "", ""),
             ("gemma-4-26b-a4b-it", "google", "A", "", ""),
-            ("deepseek-v3.2", "requesty", "B", "", ""),
+            ("deepseek-v3.2", "requesty", "B", "", "blue"),
             ("qwen3.6", "openrouter", "B", "qwen/qwen3.6-plus:free", ""),
             ("qwen3.6", "ufal", "B", "mlx-community/Qwen3.6-35B-A3B-8bit", "open source"),
             ("unidentified", "fixture", "C", "", ""),
         ]):
-            name = f"facet{index}__{provider}__{model}__2026-09-09-12-00__metrics.json"
+            day = {"A": "09", "B": "14", "C": "20"}[task]
+            name = f"facet{index}__{provider}__{model}__2026-09-{day}-12-00__metrics.json"
             fixtures[name] = {
                 "model": model,
                 "model_details": {"provider": provider, "model_for_requests": requested or model},
                 "run_config": {"task_name": task, "tags": tags},
-                "accuracy": .85, "evaluated_example_count": 10, "truth_label_count": 10,
+                "accuracy": None if task == "C" else .85,
+                "evaluated_example_count": 10, "truth_label_count": 10,
             }
         try:
             with sync_playwright() as p:
@@ -266,7 +268,15 @@ class CustomLeaderboardBrowserTests(unittest.TestCase):
                 task_toggle = page.locator("#taskPickerToggle")
                 model_toggle = page.locator("#modelPickerToggle")
                 filter_toggle = page.locator("#modelFiltersToggle")
+                run_toggle = page.get_by_role("button", name="Run filters", exact=True)
                 popup = page.locator("#modelFiltersPanel")
+                run_popup = page.locator("#runFiltersPanel")
+                self.assertEqual(filter_toggle.inner_text(), "")
+                self.assertEqual(filter_toggle.locator("svg").count(), 1)
+                self.assertEqual(run_toggle.locator("svg").count(), 1)
+                self.assertFalse(run_popup.is_visible())
+                doi = "https://doi.org/10.48550/ARXIV.2611.21291"
+                self.assertEqual(page.locator("footer").get_by_role("link", name=doi, exact=True).get_attribute("href"), doi)
                 self.assertFalse(page.locator("#taskPickerBody").is_visible())
                 self.assertFalse(page.locator("#modelPickerBody").is_visible())
                 self.assertGreater(page.locator("#taskPickerCount").bounding_box()["y"],
@@ -278,6 +288,27 @@ class CustomLeaderboardBrowserTests(unittest.TestCase):
                 self.assertEqual(page.locator("#taskChoices input:checked").count(), 3)
                 self.assertIn("3 selected", page.locator("#taskPickerCount").inner_text())
                 page.locator("#clearTaskSelection").click()
+                task_a = page.locator("#taskChoices input[value='A']")
+                task_a.check()
+                model_toggle.click()
+                model_gemini = page.locator("#modelChoices input[value='gemini-3.1-pro-preview']")
+                model_gemma = page.locator("#modelChoices input[value='gemma-4-26b-a4b-it']")
+                model_deepseek = page.locator("#modelChoices input[value='deepseek-v3.2']")
+                self.assertTrue(model_deepseek.is_disabled())
+                self.assertLess(float(model_deepseek.evaluate("box => getComputedStyle(box.parentElement).opacity")), 1)
+                self.assertTrue(model_gemini.is_enabled())
+                model_gemini.check()
+                self.assertTrue(model_gemma.is_enabled())
+                self.assertTrue(page.locator("#taskChoices input[value='B']").is_disabled())
+                page.locator("#clearModelSelection").click()
+                page.locator("#clearTaskSelection").click()
+                blue = page.locator("#tagChips").get_by_role("button", name="blue (1)", exact=True)
+                blue.click()
+                self.assertTrue(model_gemini.is_disabled())
+                self.assertTrue(model_deepseek.is_enabled())
+                self.assertTrue(task_a.is_disabled())
+                blue.click()
+                model_toggle.click()
                 task_toggle.click()
 
                 filter_toggle.click()
@@ -308,27 +339,62 @@ class CustomLeaderboardBrowserTests(unittest.TestCase):
                 page.reload()
                 page.wait_for_function("document.querySelector('#kpiRuns').textContent === '1'")
                 model_toggle.click()
-                self.assertEqual(page.locator("#modelChoices input").evaluate_all("boxes => boxes.map(box => box.value)"),
+                self.assertEqual(page.locator("#modelChoices input:enabled").evaluate_all("boxes => boxes.map(box => box.value)"),
                                  ["gemma-4-26b-a4b-it"])
-                page.locator("#modelChoices input").check()
+                model_gemma.check()
                 model_toggle.click()
                 self.assertIn("1 selected", page.locator("#modelPickerCount").inner_text())
                 model_toggle.click()
-                self.assertTrue(page.locator("#modelChoices input").is_checked())
+                self.assertTrue(model_gemma.is_checked())
                 page.get_by_role("button", name="Remove Vertex AI · API provider filter").click()
                 self.assertNotIn("provider=vertex", page.url)
                 page.locator("#resetFiltersBtn").click()
                 self.assertEqual(page.locator("#kpiRuns").inner_text(), "7")
                 self.assertEqual(page.locator("#activeModelFilters button").count(), 0)
 
+                task_toggle.click()
+                task_a.check()
+                run_toggle.click()
+                self.assertTrue(run_popup.is_visible())
+                run_popup.get_by_title("Set start date").click()
+                self.assertTrue(run_popup.is_visible())
+                run_popup.locator("input[type='datetime-local']").fill("2026-09-13T00:00")
+                self.assertEqual(page.locator("#kpiRuns").inner_text(), "0")
+                self.assertTrue(task_a.is_enabled())
+                self.assertTrue(task_a.is_checked())
+                self.assertTrue(task_a.evaluate("box => box.parentElement.classList.contains('is-unavailable')"))
+                self.assertTrue(model_gemma.is_disabled())
+                task_a.uncheck()
+                self.assertEqual(page.locator("#kpiRuns").inner_text(), "4")
+                run_toggle.click()
+                page.locator("#addTimeRangeBtn").click()
+                self.assertTrue(run_popup.is_visible())
+                ranges = page.locator("#timeRangeList .time-range-row")
+                self.assertEqual(ranges.count(), 2)
+                ranges.nth(1).get_by_title("Set end date").click()
+                run_popup.locator("input[type='datetime-local']").fill("2026-09-10T00:00")
+                self.assertEqual(page.locator("#kpiRuns").inner_text(), "7")
+                hide_no_accuracy = run_popup.get_by_role("checkbox", name="Hide runs without accuracy")
+                hide_no_accuracy.check()
+                self.assertEqual(page.locator("#kpiRuns").inner_text(), "6")
+                self.assertTrue(page.locator("#taskChoices input[value='C']").is_disabled())
+                self.assertTrue(page.locator("#modelChoices input[value='unidentified']").is_disabled())
+                page.locator("#resetFiltersBtn").click()
+                self.assertFalse(run_popup.is_visible())
+                self.assertEqual(page.locator("#kpiRuns").inner_text(), "7")
+
                 page.set_viewport_size({"width": 320, "height": 740})
                 page.locator("#mobileSidebarToggle").click()
+                run_toggle.click()
+                self.assertTrue(run_popup.is_visible())
+                self.assertTrue(hide_no_accuracy.is_visible())
                 filter_toggle.click()
+                self.assertFalse(run_popup.is_visible())
                 producers.get_by_role("checkbox", name="Alibaba", exact=True).check()
                 weights.check()
                 self.assertEqual(page.locator("#kpiRuns").inner_text(), "1")
-                providers.get_by_role("checkbox", name="OpenRouter", exact=True).check()
-                self.assertEqual(page.locator("#kpiRuns").inner_text(), "0")
+                self.assertTrue(providers.get_by_role("checkbox", name="OpenRouter", exact=True).is_disabled())
+                self.assertEqual(page.locator("#kpiRuns").inner_text(), "1")
                 width, available_width = page.locator("#dashboardSidebarScroll").evaluate(
                     "node => [node.scrollWidth, node.clientWidth]",
                 )

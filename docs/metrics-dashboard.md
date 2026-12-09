@@ -110,14 +110,14 @@ all contributing runs to be loaded.
 The left sidebar controls the active subset of runs:
 
 - `Tasks` and `Models`: expandable checklists that show available and selected counts
-- `Model filters`: filter by producer, recorded API provider, or open weights, with removable chips for active choices
-- `Time Ranges (OR)`: one or more timestamp windows
-- `Hide runs without accuracy`: hide runs that do not expose an accuracy metric
+- The Models filter icon opens producer, API provider, and open-weights options. Active choices appear as removable chips.
+- The Runs filter icon opens the date ranges and `Hide runs without accuracy` option.
 - `Tags`: clickable chips derived from semicolon-delimited run tags
 
 Useful behavior:
 
 - click individual checkboxes or use Shift-click to select a range
+- choices with no runs under the other filters stay visible and dimmed. Selected tasks, models, and model facets can still be cleared individually
 - multiple producers or multiple API providers match any of the checked choices in that group. Runs must satisfy both groups when both are set
 - `Open weights only` uses known model releases and publication metadata, including the benchmark's `open source` tag
 - time ranges are additive, not exclusive

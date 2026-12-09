@@ -133,9 +133,11 @@ const els = {
   modelProviderChoices: document.querySelector("#modelProviderChoices"),
   openWeightsOnly: document.querySelector("#openWeightsOnly"),
   activeModelFilters: document.querySelector("#activeModelFilters"),
+  runPickerCount: document.querySelector("#runPickerCount"),
+  runFiltersToggle: document.querySelector("#runFiltersToggle"),
+  runFiltersPanel: document.querySelector("#runFiltersPanel"),
   timeRangeList: document.querySelector("#timeRangeList"),
   addTimeRangeBtn: document.querySelector("#addTimeRangeBtn"),
-  timeRangeSummary: document.querySelector("#timeRangeSummary"),
   sortSelect: document.querySelector("#sortSelect"),
   leaderboardMetricField: document.querySelector(".leaderboard-metric-field"),
   hideNoAccuracy: document.querySelector("#hideNoAccuracy"),
@@ -179,6 +181,11 @@ const els = {
   clusterModalClose: document.querySelector("#clusterModalClose"),
   barRowTemplate: document.querySelector("#barRowTemplate"),
 };
+
+const sidebarFilterPanels = [
+  { toggle: els.modelFiltersToggle, panel: els.modelFiltersPanel },
+  { toggle: els.runFiltersToggle, panel: els.runFiltersPanel },
+];
 
 const METRIC_KEYS = new Set(["accuracy", "cohen_kappa", "macro_f1", "macro_precision", "macro_recall", "calibration_ece"]);
 const PERCENT_METRIC_KEYS = new Set([
@@ -2749,11 +2756,11 @@ function hasModelFilters() {
   return Boolean(producers.length || providers.length || openWeightsOnly);
 }
 
-function matchesModelFilters(run) {
+function matchesModelFilters(run, options) {
   const { producers, providers, openWeightsOnly } = state.modelFilters;
-  return (!producers.length || producers.includes(run.modelProducer)) &&
-    (!providers.length || providers.includes(run.apiProvider)) &&
-    (!openWeightsOnly || run.openWeights);
+  return (options.ignoreProducers === true || !producers.length || producers.includes(run.modelProducer)) &&
+    (options.ignoreProviders === true || !providers.length || providers.includes(run.apiProvider)) &&
+    (options.ignoreOpenWeights === true || !openWeightsOnly || run.openWeights);
 }
 
 function providerLabel(provider) {
@@ -3015,11 +3022,18 @@ function resetPriceScatterZoom() {
   renderLeaderboard(state.filtered);
 }
 
+function setFilterChoiceAvailability(input, available, title = "") {
+  input.disabled = !available && !input.checked;
+  const row = input.parentElement;
+  row.classList.toggle("is-unavailable", !available);
+  row.title = available ? title : "No runs match this choice with the current filters.";
+}
+
 function renderFilterChoices(container, choices, selectedValues) {
   const selected = new Set(selectedValues);
   const previous = [...container.children];
   const existing = new Map(previous.map((row) => [row.firstElementChild.value, row]));
-  const rows = choices.map(({ value, label = value, details = "", title = "" }) => {
+  const rows = choices.map(({ value, label = value, details = "", title = "", available = true }) => {
     let row = existing.get(value);
     if (!row) {
       row = document.createElement("label");
@@ -3035,7 +3049,7 @@ function renderFilterChoices(container, choices, selectedValues) {
     }
     const [box, copy] = row.children;
     box.checked = selected.has(value);
-    row.title = title;
+    setFilterChoiceAvailability(box, available, title);
     copy.firstElementChild.textContent = label;
     copy.lastElementChild.textContent = details;
     copy.lastElementChild.hidden = !details;
@@ -3054,10 +3068,10 @@ function setupFilterChecklist(container, clearButton, getSelection, setSelection
   let anchorValue;
   container.addEventListener("click", (event) => {
     const box = event.target;
-    if (!box.matches("input[type=checkbox]")) {
+    if (!box.matches("input[type=checkbox]:not(:disabled)")) {
       return;
     }
-    const visibleChoices = [...container.querySelectorAll("input[type=checkbox]")];
+    const visibleChoices = [...container.querySelectorAll("input[type=checkbox]:not(:disabled)")];
     const currentIndex = visibleChoices.indexOf(box);
     const anchorIndex = visibleChoices.findIndex((choice) => choice.value === anchorValue);
     const changed = event.shiftKey && anchorIndex >= 0
@@ -3077,7 +3091,7 @@ function setupFilterChecklist(container, clearButton, getSelection, setSelection
   clearButton.addEventListener("click", () => {
     anchorValue = undefined;
     setSelection([]);
-    container.querySelector("input[type=checkbox]")?.focus({ preventScroll: true });
+    container.querySelector("input[type=checkbox]:not(:disabled)")?.focus({ preventScroll: true });
   });
 }
 
@@ -3212,9 +3226,6 @@ function renderTimeRangeControls() {
   if (els.addTimeRangeBtn) {
     els.addTimeRangeBtn.disabled = activeRanges.length === 0;
   }
-  if (els.timeRangeSummary) {
-    els.timeRangeSummary.textContent = "";
-  }
 }
 
 function setupFilters() {
@@ -3222,9 +3233,9 @@ function setupFilters() {
   setupFilterChecklist(els.modelChoices, els.clearModelSelection, () => state.selectedModels, setSelectedModels);
   els.taskPickerToggle.addEventListener("click", () => setTaskPickerExpanded(els.taskPickerBody.hidden));
   els.modelPickerToggle.addEventListener("click", () => setModelPickerExpanded(els.modelPickerBody.hidden));
-  els.modelFiltersToggle.addEventListener("click", () => {
-    setPickerExpanded(els.modelFiltersToggle, els.modelFiltersPanel, els.modelFiltersPanel.hidden);
-  });
+  for (const { toggle, panel } of sidebarFilterPanels) {
+    toggle.addEventListener("click", () => setPickerExpanded(toggle, panel, panel.hidden));
+  }
   els.modelFiltersPanel.addEventListener("change", () => {
     const checkedValues = (container) => [...container.querySelectorAll("input:checked")].map((box) => box.value);
     setModelFilters({
@@ -3234,10 +3245,11 @@ function setupFilters() {
     });
   });
   document.addEventListener("click", (event) => {
-    if (!els.modelFiltersPanel.hidden &&
-        !els.modelFiltersPanel.contains(event.target) &&
-        !els.modelFiltersToggle.contains(event.target)) {
-      setPickerExpanded(els.modelFiltersToggle, els.modelFiltersPanel, false);
+    const path = event.composedPath();
+    for (const { toggle, panel } of sidebarFilterPanels) {
+      if (!panel.hidden && !path.includes(panel) && !path.includes(toggle)) {
+        setPickerExpanded(toggle, panel, false);
+      }
     }
   });
 
@@ -3337,12 +3349,13 @@ function setupResponsiveShell() {
   });
 
   document.addEventListener("keydown", (event) => {
-    if (event.key !== "Escape") {
+    if (event.key !== "Escape" || event.defaultPrevented) {
       return;
     }
-    if (!els.modelFiltersPanel.hidden) {
-      setPickerExpanded(els.modelFiltersToggle, els.modelFiltersPanel, false);
-      els.modelFiltersToggle.focus({ preventScroll: true });
+    const open = sidebarFilterPanels.find(({ panel }) => !panel.hidden);
+    if (open) {
+      setPickerExpanded(open.toggle, open.panel, false);
+      open.toggle.focus({ preventScroll: true });
     } else if (state.mobileSidebarOpen) {
       setMobileSidebarOpen(false);
     }
@@ -3630,23 +3643,23 @@ function getDistributionStats(values) {
   };
 }
 
-function getFilteredRuns(options = {}) {
-  const ignoreTasks = options.ignoreTasks === true;
+function getMatchingRuns(options = {}) {
   const selectedTasks = state.selectedTasks;
   const selectedModels = state.selectedModels;
   const selectedTags = state.selectedTags;
   const activeTimeRanges = getActiveTimeRanges();
-  let runs = state.runs.filter((run) => {
-    if (options.includeTemperatureOverrides !== true && !hasSelectedTemperatureTag() && isTemperatureOverrideRun(run)) {
+  const excludeTemperatureOverrides = options.includeTemperatureOverrides !== true && !hasSelectedTemperatureTag();
+  return state.runs.filter((run) => {
+    if (excludeTemperatureOverrides && isTemperatureOverrideRun(run)) {
       return false;
     }
-    if (!ignoreTasks && !isAllSelected(selectedTasks) && !selectedTasks.includes(run.task)) {
+    if (options.ignoreTasks !== true && !isAllSelected(selectedTasks) && !selectedTasks.includes(run.task)) {
       return false;
     }
-    if (!isAllSelected(selectedModels) && !selectedModels.includes(run.model)) {
+    if (options.ignoreModels !== true && !isAllSelected(selectedModels) && !selectedModels.includes(run.model)) {
       return false;
     }
-    if (!matchesModelFilters(run)) {
+    if (!matchesModelFilters(run, options)) {
       return false;
     }
     if (options.ignoreTags !== true && !isAllSelected(selectedTags)) {
@@ -3655,7 +3668,7 @@ function getFilteredRuns(options = {}) {
         return false;
       }
     }
-    if (state.hideNoAccuracy && run.accuracy === null) {
+    if (options.ignoreAccuracy !== true && state.hideNoAccuracy && run.accuracy === null) {
       return false;
     }
     if (activeTimeRanges.length) {
@@ -3678,7 +3691,10 @@ function getFilteredRuns(options = {}) {
     }
     return true;
   });
+}
 
+function getFilteredRuns(options = {}) {
+  const runs = getMatchingRuns(options);
   runs.sort((a, b) => {
     const primary = compareMetricNumbers(getMetricValueForRun(a, state.sortBy), getMetricValueForRun(b, state.sortBy), state.sortBy);
     if (primary !== 0) return primary;
@@ -3688,6 +3704,11 @@ function getFilteredRuns(options = {}) {
   });
 
   return runs;
+}
+
+function getAvailableFilterRuns(options) {
+  // An inspectable run can make a choice available even when comparisons omit it.
+  return getMatchingRuns({ ...options, includeTemperatureOverrides: true });
 }
 
 function formatNum(value, digits = 2) {
@@ -3886,6 +3907,7 @@ function renderTaskControls() {
     ? uniqueNonEmptyStrings([...state.tasks, ...state.selectedTasks]) : state.tasks;
   state.selectedTasks = sanitizeSelections(state.selectedTasks, allowedTasks);
   const matches = getFilterSearchMatches(allowedTasks);
+  const available = new Set(getAvailableFilterRuns({ ignoreTasks: true }).map((run) => run.task));
   const selected = new Set(state.selectedTasks);
   const visibleTasks = allowedTasks.filter((task) => matches.has(task) || selected.has(task));
   const descriptions = new Map();
@@ -3898,8 +3920,10 @@ function renderTaskControls() {
   renderFilterChoices(els.taskChoices, visibleTasks.map((task) => ({
     value: task,
     title: descriptions.get(task),
+    available: available.has(task),
   })), state.selectedTasks);
-  renderPickerSummary(els.taskPickerCount, matches.size, allowedTasks.length, selected.size);
+  const availableCount = [...matches].filter((task) => available.has(task)).length;
+  renderPickerSummary(els.taskPickerCount, availableCount, allowedTasks.length, selected.size);
   els.clearTaskSelection.disabled = selected.size === 0;
   els.noTaskChoices.hidden = visibleTasks.length > 0;
   return matches.size;
@@ -3908,17 +3932,16 @@ function renderTaskControls() {
 function renderModelControls() {
   state.selectedModels = sanitizeSelections(state.selectedModels, state.models);
   const selected = new Set(state.selectedModels);
-  const available = hasModelFilters()
-    ? new Set(state.runs.filter(matchesModelFilters).map((run) => run.model))
-    : new Set(state.models);
-  const matches = getFilterSearchMatches([...available], (model) => `${model} ${state.modelProducers.get(model) || ""}`);
+  const available = new Set(getAvailableFilterRuns({ ignoreModels: true }).map((run) => run.model));
+  const matches = getFilterSearchMatches(state.models, (model) => `${model} ${state.modelProducers.get(model) || ""}`);
   const visibleModels = state.models.filter((model) => matches.has(model) || selected.has(model));
   renderFilterChoices(els.modelChoices, visibleModels.map((model) => ({
     value: model,
     details: state.modelProducers.get(model) || "Unknown producer",
-    title: available.has(model) ? "" : "No runs for this model match the current model filters.",
+    available: available.has(model),
   })), state.selectedModels);
-  renderPickerSummary(els.modelPickerCount, matches.size, state.models.length, selected.size);
+  const availableCount = [...matches].filter((model) => available.has(model)).length;
+  renderPickerSummary(els.modelPickerCount, availableCount, state.models.length, selected.size);
   els.clearModelSelection.disabled = selected.size === 0;
   els.noModelChoices.hidden = visibleModels.length > 0;
   return matches.size;
@@ -3934,12 +3957,20 @@ function renderPickerSummary(element, available, total, selected) {
 
 function renderModelFilterControls() {
   const { producers, providers, openWeightsOnly } = state.modelFilters;
-  renderFilterChoices(els.modelProducerChoices, state.modelFacetOptions.producers.map((value) => ({ value })), producers);
+  const availableProducers = new Set(getAvailableFilterRuns({ ignoreProducers: true }).map((run) => run.modelProducer));
+  const availableProviders = new Set(getAvailableFilterRuns({ ignoreProviders: true }).map((run) => run.apiProvider));
+  renderFilterChoices(els.modelProducerChoices, state.modelFacetOptions.producers.map((value) => ({
+    value,
+    available: availableProducers.has(value),
+  })), producers);
   renderFilterChoices(els.modelProviderChoices, state.modelFacetOptions.providers.map((value) => ({
     value,
     label: providerLabel(value),
+    available: availableProviders.has(value),
   })), providers);
   els.openWeightsOnly.checked = openWeightsOnly;
+  setFilterChoiceAvailability(els.openWeightsOnly, getAvailableFilterRuns({ ignoreOpenWeights: true }).some((run) => run.openWeights));
+  els.modelFiltersToggle.classList.toggle("has-active-filters", hasModelFilters());
 
   const chips = [];
   function addChip(label, nextFilters) {
@@ -3967,13 +3998,21 @@ function renderModelFilterControls() {
   els.activeModelFilters.hidden = chips.length === 0;
 }
 
+function renderRunFilterControls(availableCount) {
+  renderPickerSummary(els.runPickerCount, availableCount, state.runs.length, 0);
+  els.runFiltersToggle.classList.toggle("has-active-filters", state.hideNoAccuracy || getActiveTimeRanges().length > 0);
+  els.hideNoAccuracy.checked = state.hideNoAccuracy;
+  setFilterChoiceAvailability(els.hideNoAccuracy, getAvailableFilterRuns({ ignoreAccuracy: true }).some((run) => run.accuracy !== null));
+  renderTimeRangeControls();
+}
+
 function renderTagControls() {
   const tags = ["ALL", ...state.tags];
   state.selectedTags = sanitizeSelections(state.selectedTags, state.tags);
 
   // Count every inspectable run, including temperature overrides retained in the
   // runs table. Comparison eligibility must not disable their filter chips.
-  const availableRuns = getFilteredRuns({ ignoreTags: true, includeTemperatureOverrides: true });
+  const availableRuns = getAvailableFilterRuns({ ignoreTags: true });
   const counts = availableRuns.reduce((acc, run) => {
     const runTags = Array.isArray(run.tags) ? run.tags : [];
     runTags.forEach((tag) => {
@@ -9229,19 +9268,19 @@ function setupModalControls() {
 
 function render() {
   state.filtered = getFilteredRuns();
-  els.hideNoAccuracy.checked = state.hideNoAccuracy;
+  const inspectableRuns = getFilteredRuns({ includeTemperatureOverrides: true });
   renderFilterSearchControl();
   renderTaskControls();
   renderModelControls();
   renderModelFilterControls();
   renderTagControls();
-  renderTimeRangeControls();
+  renderRunFilterControls(inspectableRuns.length);
   updateMobileFilterSummary();
   updateResetFiltersButton();
   renderKpis(state.filtered);
   renderLeaderboard(state.filtered);
   renderTokenSignals(state.filtered);
-  renderTable(getFilteredRuns({ includeTemperatureOverrides: true }));
+  renderTable(inspectableRuns);
   requestAnimationFrame(() => {
     updateSidebarScrollAffordances();
   });

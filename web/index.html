@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="./styles.css?v=20261209-model-filters">
+  <link rel="stylesheet" href="./styles.css?v=20261209-run-filters">
 </head>
 <body>
   <div class="app-shell">
@@ -118,17 +118,21 @@
             </div>
           </div>
           <div class="filter-selector">
-            <div class="model-picker-header">
+            <div class="filter-picker-header">
               <div class="filter-picker-title">
                 <strong>Models</strong>
                 <span id="modelPickerCount" class="filter-picker-count" aria-live="polite">0 available</span>
               </div>
               <div class="filter-picker-actions">
-                <button id="modelFiltersToggle" class="btn model-filters-toggle" type="button" aria-expanded="false" aria-controls="modelFiltersPanel">Model filters</button>
+                <button id="modelFiltersToggle" class="btn icon-btn filter-options-toggle" type="button" aria-label="Model filters" title="Model filters" aria-expanded="false" aria-controls="modelFiltersPanel">
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M4 5h16l-6 7v5l-4 2v-7z"></path>
+                  </svg>
+                </button>
                 <button id="modelPickerToggle" class="filter-picker-toggle filter-picker-action" type="button" aria-expanded="false" aria-controls="modelPickerBody">Show models</button>
               </div>
             </div>
-            <div id="modelFiltersPanel" class="model-filters-panel" hidden>
+            <div id="modelFiltersPanel" class="filter-options-panel" hidden>
               <fieldset>
                 <legend>Producer</legend>
                 <div id="modelProducerChoices" class="model-facet-choices"></div>
@@ -149,18 +153,34 @@
               <p id="noModelChoices" class="filter-empty" hidden>No models match your search and filters.</p>
             </div>
           </div>
-          <div class="field">
-            <span>Time Ranges (OR)</span>
-            <div id="timeRangeList" class="time-range-list" aria-label="Time range filters"></div>
-            <div class="time-range-actions">
-              <button id="addTimeRangeBtn" class="btn time-range-btn" type="button">Add Range</button>
+          <div class="filter-selector">
+            <div class="filter-picker-header">
+              <div class="filter-picker-title">
+                <strong>Runs</strong>
+                <span id="runPickerCount" class="filter-picker-count" aria-live="polite">0 available</span>
+              </div>
+              <div class="filter-picker-actions">
+                <button id="runFiltersToggle" class="btn icon-btn filter-options-toggle" type="button" aria-label="Run filters" title="Run filters" aria-expanded="false" aria-controls="runFiltersPanel">
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M4 5h16l-6 7v5l-4 2v-7z"></path>
+                  </svg>
+                </button>
+              </div>
             </div>
-            <small id="timeRangeSummary" class="field-hint"></small>
+            <div id="runFiltersPanel" class="filter-options-panel" hidden>
+              <div class="field">
+                <span>Time Ranges (OR)</span>
+                <div id="timeRangeList" class="time-range-list" aria-label="Time range filters"></div>
+                <div class="time-range-actions">
+                  <button id="addTimeRangeBtn" class="btn time-range-btn" type="button">Add Range</button>
+                </div>
+              </div>
+              <label class="checkbox run-accuracy-option">
+                <input id="hideNoAccuracy" type="checkbox">
+                <span>Hide runs without accuracy</span>
+              </label>
+            </div>
           </div>
-          <label class="checkbox">
-            <input id="hideNoAccuracy" type="checkbox">
-            <span>Hide runs without accuracy</span>
-          </label>
         </section>
 
         <section class="panel">
@@ -321,12 +341,19 @@
       </details>
 
       <footer class="dashboard-footer">
-        <p>
-          Created by
-          <a href="https://oajd.ff.cuni.cz/en/department/people/ondrej-tichy/">Ondrej Tichy</a> 
-          (<a href="mailto:ondrej.tichy@ff.cuni.cz">ondrej.tichy@ff.cuni.cz</a>) et al.
-          at the Department of Linguistics, Faculty of Arts, Charles University.
-        </p>
+        <div class="footer-copy">
+          <p>
+            Created by
+            <a href="https://oajd.ff.cuni.cz/en/department/people/ondrej-tichy/">Ondrej Tichy</a>
+            (<a href="mailto:ondrej.tichy@ff.cuni.cz">ondrej.tichy@ff.cuni.cz</a>) et al.
+            at the Department of Linguistics, Faculty of Arts, Charles University.
+          </p>
+          <p>
+            See: Tichý, O., Marklová, A., Bulantová, B., Titlbachová, M., &amp; Milička, J. (2026).
+            Benchmarking large language models for linguistic annotation. In arXiv [cs.CL].
+            <a href="https://doi.org/10.48550/ARXIV.2611.21291">https://doi.org/10.48550/ARXIV.2611.21291</a>
+          </p>
+        </div>
         <a
           class="footer-github-link"
           href="https://github.com/otichy/dhAIBench"
@@ -382,6 +409,6 @@
   <script src="./custom_leaderboard.js?v=20260910-3"></script>
   <script src="./custom_leaderboard_view.js?v=20260910-3"></script>
   <script src="./analytics.local.js"></script>
-  <script src="./app.js?v=20261209-model-filters"></script>
+  <script src="./app.js?v=20261209-run-filters"></script>
 </body>
 </html>
