@@ -101,10 +101,11 @@ class CustomLeaderboardBrowserTests(unittest.TestCase):
                 self.assertTrue(shared_button.is_enabled())
                 self.assertIn("Select 1 task shared by 3 filtered models", shared_button.get_attribute("title"))
                 shared_button.click()
-                self.assertEqual(page.locator("#taskSelect").evaluate("node => Array.from(node.selectedOptions, option => option.value)"), ["A"])
+                self.assertEqual(page.locator("#taskChoices input:checked").evaluate_all("boxes => boxes.map(box => box.value)"), ["A"])
                 self.assertEqual(page.locator(".custom-weight-row").count(), 1)
                 self.assertIn("3 ranked models", page.locator(".custom-summary").inner_text())
-                page.locator("#taskSelect").select_option("ALL")
+                page.locator("#taskPickerToggle").click()
+                page.locator("#clearTaskSelection").click()
                 page.get_by_role("button", name="Select all", exact=True).click()
                 self.assertEqual(page.locator(".custom-weight-row").count(), 2)
                 def marker_styles():
@@ -183,10 +184,12 @@ class CustomLeaderboardBrowserTests(unittest.TestCase):
                         self.assertFalse(overlaps, (left, right))
                 page.locator("#customTask1").check()
                 # A model filter must not renormalize away its missing B task.
-                page.locator("#modelSelect").select_option("incomplete")
+                page.get_by_role("button", name="Show models", exact=True).click()
+                page.locator("#modelChoices input[value='incomplete']").check()
                 self.assertIn("0 ranked models", page.locator(".custom-summary").inner_text())
                 self.assertEqual(page.locator(".custom-chart, .custom-legend, .custom-legend-heading").count(), 0)
-                page.locator("#modelSelect").select_option("unpriced")
+                page.locator("#clearModelSelection").click()
+                page.locator("#modelChoices input[value='unpriced']").check()
                 self.assertIn("1 ranked models", page.locator(".custom-summary").inner_text())
                 self.assertEqual(page.locator(".custom-chart, .custom-legend, .custom-legend-heading").count(), 0)
                 page.evaluate("localStorage.clear()")
@@ -216,6 +219,123 @@ class CustomLeaderboardBrowserTests(unittest.TestCase):
                 page.locator(".custom-ranking").wait_for()
                 self.assertIn("0 ranked models", page.locator(".custom-summary").inner_text())
                 self.assertEqual(page.get_by_role("spinbutton", name="Weight for B", exact=True).count(), 1)
+                self.assertEqual(errors, [])
+                browser.close()
+        finally:
+            server.shutdown()
+            server.server_close()
+
+    def test_sidebar_disclosures_and_model_facets(self):
+        server = ThreadingHTTPServer(("127.0.0.1", 0), partial(QuietHandler, directory=str(ROOT)))
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        fixtures = {}
+        for index, (model, provider, task, requested, tags) in enumerate([
+            ("gemini-3.1-pro-preview", "vertex", "A", "", ""),
+            ("gemini-3.1-pro-preview", "requesty", "A", "", ""),
+            ("gemma-4-26b-a4b-it", "google", "A", "", ""),
+            ("deepseek-v3.2", "requesty", "B", "", ""),
+            ("qwen3.6", "openrouter", "B", "qwen/qwen3.6-plus:free", ""),
+            ("qwen3.6", "ufal", "B", "mlx-community/Qwen3.6-35B-A3B-8bit", "open source"),
+            ("unidentified", "fixture", "C", "", ""),
+        ]):
+            name = f"facet{index}__{provider}__{model}__2026-09-09-12-00__metrics.json"
+            fixtures[name] = {
+                "model": model,
+                "model_details": {"provider": provider, "model_for_requests": requested or model},
+                "run_config": {"task_name": task, "tags": tags},
+                "accuracy": .85, "evaluated_example_count": 10, "truth_label_count": 10,
+            }
+        try:
+            with sync_playwright() as p:
+                options = {"headless": True}
+                if os.environ.get("DHAIBENCH_BROWSER_CHANNEL"):
+                    options["channel"] = os.environ["DHAIBENCH_BROWSER_CHANNEL"]
+                browser = p.chromium.launch(**options)
+                page = browser.new_page(viewport={"width": 1280, "height": 900})
+                errors = []
+                page.on("pageerror", lambda error: errors.append(str(error)))
+                page.route("**/metrics-manifest.json", lambda route: route.fulfill(json={
+                    "metrics_files": ["../data/metrics/" + name for name in fixtures],
+                }))
+                page.route("**/agreement_*.json", lambda route: route.fulfill(status=404, body=""))
+                page.route("**/facet*__metrics.json", lambda route: route.fulfill(
+                    json=fixtures[route.request.url.rsplit("/", 1)[-1]],
+                ))
+                page.goto(f"http://127.0.0.1:{server.server_port}/web/")
+                page.wait_for_function("document.querySelector('#kpiRuns').textContent === '7'")
+                task_toggle = page.locator("#taskPickerToggle")
+                model_toggle = page.locator("#modelPickerToggle")
+                filter_toggle = page.locator("#modelFiltersToggle")
+                popup = page.locator("#modelFiltersPanel")
+                self.assertFalse(page.locator("#taskPickerBody").is_visible())
+                self.assertFalse(page.locator("#modelPickerBody").is_visible())
+                self.assertGreater(page.locator("#taskPickerCount").bounding_box()["y"],
+                                   task_toggle.locator("strong").bounding_box()["y"])
+                self.assertLess(filter_toggle.bounding_box()["x"], model_toggle.bounding_box()["x"])
+                task_toggle.click()
+                page.locator("#taskChoices input[value='A']").check()
+                page.locator("#taskChoices input[value='C']").click(modifiers=["Shift"])
+                self.assertEqual(page.locator("#taskChoices input:checked").count(), 3)
+                self.assertIn("3 selected", page.locator("#taskPickerCount").inner_text())
+                page.locator("#clearTaskSelection").click()
+                task_toggle.click()
+
+                filter_toggle.click()
+                self.assertTrue(popup.is_visible())
+                self.assertFalse(page.locator("#modelPickerBody").is_visible())
+                weights = popup.get_by_role("checkbox", name="Open weights only", exact=True)
+                producers = page.locator("#modelProducerChoices")
+                providers = page.locator("#modelProviderChoices")
+                producers.get_by_role("checkbox", name="Google", exact=True).check()
+                self.assertEqual(page.locator("#kpiRuns").inner_text(), "3")
+                providers.get_by_role("checkbox", name="Requesty", exact=True).check()
+                self.assertEqual(page.locator("#kpiRuns").inner_text(), "1")
+                providers.get_by_role("checkbox", name="Vertex AI", exact=True).check()
+                self.assertEqual(page.locator("#kpiRuns").inner_text(), "2")
+                providers.get_by_role("checkbox", name="Google AI", exact=True).check()
+                weights.check()
+                self.assertEqual(page.locator("#kpiRuns").inner_text(), "1")
+                self.assertIn("1 of 5 available", page.locator("#modelPickerCount").inner_text())
+                self.assertIn("producer=Google", page.url)
+                self.assertIn("provider=vertex", page.url)
+                self.assertIn("openWeights=1", page.url)
+                shared = page.url
+                page.evaluate("history.replaceState(null, '', location.pathname)")
+                page.reload()
+                page.wait_for_function("document.querySelector('#kpiRuns').textContent === '1'")
+                page.evaluate("localStorage.clear()")
+                page.goto(shared)
+                page.reload()
+                page.wait_for_function("document.querySelector('#kpiRuns').textContent === '1'")
+                model_toggle.click()
+                self.assertEqual(page.locator("#modelChoices input").evaluate_all("boxes => boxes.map(box => box.value)"),
+                                 ["gemma-4-26b-a4b-it"])
+                page.locator("#modelChoices input").check()
+                model_toggle.click()
+                self.assertIn("1 selected", page.locator("#modelPickerCount").inner_text())
+                model_toggle.click()
+                self.assertTrue(page.locator("#modelChoices input").is_checked())
+                page.get_by_role("button", name="Remove Vertex AI · API provider filter").click()
+                self.assertNotIn("provider=vertex", page.url)
+                page.locator("#resetFiltersBtn").click()
+                self.assertEqual(page.locator("#kpiRuns").inner_text(), "7")
+                self.assertEqual(page.locator("#activeModelFilters button").count(), 0)
+
+                page.set_viewport_size({"width": 320, "height": 740})
+                page.locator("#mobileSidebarToggle").click()
+                filter_toggle.click()
+                producers.get_by_role("checkbox", name="Alibaba", exact=True).check()
+                weights.check()
+                self.assertEqual(page.locator("#kpiRuns").inner_text(), "1")
+                providers.get_by_role("checkbox", name="OpenRouter", exact=True).check()
+                self.assertEqual(page.locator("#kpiRuns").inner_text(), "0")
+                width, available_width = page.locator("#dashboardSidebarScroll").evaluate(
+                    "node => [node.scrollWidth, node.clientWidth]",
+                )
+                self.assertLessEqual(width, available_width)
+                page.keyboard.press("Escape")
+                self.assertFalse(popup.is_visible())
+                self.assertEqual(page.locator("#mobileSidebarToggle").get_attribute("aria-expanded"), "true")
                 self.assertEqual(errors, [])
                 browser.close()
         finally:

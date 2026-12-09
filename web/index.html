@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="./styles.css?v=20261112-system-prompt">
+  <link rel="stylesheet" href="./styles.css?v=20261209-model-filters">
 </head>
 <body>
   <div class="app-shell">
@@ -103,17 +103,52 @@
 
         <section class="panel">
           <h2>Filters</h2>
-          <label class="field">
-            <span>Task (multi-select)</span>
-            <select id="taskSelect" multiple size="6"></select>
-            <small class="field-hint">Use Ctrl/Cmd or Shift for quick range selection.</small>
-            <div id="taskChipList" class="mobile-choice-list" aria-label="Task filters"></div>
-          </label>
-          <label class="field">
-            <span>Model (multi-select)</span>
-            <select id="modelSelect" multiple size="8"></select>
-            <div id="modelChipList" class="mobile-choice-list" aria-label="Model filters"></div>
-          </label>
+          <div class="filter-selector">
+            <button id="taskPickerToggle" class="filter-picker-toggle task-picker-toggle" type="button" aria-expanded="false" aria-controls="taskPickerBody">
+              <span class="filter-picker-title">
+                <strong>Tasks</strong>
+                <span id="taskPickerCount" class="filter-picker-count" aria-live="polite">0 available</span>
+              </span>
+              <span id="taskPickerAction" class="filter-picker-action" aria-hidden="true">Show tasks</span>
+            </button>
+            <div id="taskPickerBody" class="filter-picker-body" hidden>
+              <button id="clearTaskSelection" class="filter-clear-btn" type="button" disabled>All Tasks</button>
+              <div id="taskChoices" class="filter-choices" role="group" aria-label="Available tasks"></div>
+              <p id="noTaskChoices" class="filter-empty" hidden>No tasks match your search.</p>
+            </div>
+          </div>
+          <div class="filter-selector">
+            <div class="model-picker-header">
+              <div class="filter-picker-title">
+                <strong>Models</strong>
+                <span id="modelPickerCount" class="filter-picker-count" aria-live="polite">0 available</span>
+              </div>
+              <div class="filter-picker-actions">
+                <button id="modelFiltersToggle" class="btn model-filters-toggle" type="button" aria-expanded="false" aria-controls="modelFiltersPanel">Model filters</button>
+                <button id="modelPickerToggle" class="filter-picker-toggle filter-picker-action" type="button" aria-expanded="false" aria-controls="modelPickerBody">Show models</button>
+              </div>
+            </div>
+            <div id="modelFiltersPanel" class="model-filters-panel" hidden>
+              <fieldset>
+                <legend>Producer</legend>
+                <div id="modelProducerChoices" class="model-facet-choices"></div>
+              </fieldset>
+              <fieldset>
+                <legend>API provider</legend>
+                <div id="modelProviderChoices" class="model-facet-choices"></div>
+              </fieldset>
+              <label class="checkbox model-weights-option">
+                <input id="openWeightsOnly" type="checkbox">
+                <span>Open weights only</span>
+              </label>
+            </div>
+            <div id="activeModelFilters" class="chips active-model-filters" role="group" aria-label="Active model filters" hidden></div>
+            <div id="modelPickerBody" class="filter-picker-body" hidden>
+              <button id="clearModelSelection" class="filter-clear-btn" type="button" disabled>All Models</button>
+              <div id="modelChoices" class="filter-choices" role="group" aria-label="Available models"></div>
+              <p id="noModelChoices" class="filter-empty" hidden>No models match your search and filters.</p>
+            </div>
+          </div>
           <div class="field">
             <span>Time Ranges (OR)</span>
             <div id="timeRangeList" class="time-range-list" aria-label="Time range filters"></div>
@@ -342,10 +377,11 @@
 
   <script src="./config_prices.js"></script>
   <script src="./pricing.js"></script>
+  <script src="./model_metadata.js?v=20261209-model-filters"></script>
   <script src="./metrics_aggregation.js?v=20261103-temperature"></script>
   <script src="./custom_leaderboard.js?v=20260910-3"></script>
   <script src="./custom_leaderboard_view.js?v=20260910-3"></script>
   <script src="./analytics.local.js"></script>
-  <script src="./app.js?v=20261112-system-prompt"></script>
+  <script src="./app.js?v=20261209-model-filters"></script>
 </body>
 </html>

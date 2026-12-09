@@ -15,7 +15,7 @@ The dashboard loads metrics files and derives a run catalogue with:
 
 The main screen includes:
 
-- a filter sidebar for task, model, tags, time range, and missing-accuracy filtering
+- a filter sidebar for task, model, producer, API provider, open weights, tags, time range, and missing accuracy
 - KPI cards for total runs, total tasks, best accuracy, and total requests
 - a leaderboard area with multiple views
 - an agreement area for repeated-run and cross-model alpha
@@ -109,15 +109,17 @@ all contributing runs to be loaded.
 
 The left sidebar controls the active subset of runs:
 
-- `Task`: multi-select task filter
-- `Model`: multi-select model filter
+- `Tasks` and `Models`: expandable checklists that show available and selected counts
+- `Model filters`: filter by producer, recorded API provider, or open weights, with removable chips for active choices
 - `Time Ranges (OR)`: one or more timestamp windows
 - `Hide runs without accuracy`: hide runs that do not expose an accuracy metric
 - `Tags`: clickable chips derived from semicolon-delimited run tags
 
 Useful behavior:
 
-- desktop multi-select supports Ctrl/Cmd and Shift
+- click individual checkboxes or use Shift-click to select a range
+- multiple producers or multiple API providers match any of the checked choices in that group. Runs must satisfy both groups when both are set
+- `Open weights only` uses known model releases and publication metadata, including the benchmark's `open source` tag
 - time ranges are additive, not exclusive
 - `Reset All Filters` clears the current selection
 - the sidebar can be collapsed, reopened, and used from the mobile filter drawer

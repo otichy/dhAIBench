@@ -23,15 +23,31 @@ const metricsAggregationApi =
   window.DHAIBenchMetricsAggregation && typeof window.DHAIBenchMetricsAggregation.buildBalancedAggregate === "function"
     ? window.DHAIBenchMetricsAggregation
     : null;
+const API_PROVIDER_LABELS = {
+  anthropic: "Anthropic",
+  "e-infra": "e-INFRA",
+  google: "Google AI",
+  huggingface: "Hugging Face",
+  inception: "Inception",
+  openai: "OpenAI",
+  openrouter: "OpenRouter",
+  requesty: "Requesty",
+  ufal: "ÚFAL",
+  unknown: "Unknown",
+  vertex: "Vertex AI",
+};
 
 const state = {
   runs: [],
   filtered: [],
   tasks: [],
   models: [],
+  modelProducers: new Map(),
+  modelFacetOptions: { producers: [], providers: [] },
   tags: [],
   selectedTasks: [],
   selectedModels: [],
+  modelFilters: { producers: [], providers: [], openWeightsOnly: false },
   selectedTags: [],
   filterSearchQuery: "",
   timeRanges: [{ from: "", to: "" }],
@@ -98,10 +114,25 @@ const els = {
   mobileFilterSummary: document.querySelector("#mobileFilterSummary"),
   sidebarCloseBtn: document.querySelector("#sidebarCloseBtn"),
   sidebarBackdrop: document.querySelector("#sidebarBackdrop"),
-  taskSelect: document.querySelector("#taskSelect"),
-  taskChipList: document.querySelector("#taskChipList"),
-  modelSelect: document.querySelector("#modelSelect"),
-  modelChipList: document.querySelector("#modelChipList"),
+  taskPickerToggle: document.querySelector("#taskPickerToggle"),
+  taskPickerAction: document.querySelector("#taskPickerAction"),
+  taskPickerCount: document.querySelector("#taskPickerCount"),
+  taskPickerBody: document.querySelector("#taskPickerBody"),
+  taskChoices: document.querySelector("#taskChoices"),
+  noTaskChoices: document.querySelector("#noTaskChoices"),
+  clearTaskSelection: document.querySelector("#clearTaskSelection"),
+  modelPickerToggle: document.querySelector("#modelPickerToggle"),
+  modelPickerCount: document.querySelector("#modelPickerCount"),
+  modelPickerBody: document.querySelector("#modelPickerBody"),
+  modelChoices: document.querySelector("#modelChoices"),
+  noModelChoices: document.querySelector("#noModelChoices"),
+  clearModelSelection: document.querySelector("#clearModelSelection"),
+  modelFiltersToggle: document.querySelector("#modelFiltersToggle"),
+  modelFiltersPanel: document.querySelector("#modelFiltersPanel"),
+  modelProducerChoices: document.querySelector("#modelProducerChoices"),
+  modelProviderChoices: document.querySelector("#modelProviderChoices"),
+  openWeightsOnly: document.querySelector("#openWeightsOnly"),
+  activeModelFilters: document.querySelector("#activeModelFilters"),
   timeRangeList: document.querySelector("#timeRangeList"),
   addTimeRangeBtn: document.querySelector("#addTimeRangeBtn"),
   timeRangeSummary: document.querySelector("#timeRangeSummary"),
@@ -1035,6 +1066,12 @@ function normalizeRun(filePath, payload) {
     rawMetrics: payload,
   };
 
+  const { producer, openWeights } = window.DHAIBenchModelMetadata.describeModel(normalizedRun);
+  normalizedRun.modelProducer = producer;
+  normalizedRun.openWeights = openWeights;
+  const providerKey = asTrimmedString(pricingApi?.normalizeProviderKey?.(normalizedRun.provider));
+  normalizedRun.apiProvider = providerKey || normalizedRun.provider.toLowerCase() || "unknown";
+
   const pricing = pricingApi ? pricingApi.estimateRunCost(window.MODEL_PRICING_CATALOG, normalizedRun) : null;
   normalizedRun.pricing = pricing;
   normalizedRun.estimatedCostUsd = pricing && safeNum(pricing.estimatedCostUsd) !== null ? pricing.estimatedCostUsd : null;
@@ -1879,6 +1916,7 @@ function persistUiState() {
   const payload = {
     selectedTasks: state.selectedTasks,
     selectedModels: state.selectedModels,
+    modelFilters: state.modelFilters,
     selectedTags: state.selectedTags,
     filterSearchQuery: state.filterSearchQuery,
     timeRanges: normalizeTimeRanges(state.timeRanges),
@@ -1933,6 +1971,7 @@ function restoreUiState() {
       } else if (typeof payload.selectedModel === "string" && payload.selectedModel !== "ALL") {
         state.selectedModels = [payload.selectedModel];
       }
+      state.modelFilters = normalizeModelFilters(payload.modelFilters);
       if (Array.isArray(payload.selectedTags)) {
         state.selectedTags = uniqueNonEmptyStrings(payload.selectedTags);
       }
@@ -2185,7 +2224,12 @@ function buildShareSearchParams() {
 
   appendArrayParams(params, "task", state.selectedTasks);
   appendArrayParams(params, "model", state.selectedModels);
+  appendArrayParams(params, "producer", state.modelFilters.producers);
+  appendArrayParams(params, "provider", state.modelFilters.providers);
   appendArrayParams(params, "tag", state.selectedTags);
+  if (state.modelFilters.openWeightsOnly) {
+    params.set("openWeights", "1");
+  }
 
   const query = asTrimmedString(state.filterSearchQuery);
   if (query) {
@@ -2306,6 +2350,9 @@ function applyShareStateFromUrl() {
     "v",
     "task",
     "model",
+    "producer",
+    "provider",
+    "openWeights",
     "tag",
     "q",
     "time",
@@ -2375,6 +2422,11 @@ function applyShareStateFromUrl() {
 
   state.selectedTasks = getRepeatedParamValues(params, "task");
   state.selectedModels = getRepeatedParamValues(params, "model");
+  state.modelFilters = {
+    producers: getRepeatedParamValues(params, "producer"),
+    providers: getRepeatedParamValues(params, "provider"),
+    openWeightsOnly: parseBoolParam(params, "openWeights", false),
+  };
   state.selectedTags = getRepeatedParamValues(params, "tag");
 
   if (params.has("q")) {
@@ -2637,6 +2689,9 @@ function getActiveFilterCount() {
   return (
     (state.selectedTasks.length ? 1 : 0) +
     (state.selectedModels.length ? 1 : 0) +
+    (state.modelFilters.producers.length ? 1 : 0) +
+    (state.modelFilters.providers.length ? 1 : 0) +
+    (state.modelFilters.openWeightsOnly ? 1 : 0) +
     (state.selectedTags.length ? 1 : 0) +
     (getActiveTimeRanges().length ? 1 : 0) +
     (state.hideNoAccuracy ? 1 : 0)
@@ -2675,6 +2730,36 @@ function setSelectedModels(values) {
   render();
 }
 
+function normalizeModelFilters(filters) {
+  return {
+    producers: uniqueNonEmptyStrings(Array.isArray(filters?.producers) ? filters.producers : []),
+    providers: uniqueNonEmptyStrings(Array.isArray(filters?.providers) ? filters.providers : []),
+    openWeightsOnly: filters?.openWeightsOnly === true,
+  };
+}
+
+function setModelFilters(filters) {
+  state.modelFilters = normalizeModelFilters(filters);
+  persistUiState();
+  render();
+}
+
+function hasModelFilters() {
+  const { producers, providers, openWeightsOnly } = state.modelFilters;
+  return Boolean(producers.length || providers.length || openWeightsOnly);
+}
+
+function matchesModelFilters(run) {
+  const { producers, providers, openWeightsOnly } = state.modelFilters;
+  return (!producers.length || producers.includes(run.modelProducer)) &&
+    (!providers.length || providers.includes(run.apiProvider)) &&
+    (!openWeightsOnly || run.openWeights);
+}
+
+function providerLabel(provider) {
+  return Object.hasOwn(API_PROVIDER_LABELS, provider) ? API_PROVIDER_LABELS[provider] : provider;
+}
+
 function setSelectedTags(values) {
   state.selectedTags = sanitizeSelections(values, state.tags);
   persistUiState();
@@ -2685,20 +2770,27 @@ function normalizeFilterSearchQuery(value) {
   return asTrimmedString(value).toLocaleLowerCase();
 }
 
-function getVisibleFilterOptions(options, selectedValues, query = state.filterSearchQuery) {
-  const source = Array.isArray(options) ? options : [];
-  const selectedSet = new Set(Array.isArray(selectedValues) ? selectedValues : []);
-  const normalizedQuery = normalizeFilterSearchQuery(query);
-  if (!normalizedQuery) {
-    return source;
-  }
-  return source.filter((option) => {
-    const normalizedOption = asTrimmedString(option);
-    if (!normalizedOption) {
-      return false;
-    }
-    return selectedSet.has(option) || normalizedOption.toLocaleLowerCase().includes(normalizedQuery);
-  });
+function getFilterSearchMatches(options, searchText = (value) => value) {
+  const query = normalizeFilterSearchQuery(state.filterSearchQuery);
+  return new Set(query
+    ? options.filter((option) => normalizeFilterSearchQuery(searchText(option)).includes(query))
+    : options);
+}
+
+function setPickerExpanded(toggle, panel, expanded) {
+  toggle.setAttribute("aria-expanded", String(expanded));
+  panel.hidden = !expanded;
+  requestAnimationFrame(updateSidebarScrollAffordances);
+}
+
+function setTaskPickerExpanded(expanded) {
+  setPickerExpanded(els.taskPickerToggle, els.taskPickerBody, expanded);
+  els.taskPickerAction.textContent = expanded ? "Hide tasks" : "Show tasks";
+}
+
+function setModelPickerExpanded(expanded) {
+  setPickerExpanded(els.modelPickerToggle, els.modelPickerBody, expanded);
+  els.modelPickerToggle.textContent = expanded ? "Hide models" : "Show models";
 }
 
 function renderFilterSearchControl() {
@@ -2719,8 +2811,14 @@ function setFilterSearchQuery(value) {
   state.filterSearchQuery = nextValue;
   persistUiState();
   renderFilterSearchControl();
-  renderTaskControls();
-  renderModelControls();
+  const taskMatches = renderTaskControls();
+  const modelMatches = renderModelControls();
+  if (nextValue && taskMatches) {
+    setTaskPickerExpanded(true);
+  }
+  if (nextValue && modelMatches) {
+    setModelPickerExpanded(true);
+  }
   updateResetFiltersButton();
   requestAnimationFrame(() => {
     updateSidebarScrollAffordances();
@@ -2773,6 +2871,7 @@ function removeTimeRange(index) {
 function resetAllFilters() {
   state.selectedTasks = [];
   state.selectedModels = [];
+  state.modelFilters = normalizeModelFilters();
   state.selectedTags = [];
   state.filterSearchQuery = "";
   state.timeRanges = [createEmptyTimeRange()];
@@ -2780,30 +2879,6 @@ function resetAllFilters() {
   state.hideNoAccuracy = false;
   persistUiState();
   render();
-}
-
-function toggleTaskSelection(task) {
-  if (task === "ALL") {
-    setSelectedTasks([]);
-    return;
-  }
-  if (state.selectedTasks.includes(task)) {
-    setSelectedTasks(state.selectedTasks.filter((value) => value !== task));
-    return;
-  }
-  setSelectedTasks([...state.selectedTasks, task]);
-}
-
-function toggleModelSelection(model) {
-  if (model === "ALL") {
-    setSelectedModels([]);
-    return;
-  }
-  if (state.selectedModels.includes(model)) {
-    setSelectedModels(state.selectedModels.filter((value) => value !== model));
-    return;
-  }
-  setSelectedModels([...state.selectedModels, model]);
 }
 
 function toggleTagSelection(tag) {
@@ -2940,104 +3015,69 @@ function resetPriceScatterZoom() {
   renderLeaderboard(state.filtered);
 }
 
-function syncMultiSelectValue(selectElement, selectedValues) {
-  if (!selectElement) {
-    return;
-  }
-
-  const selected = new Set(Array.isArray(selectedValues) ? selectedValues : []);
-  const allSelected = selected.size === 0;
-  Array.from(selectElement.options).forEach((option) => {
-    const isSelected = allSelected ? option.value === "ALL" : selected.has(option.value);
-    option.selected = isSelected;
-    option.classList.toggle("is-selected", isSelected);
+function renderFilterChoices(container, choices, selectedValues) {
+  const selected = new Set(selectedValues);
+  const previous = [...container.children];
+  const existing = new Map(previous.map((row) => [row.firstElementChild.value, row]));
+  const rows = choices.map(({ value, label = value, details = "", title = "" }) => {
+    let row = existing.get(value);
+    if (!row) {
+      row = document.createElement("label");
+      row.className = "filter-choice";
+      const box = document.createElement("input");
+      box.type = "checkbox";
+      box.value = value;
+      const copy = document.createElement("span");
+      const detail = document.createElement("small");
+      detail.className = "filter-choice-details";
+      copy.append(document.createElement("span"), detail);
+      row.append(box, copy);
+    }
+    const [box, copy] = row.children;
+    box.checked = selected.has(value);
+    row.title = title;
+    copy.firstElementChild.textContent = label;
+    copy.lastElementChild.textContent = details;
+    copy.lastElementChild.hidden = !details;
+    return row;
   });
-  selectElement.classList.toggle("has-active-selection", !allSelected);
+  if (rows.length !== previous.length || rows.some((row, index) => row !== previous[index])) {
+    const focused = container.contains(document.activeElement) ? document.activeElement : null;
+    container.replaceChildren(...rows);
+    if (focused && container.contains(focused)) {
+      focused.focus({ preventScroll: true });
+    }
+  }
 }
 
-function syncTaskSelectValue() {
-  syncMultiSelectValue(els.taskSelect, state.selectedTasks);
-}
-
-function syncModelSelectValue() {
-  syncMultiSelectValue(els.modelSelect, state.selectedModels);
-}
-
-function getSelectValues(selectElement) {
-  return Array.from(selectElement.selectedOptions)
-    .map((option) => option.value)
-    .filter(Boolean);
-}
-
-function syncSelectOptions(selectElement, values, labelForValue, titleForValue = labelForValue) {
-  const desiredValues = Array.isArray(values) ? values : [];
-  const existingOptions = Array.from(selectElement.options);
-  const hasSameOptions =
-    existingOptions.length === desiredValues.length &&
-    existingOptions.every((option, index) => {
-      const desiredValue = desiredValues[index];
-      return option.value === desiredValue && option.textContent === labelForValue(desiredValue) &&
-        option.title === titleForValue(desiredValue);
+function setupFilterChecklist(container, clearButton, getSelection, setSelection) {
+  let anchorValue;
+  container.addEventListener("click", (event) => {
+    const box = event.target;
+    if (!box.matches("input[type=checkbox]")) {
+      return;
+    }
+    const visibleChoices = [...container.querySelectorAll("input[type=checkbox]")];
+    const currentIndex = visibleChoices.indexOf(box);
+    const anchorIndex = visibleChoices.findIndex((choice) => choice.value === anchorValue);
+    const changed = event.shiftKey && anchorIndex >= 0
+      ? visibleChoices.slice(Math.min(anchorIndex, currentIndex), Math.max(anchorIndex, currentIndex) + 1)
+      : [box];
+    const selected = new Set(getSelection());
+    changed.forEach((choice) => {
+      if (box.checked) {
+        selected.add(choice.value);
+      } else {
+        selected.delete(choice.value);
+      }
     });
-
-  if (hasSameOptions) {
-    return;
-  }
-
-  const fragment = document.createDocumentFragment();
-  desiredValues.forEach((value) => {
-    const option = document.createElement("option");
-    option.value = value;
-    option.textContent = labelForValue(value);
-    option.title = titleForValue(value);
-    fragment.appendChild(option);
+    anchorValue = box.value;
+    setSelection([...selected]);
   });
-
-  selectElement.replaceChildren(fragment);
-}
-
-function clearSelectionForAll(values) {
-  const normalized = uniqueNonEmptyStrings(values || []);
-  if (!normalized.length) {
-    return [];
-  }
-  if (!normalized.includes("ALL")) {
-    return normalized;
-  }
-  if (normalized.length === 1) {
-    return [];
-  }
-  return normalized.filter((value) => value !== "ALL");
-}
-
-function setTaskSelectionFromSelect(values) {
-  setSelectedTasks(clearSelectionForAll(values));
-}
-
-function setModelSelectionFromSelect(values) {
-  setSelectedModels(clearSelectionForAll(values));
-}
-
-function renderChoiceChipList(container, options, selectedValues, allLabel, onToggle, titleForValue = null) {
-  container.innerHTML = "";
-
-  const items = [{ value: "ALL", label: allLabel, active: isAllSelected(selectedValues) }].concat(
-    options.map((option) => ({
-      value: option,
-      label: option,
-      active: selectedValues.includes(option),
-    }))
-  );
-
-  items.forEach((item) => {
-    const button = document.createElement("button");
-    button.type = "button";
-    button.className = `choice-chip${item.active ? " active" : ""}`;
-    button.textContent = item.label;
-    button.title = titleForValue ? titleForValue(item.value) : item.label;
-    button.setAttribute("aria-pressed", item.active ? "true" : "false");
-    button.addEventListener("click", () => onToggle(item.value));
-    container.appendChild(button);
+  clearButton.addEventListener("click", () => {
+    anchorValue = undefined;
+    setSelection([]);
+    container.querySelector("input[type=checkbox]")?.focus({ preventScroll: true });
   });
 }
 
@@ -3178,12 +3218,27 @@ function renderTimeRangeControls() {
 }
 
 function setupFilters() {
-  els.taskSelect.addEventListener("change", () => {
-    setTaskSelectionFromSelect(getSelectValues(els.taskSelect));
+  setupFilterChecklist(els.taskChoices, els.clearTaskSelection, () => state.selectedTasks, setSelectedTasks);
+  setupFilterChecklist(els.modelChoices, els.clearModelSelection, () => state.selectedModels, setSelectedModels);
+  els.taskPickerToggle.addEventListener("click", () => setTaskPickerExpanded(els.taskPickerBody.hidden));
+  els.modelPickerToggle.addEventListener("click", () => setModelPickerExpanded(els.modelPickerBody.hidden));
+  els.modelFiltersToggle.addEventListener("click", () => {
+    setPickerExpanded(els.modelFiltersToggle, els.modelFiltersPanel, els.modelFiltersPanel.hidden);
   });
-
-  els.modelSelect.addEventListener("change", () => {
-    setModelSelectionFromSelect(getSelectValues(els.modelSelect));
+  els.modelFiltersPanel.addEventListener("change", () => {
+    const checkedValues = (container) => [...container.querySelectorAll("input:checked")].map((box) => box.value);
+    setModelFilters({
+      producers: checkedValues(els.modelProducerChoices),
+      providers: checkedValues(els.modelProviderChoices),
+      openWeightsOnly: els.openWeightsOnly.checked,
+    });
+  });
+  document.addEventListener("click", (event) => {
+    if (!els.modelFiltersPanel.hidden &&
+        !els.modelFiltersPanel.contains(event.target) &&
+        !els.modelFiltersToggle.contains(event.target)) {
+      setPickerExpanded(els.modelFiltersToggle, els.modelFiltersPanel, false);
+    }
   });
 
   if (els.filterSearchInput) {
@@ -3282,7 +3337,13 @@ function setupResponsiveShell() {
   });
 
   document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && state.mobileSidebarOpen) {
+    if (event.key !== "Escape") {
+      return;
+    }
+    if (!els.modelFiltersPanel.hidden) {
+      setPickerExpanded(els.modelFiltersToggle, els.modelFiltersPanel, false);
+      els.modelFiltersToggle.focus({ preventScroll: true });
+    } else if (state.mobileSidebarOpen) {
       setMobileSidebarOpen(false);
     }
   });
@@ -3585,6 +3646,9 @@ function getFilteredRuns(options = {}) {
     if (!isAllSelected(selectedModels) && !selectedModels.includes(run.model)) {
       return false;
     }
+    if (!matchesModelFilters(run)) {
+      return false;
+    }
     if (options.ignoreTags !== true && !isAllSelected(selectedTags)) {
       const runTags = Array.isArray(run.tags) ? run.tags : [];
       if (!runTags.some((tag) => selectedTags.includes(tag))) {
@@ -3820,8 +3884,10 @@ function renderTaskControls() {
   state.selectedTasks = uniqueNonEmptyStrings(state.selectedTasks.map(normalizeDashboardTaskName));
   const allowedTasks = state.leaderboardTab === "custom"
     ? uniqueNonEmptyStrings([...state.tasks, ...state.selectedTasks]) : state.tasks;
-  const visibleTasks = getVisibleFilterOptions(allowedTasks, state.selectedTasks);
-  const tasks = ["ALL", ...visibleTasks];
+  state.selectedTasks = sanitizeSelections(state.selectedTasks, allowedTasks);
+  const matches = getFilterSearchMatches(allowedTasks);
+  const selected = new Set(state.selectedTasks);
+  const visibleTasks = allowedTasks.filter((task) => matches.has(task) || selected.has(task));
   const descriptions = new Map();
   state.runs.forEach((run) => {
     const description = asTrimmedString(run.taskDescription);
@@ -3829,24 +3895,76 @@ function renderTaskControls() {
       descriptions.set(run.task, description);
     }
   });
-  const taskTitle = (task) => task === "ALL" ? "All Tasks" : descriptions.get(task) || task;
-  syncSelectOptions(els.taskSelect, tasks, (task) => (task === "ALL" ? "All Tasks" : task), taskTitle);
-
-  state.selectedTasks = sanitizeSelections(state.selectedTasks, allowedTasks);
-  syncTaskSelectValue();
-
-  renderChoiceChipList(els.taskChipList, visibleTasks, state.selectedTasks, "All Tasks", toggleTaskSelection, taskTitle);
+  renderFilterChoices(els.taskChoices, visibleTasks.map((task) => ({
+    value: task,
+    title: descriptions.get(task),
+  })), state.selectedTasks);
+  renderPickerSummary(els.taskPickerCount, matches.size, allowedTasks.length, selected.size);
+  els.clearTaskSelection.disabled = selected.size === 0;
+  els.noTaskChoices.hidden = visibleTasks.length > 0;
+  return matches.size;
 }
 
 function renderModelControls() {
-  const visibleModels = getVisibleFilterOptions(state.models, state.selectedModels);
-  const models = ["ALL", ...visibleModels];
-  syncSelectOptions(els.modelSelect, models, (model) => (model === "ALL" ? "All Models" : model));
-
   state.selectedModels = sanitizeSelections(state.selectedModels, state.models);
-  syncModelSelectValue();
+  const selected = new Set(state.selectedModels);
+  const available = hasModelFilters()
+    ? new Set(state.runs.filter(matchesModelFilters).map((run) => run.model))
+    : new Set(state.models);
+  const matches = getFilterSearchMatches([...available], (model) => `${model} ${state.modelProducers.get(model) || ""}`);
+  const visibleModels = state.models.filter((model) => matches.has(model) || selected.has(model));
+  renderFilterChoices(els.modelChoices, visibleModels.map((model) => ({
+    value: model,
+    details: state.modelProducers.get(model) || "Unknown producer",
+    title: available.has(model) ? "" : "No runs for this model match the current model filters.",
+  })), state.selectedModels);
+  renderPickerSummary(els.modelPickerCount, matches.size, state.models.length, selected.size);
+  els.clearModelSelection.disabled = selected.size === 0;
+  els.noModelChoices.hidden = visibleModels.length > 0;
+  return matches.size;
+}
 
-  renderChoiceChipList(els.modelChipList, visibleModels, state.selectedModels, "All Models", toggleModelSelection);
+function renderPickerSummary(element, available, total, selected) {
+  const availability = available === total ? `${available} available` : `${available} of ${total} available`;
+  const summary = selected ? `${availability} · ${selected} selected` : availability;
+  if (element.textContent !== summary) {
+    element.textContent = summary;
+  }
+}
+
+function renderModelFilterControls() {
+  const { producers, providers, openWeightsOnly } = state.modelFilters;
+  renderFilterChoices(els.modelProducerChoices, state.modelFacetOptions.producers.map((value) => ({ value })), producers);
+  renderFilterChoices(els.modelProviderChoices, state.modelFacetOptions.providers.map((value) => ({
+    value,
+    label: providerLabel(value),
+  })), providers);
+  els.openWeightsOnly.checked = openWeightsOnly;
+
+  const chips = [];
+  function addChip(label, nextFilters) {
+    const chip = document.createElement("button");
+    chip.type = "button";
+    chip.className = "chip";
+    chip.textContent = `${label} ×`;
+    chip.setAttribute("aria-label", `Remove ${label} filter`);
+    chip.addEventListener("click", () => {
+      setModelFilters(nextFilters);
+      els.modelFiltersToggle.focus({ preventScroll: true });
+    });
+    chips.push(chip);
+  }
+  for (const producer of producers) {
+    addChip(`${producer} · Producer`, { ...state.modelFilters, producers: producers.filter((value) => value !== producer) });
+  }
+  for (const provider of providers) {
+    addChip(`${providerLabel(provider)} · API provider`, { ...state.modelFilters, providers: providers.filter((value) => value !== provider) });
+  }
+  if (openWeightsOnly) {
+    addChip("Open weights only", { ...state.modelFilters, openWeightsOnly: false });
+  }
+  els.activeModelFilters.replaceChildren(...chips);
+  els.activeModelFilters.hidden = chips.length === 0;
 }
 
 function renderTagControls() {
@@ -3899,8 +4017,9 @@ function renderKpis(runs) {
 
   const selectedTaskCount = state.selectedTasks.length;
   els.heroTitle.textContent = selectedTaskCount === 0 ? "All Tasks" : `${selectedTaskCount} Task(s) Selected`;
-  const selectedModelCount = state.selectedModels.length;
-  const modelScope = selectedModelCount === 0 ? "all models" : `${selectedModelCount} model(s)`;
+  const usingModelFacets = hasModelFilters();
+  const selectedModelCount = usingModelFacets ? new Set(runs.map((run) => run.model)).size : state.selectedModels.length;
+  const modelScope = selectedModelCount === 0 && !usingModelFacets ? "all models" : `${selectedModelCount} model(s)`;
   const temperatureScope = hasSelectedTemperatureTag()
     ? "Selected temperature tags include explicit-temperature runs in comparisons."
     : "Explicit-temperature runs are excluded; select a temperature tag to compare them.";
@@ -9114,6 +9233,7 @@ function render() {
   renderFilterSearchControl();
   renderTaskControls();
   renderModelControls();
+  renderModelFilterControls();
   renderTagControls();
   renderTimeRangeControls();
   updateMobileFilterSummary();
@@ -9149,6 +9269,28 @@ function validateLoadedResult(result) {
   }
 }
 
+function indexModelFacets(runs) {
+  const producersByModel = new Map();
+  const producers = new Set();
+  const providers = new Set();
+  for (const run of runs) {
+    if (!producersByModel.has(run.model)) {
+      producersByModel.set(run.model, new Set());
+    }
+    producersByModel.get(run.model).add(run.modelProducer);
+    producers.add(run.modelProducer);
+    providers.add(run.apiProvider);
+  }
+  state.modelProducers = new Map([...producersByModel].map(([model, values]) => {
+    const known = [...values].filter((value) => value !== "Unknown").sort((a, b) => a.localeCompare(b));
+    return [model, known.join(", ")];
+  }));
+  state.modelFacetOptions = {
+    producers: [...producers].sort((a, b) => a.localeCompare(b)),
+    providers: [...providers].sort((a, b) => providerLabel(a).localeCompare(providerLabel(b))),
+  };
+}
+
 function applyLoadedResult(result) {
   validateLoadedResult(result);
 
@@ -9159,6 +9301,7 @@ function applyLoadedResult(result) {
   state.tasks = [...new Set(result.runs.map((run) => run.task))].sort((a, b) => a.localeCompare(b));
   state.models = [...new Set(result.runs.map((run) => run.model))].sort((a, b) => a.localeCompare(b));
   state.tags = [...new Set(result.runs.flatMap((run) => run.tags || []))].sort((a, b) => a.localeCompare(b));
+  indexModelFacets(result.runs);
   state.sourceMode = result.mode;
   state.sourceFileCount = result.fileCount;
   state.warnings = result.warnings;
@@ -9171,6 +9314,8 @@ function applyLoadedResult(result) {
     state.selectedTasks = sanitizeSelections(state.selectedTasks.map(normalizeDashboardTaskName), state.tasks);
   }
   state.selectedModels = sanitizeSelections(state.selectedModels, state.models);
+  state.modelFilters.producers = sanitizeSelections(state.modelFilters.producers, state.modelFacetOptions.producers);
+  state.modelFilters.providers = sanitizeSelections(state.modelFilters.providers, state.modelFacetOptions.providers);
   state.selectedTags = sanitizeSelections(state.selectedTags, state.tags);
   if (state.selectedRunPath && !findRunByPath(state.selectedRunPath)) {
     state.selectedRunPath = null;
