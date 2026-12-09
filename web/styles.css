@@ -592,7 +592,7 @@ html[data-theme="light"] .theme-icon::after {
   cursor: default;
 }
 
-.filter-choices {
+.task-choices {
   max-height: 15rem;
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -664,8 +664,6 @@ html[data-theme="light"] .theme-icon::after {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 0 0.2rem;
-  max-height: 10rem;
-  overflow-y: auto;
 }
 
 .model-weights-option,
