@@ -24,18 +24,76 @@ Examples:
 - `CUSTOMROUTER_ACCESS_TOKEN`
 - `CUSTOMROUTER_BASE_URL`
 
+## Claude Code subscription
+
+Select `--provider claude-code` to run the official Claude Code CLI with your
+own paid subscription. Claude Code runs on the machine that runs Python and
+sends the benchmark prompts to Anthropic. It owns the sign-in and credential
+storage. The provider requires Claude Code 2.1.248 or later and uses the CLI
+directly through Python's standard library. [Claude subscription usage](https://support.claude.com/en/articles/15036540-use-the-claude-agent-sdk-with-your-claude-plan)
+
+In an interactive Windows terminal, the benchmark offers to install a missing
+CLI with WinGet. Once installed, it offers to launch `claude auth login` if
+needed. Choose your Claude subscription in Anthropic's browser sign-in. When
+the checks pass, the original command continues. Use Anthropic's installer
+instructions on Linux, macOS, or Windows without WinGet. [Claude Code installation](https://code.claude.com/docs/en/setup#install-claude-code)
+
+On a remote Jupyter server, install Claude Code on the server and run
+`claude auth login` from JupyterLab's Terminal or SSH under the same Linux
+account and environment as the notebook kernel. Open the link in your own
+browser and paste the one-time code back into the remote terminal if prompted.
+Check the sign-in with `claude auth status`, then run the benchmark from the
+notebook. Non-interactive runs and runs using `--no-claude-code-setup` report
+missing prerequisites and exit before classification. [Claude Code sign-in](https://code.claude.com/docs/en/authentication#log-in-to-claude-code)
+
+```bash
+python benchmark_agent.py --provider claude-code --model claude-sonnet-5-5 --effort high --input example_input.csv --request_timeout_seconds 120 --system_prompt "Correct the marked preposition in context. Return the corrected preposition, or 0 if it should be omitted."
+```
+
+To find a full model ID such as `claude-sonnet-5-5` or `claude-opus-5-5`,
+use Anthropic's model overview. The `/model` picker in Claude Code shows
+the choices for the current sign-in. [Anthropic model IDs](https://platform.claude.com/docs/en/models/overview)
+
+Run this command to load Claude model suggestions into the GUI.
+
+```bash
+python benchmark_agent.py --update-models --models-providers claude-code
+```
+
+In the GUI, select **Claude Code (subscription)**, click **Refresh Model List**,
+and choose a full ID in **Model Name**. The update reads the signed-in Claude
+Code picker's resolved IDs when available. Before setup it uses Anthropic's
+public model IDs as suggestions. Access to those models depends on your
+subscription. You can also enter a full ID directly. If you update the catalog
+remotely and open the GUI locally, put the generated `config_models.js` next
+to your local `config_gui.html`.
+
+The optional `--effort` flag supports `low`, `medium`, `high`, `xhigh`, and `max` where
+the model allows them. Reports record the requested effort. Anthropic account
+settings can constrain the applied effort. The provider rejects sampling
+controls, logprobs, service tiers, and HTTP credential overrides. [Claude Code effort levels](https://code.claude.com/docs/en/model-config#adjust-effort-level)
+
+The default is one fresh Claude Code session per example. Existing prompt
+batching also works. Logs and metrics record the CLI version, observed model,
+and reported token usage. Claude Code can supply additional context, so compare
+these runs as a distinct benchmark condition. If the run stops on a quota or
+sign-in error, continue with `python benchmark_agent.py --resume --output <partial.csv>`.
+Anthropic can draw on enabled usage credits at pay-as-you-go rates after the
+included allowance runs out. The dashboard leaves the API cost estimate blank.
+[Claude Code programmatic mode](https://code.claude.com/docs/en/headless) · [Anthropic usage credits](https://support.claude.com/en/articles/12429409-manage-usage-credits-for-paid-claude-plans)
+
 ## Request Controls
 
 Use only the controls supported by your target provider:
 
 - `--reasoning_effort {low,medium,high,xhigh}` for OpenAI-style reasoning
 - `--service_tier {standard,flex,priority}` for providers with throughput tiers
-  (OpenAI, OpenRouter, and Gemini/Vertex expose all three; Claude uses
-  `standard` or `priority`). OpenRouter receives the selected tier as the
+  (OpenAI, OpenRouter, and Gemini/Vertex expose all three. Compatible Claude
+  API endpoints can use `standard` or `priority`). OpenRouter receives the selected tier as the
   top-level `service_tier` request field; support depends on the selected model.
 - `--verbosity {low,medium,high}` for GPT output detail
 - `--thinking_level {minimal,low,medium,high}` for Gemini thinking configuration
-- `--effort {low,medium,high,max}` for Claude-style effort
+- `--effort {low,medium,high,max}` for Claude-style effort, with `xhigh` also available through Claude Code on supported models
 - `--prompt_cache_key` for OpenAI-style cache routing
 - `--openai_cache_breakpoint` for the OpenAI-compatible explicit system-prefix boundary
 - `--openrouter_cache_control` for explicit Gemini caching through OpenRouter
@@ -207,6 +265,9 @@ Regenerate the model catalog consumed by the GUI:
 ```bash
 python benchmark_agent.py --update-models
 ```
+
+The default refresh includes Claude model suggestions. Select
+`--models-providers claude-code` to refresh those suggestions on their own.
 
 Useful flags:
 

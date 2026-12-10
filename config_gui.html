@@ -587,6 +587,7 @@
                   <select id="provider" name="provider">
                     <option value="openai" selected>OpenAI-Compatible</option>
                     <option value="anthropic">Anthropic (OpenAI proxy)</option>
+                    <option value="claude-code">Claude Code (subscription)</option>
                     <option value="cohere">Cohere (OpenAI proxy)</option>
                     <option value="google">Google (OpenAI proxy)</option>
                     <option value="vertex">Vertex AI (OpenAI proxy)</option>
@@ -608,7 +609,8 @@
               <section class="model-provider-refresh">
                 <div class="catalog-controls">
                   <button type="button" id="refresh-models-button" class="primary">Refresh Model List</button>
-                  <span class="hint">Run <code>python benchmark_agent.py --update-models</code> first, then refresh here.</span>
+                  <span class="hint" data-provider-hidden="claude-code">Run <code>python benchmark_agent.py --update-models</code> first, then refresh here.</span>
+                  <span class="hint" data-provider-visible="claude-code" hidden>Run <code>python benchmark_agent.py --update-models --models-providers claude-code</code> in a terminal, then refresh here. You can also enter a full Claude model ID directly.</span>
                   <span class="hint" id="model-catalog-meta"></span>
                   <span class="hint" id="refresh-models-status"></span>
                 </div>
@@ -664,9 +666,9 @@
             <summary>Execution</summary>
             <div class="section-card-body">
               <div class="grid">
-                <label>Temperature<input type="number" step="0.01" min="0" max="2" id="temperature" name="temperature" placeholder="(optional)" /></label>
-                <label>Top-p<input type="number" step="0.01" min="0" max="1" id="top_p" name="top_p" placeholder="(optional)" /></label>
-                <label>Top-k<input type="number" min="1" id="top_k" name="top_k" placeholder="(optional)" /></label>
+                <label data-provider-hidden="claude-code">Temperature<input type="number" step="0.01" min="0" max="2" id="temperature" name="temperature" placeholder="(optional)" /></label>
+                <label data-provider-hidden="claude-code">Top-p<input type="number" step="0.01" min="0" max="1" id="top_p" name="top_p" placeholder="(optional)" /></label>
+                <label data-provider-hidden="claude-code">Top-k<input type="number" min="1" id="top_k" name="top_k" placeholder="(optional)" /></label>
                 <label>Request Interval (ms)<input type="number" min="0" step="1" id="request_interval_ms" name="request_interval_ms" value="0" /></label>
                 <label>Threads<input type="number" min="1" step="1" id="threads" name="threads" value="1" /></label>
                 <label>Request Timeout (s)<input type="number" min="0" step="0.1" id="request_timeout_seconds" name="request_timeout_seconds" value="30.0" /></label>
@@ -680,7 +682,7 @@
             <summary>Provider controls</summary>
             <div class="section-card-body">
               <div class="grid">
-                <label data-provider-visible="openai openrouter gemini vertex claude">
+                <label data-provider-visible="openai openrouter gemini vertex claude" data-provider-hidden="claude-code">
                   <span class="label-heading">Service Tier <span class="field-tags"><span class="field-tag">OpenAI</span><span class="field-tag">OpenRouter</span><span class="field-tag">Gemini</span><span class="field-tag">Vertex</span><span class="field-tag">Claude</span></span></span>
                   <select id="service_tier" name="service_tier"><option value="standard" selected>Standard (omit)</option><option value="flex">Flex</option><option value="priority">Priority</option></select>
                 </label>
@@ -698,10 +700,10 @@
                 </label>
                 <label data-provider-visible="claude">
                   <span class="label-heading">Claude Effort <span class="field-tags"><span class="field-tag">Claude</span></span></span>
-                  <select id="effort" name="effort"><option value="" selected>(omit)</option><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option><option value="max">Max</option></select>
+                  <select id="effort" name="effort"><option value="" selected>(omit)</option><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option><option value="xhigh" data-provider-visible="claude-code" hidden disabled>XHigh</option><option value="max">Max</option></select>
                 </label>
                 <label>Shared Prefix Token Target<input type="number" min="0" step="1" id="cache_pad_target_tokens" name="cache_pad_target_tokens" value="0" /></label>
-                <label><span class="label-heading">Prompt Cache Key <span class="field-tags"><span class="field-tag">OpenAI</span><span class="field-tag">OpenRouter</span></span></span><input type="text" id="prompt_cache_key" name="prompt_cache_key" placeholder="benchmark-prefix-v1" /></label>
+                <label data-provider-hidden="claude-code"><span class="label-heading">Prompt Cache Key <span class="field-tags"><span class="field-tag">OpenAI</span><span class="field-tag">OpenRouter</span></span></span><input type="text" id="prompt_cache_key" name="prompt_cache_key" placeholder="benchmark-prefix-v1" /></label>
                 <label><span class="label-heading">Cache Warm-up Delay (seconds)</span><input type="number" min="0" step="0.1" id="cache_warmup_delay_seconds" name="cache_warmup_delay_seconds" value="5.0" /></label>
               </div>
               <label class="inline"><input type="checkbox" id="strict_control_acceptance" name="strict_control_acceptance" checked /><span>Fail if request controls are rejected</span></label>
@@ -748,7 +750,7 @@
               </div>
               <label class="inline"><input type="checkbox" id="calibration" name="calibration" checked /><span>Generate calibration plot</span></label>
               <label class="inline"><input type="checkbox" id="confusion_heatmap" name="confusion_heatmap" checked /><span>Generate confusion heatmap</span></label>
-              <label class="inline" data-mode-hidden="metrics"><input type="checkbox" id="logprobs" name="logprobs" /><span>Request token logprobs</span></label>
+              <label class="inline" data-provider-hidden="claude-code" data-mode-hidden="metrics"><input type="checkbox" id="logprobs" name="logprobs" /><span>Request token logprobs</span></label>
             </div>
           </details>
 

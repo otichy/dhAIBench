@@ -4,7 +4,7 @@
 
 # LLM Linguistic Classification Benchmark Agent
 
-Python tooling for benchmarking large language models on linguistic classification tasks. The agent loads semicolon-delimited datasets, queries an OpenAI-compatible endpoint for each example, and writes predictions, metrics, charts, and prompt logs.
+Python tooling for benchmarking large language models on linguistic classification tasks. The agent loads semicolon-delimited datasets, queries the selected provider, and writes predictions, metrics, charts, and prompt logs.
 
 - End-to-end benchmark runs across one or many CSV inputs
 - Metrics-only recompute from existing output files
@@ -22,6 +22,8 @@ python -m pip install openai matplotlib
 ```
 
 Prepare credentials in `.env` or your shell environment. By default the agent reads `OPENAI_API_KEY`, and it can also infer custom provider variables such as `REQUESTY_API_KEY` and `REQUESTY_BASE_URL`.
+
+To run with a paid Claude subscription, select `--provider claude-code` or **Claude Code (subscription)** in the GUI. Follow the [Claude Code setup and run example](docs/providers.md#claude-code-subscription).
 
 The bundled `example_input.csv` contains the first 100 data rows of the prepositions task, with a gold label on every row. The task is to correct the node preposition in a transcribed learner dialogue: return the correct preposition, or `0` if it should be omitted. This sample targets `in`: 83 labels retain `in`, and 17 mark omission with `0`. The `speakerID` column is preserved as metadata.
 

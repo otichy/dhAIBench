@@ -52,3 +52,32 @@ test("metrics and resume modes can generate commands without a prompt", () => {
   metrics.set("metrics_only", true);
   assert.ok(buildCommandClassic(metrics).flags.includes("--metrics_only"));
 });
+
+test("Claude Code command builders omit the API settings stored in the form", () => {
+  for (const build of [buildCommandClassic, (values) => buildCommandPreview({ activeMode: "run" }, values)]) {
+    const form = data(prompt);
+    for (const [key, value] of Object.entries({
+      provider: "claude-code", model: "claude-sonnet-5-5", effort: "xhigh",
+      temperature: "0", top_p: "0.5", top_k: "5", logprobs: true,
+      service_tier: "priority", api_key_var: "ANTHROPIC_API_KEY", api_base_var: "ANTHROPIC_BASE_URL",
+    })) {
+      form.set(key, value);
+    }
+    const { args, flags } = build(form);
+    assert.equal(args[args.indexOf("--provider") + 1], "claude-code");
+    assert.equal(args[args.indexOf("--effort") + 1], "xhigh");
+    for (const flag of ["--temperature", "--top_p", "--top_k", "--logprobs", "--service_tier", "--api_key_var", "--api_base_var"]) {
+      assert.ok(!flags.includes(flag), flag);
+    }
+  }
+});
+
+test("Claude subscription usage has no API cost estimate", () => {
+  vm.runInContext(fs.readFileSync(path.join(__dirname, "..", "web", "pricing.js"), "utf8"), context);
+  const { estimateRunCost } = context.window.DHAIBenchPricing;
+  const result = estimateRunCost({ providers: {} }, {
+    provider: "claude-code", model: "claude-sonnet-5-5", inputTokensTotal: 42, outputTokensTotal: 14,
+  });
+  assert.equal(result.estimatedCostUsd, null);
+  assert.equal(result.status, "subscription");
+});

@@ -2,7 +2,7 @@
 """LLM Linguistic Classification Benchmark Agent.
 
 This script loads a semicolon-delimited dataset of classification examples,
-queries an OpenAI-compatible large language model, and evaluates the model's
+queries a large language model, and evaluates the model's
 predictions against ground-truth labels. The tool also supports optional label
 files, calibration plots, and command generation via a companion HTML/JS GUI.
 """
@@ -33,8 +33,18 @@ from collections import defaultdict
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional, Protocol, Tuple
+from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional, Protocol, Tuple, Union
 
+from claude_code_provider import (
+    PROVIDER as CLAUDE_CODE_PROVIDER,
+    ClaudeCodeInstallation,
+    ClaudeCodeRunStopped,
+    ClaudeCodeSetupError,
+    fetch_claude_code_model_catalog,
+    is_full_claude_model_id,
+    prepare_claude_code,
+    run_claude_code,
+)
 from validator_client import ValidatorClient, ValidatorError, ValidatorRunInfo
 
 
@@ -1923,6 +1933,15 @@ def apply_resume_artifact_defaults(
 
     explicit_dests = collect_explicit_cli_dests(parser, argv)
     recovered_defaults = recover_resume_defaults_from_artifacts(parser, resolved_output)
+    saved_provider = str(recovered_defaults.get("provider") or "").strip().lower()
+    selected_provider = str(args.provider or "").strip().lower()
+    if "provider" in explicit_dests and saved_provider and selected_provider != saved_provider:
+        if CLAUDE_CODE_PROVIDER in {saved_provider, selected_provider}:
+            parser.error("Use a new --output when switching to or from the Claude Code provider.")
+    if saved_provider == CLAUDE_CODE_PROVIDER and "model" in explicit_dests:
+        saved_model = recovered_defaults.get("model")
+        if saved_model and str(args.model or "").strip() != saved_model:
+            parser.error("Use a new --output when changing the model for a Claude Code run.")
     for dest in RESUME_RECOVERABLE_ARG_DESTS:
         if dest in explicit_dests or not hasattr(args, dest):
             continue
@@ -2020,7 +2039,7 @@ def build_default_output_filename(
 ) -> str:
     """Construct the default output filename for an input dataset."""
     base_name = os.path.splitext(os.path.basename(input_path))[0]
-    provider_slug = sanitize_model_identifier(provider)
+    provider_slug = provider if provider == CLAUDE_CODE_PROVIDER else sanitize_model_identifier(provider)
     model_slug = sanitize_model_identifier(model)
     return f"{format_run_basename(base_name, provider_slug, model_slug, timestamp_tag)}.csv"
 
@@ -2206,6 +2225,7 @@ class CompletionResult:
     request_controls_requested: Dict[str, str] = field(default_factory=dict)
     request_controls_sent: Dict[str, str] = field(default_factory=dict)
     request_controls_rejected: Dict[str, str] = field(default_factory=dict)
+    model_observed: Optional[str] = None
 
 
 @dataclass
@@ -2311,7 +2331,7 @@ def discover_provider_defaults(env_map: Dict[str, str]) -> Dict[str, Dict[str, s
             continue
         prefix = match.group(1)
         slug = re.sub(r"[^a-z0-9]+", "-", prefix.lower()).strip("-")
-        if not slug:
+        if not slug or slug == CLAUDE_CODE_PROVIDER:
             continue
         discovered.setdefault(
             slug,
@@ -3356,6 +3376,10 @@ def build_run_model_details(
         "model_for_requests": normalized_request_model,
         "api_base_url": api_base_url or "",
     }
+    if provider_slug == CLAUDE_CODE_PROVIDER:
+        details["transport"] = CLAUDE_CODE_PROVIDER
+        details["authentication"] = "subscription"
+        return details
     if provider_slug == "openrouter" and is_jev_model(requested_model):
         details["decisions_endpoint"] = openrouter_decisions_endpoint(api_base_url)
     else:
@@ -3835,13 +3859,12 @@ def update_model_catalog(
     providers: Optional[List[str]],
     output_path: str,
 ) -> int:
-    """Generate a model catalog JS file using credentials sourced from the environment."""
-    env_map = parse_env_file(".env")
+    """Generate model suggestions for configured API providers and Claude Code."""
+    selected = list(dict.fromkeys(provider.strip().lower() for provider in providers or []))
+    claude_requested = CLAUDE_CODE_PROVIDER in selected
+    env_map = {} if selected == [CLAUDE_CODE_PROVIDER] else parse_env_file(".env")
     available_provider_defaults = discover_provider_defaults(env_map)
-    if providers:
-        selected = providers
-    else:
-        selected = []
+    if not providers:
         for provider_slug, defaults in sorted(available_provider_defaults.items()):
             api_base = normalize_api_base(provider_slug, resolve_env_value(defaults["api_base_var"], env_map))
             if not api_base:
@@ -3859,28 +3882,46 @@ def update_model_catalog(
             if is_placeholder_value(api_key):
                 continue
             selected.append(provider_slug)
-
-    if not selected:
-        logging.error(
-            "No providers are configured for update. Add provider API keys to .env or pass --models-providers explicitly."
-        )
-        return 1
+        selected.append(CLAUDE_CODE_PROVIDER)
 
     logging.info("Updating model catalog for providers: %s", ", ".join(selected))
-    catalog: Dict[str, Dict[str, Any]] = {}
-    if providers and os.path.exists(output_path):
-        try:
-            catalog = load_model_catalog_js(output_path)
-        except Exception as exc:  # noqa: BLE001
-            logging.warning(
-                "Could not load existing model catalog %s; selected provider update will rewrite from scratch: %s",
-                output_path,
-                exc,
-            )
+    try:
+        existing_catalog = load_model_catalog_js(output_path)
+    except (ValueError, OSError) as exc:
+        logging.warning("Could not load existing model catalog %s: %s", output_path, exc)
+        existing_catalog = {}
+    if providers:
+        catalog = existing_catalog
+    else:
+        catalog = {}
+        if CLAUDE_CODE_PROVIDER in existing_catalog:
+            catalog[CLAUDE_CODE_PROVIDER] = existing_catalog[CLAUDE_CODE_PROVIDER]
     errors = 0
+    claude_failed = False
+    updated_any = False
 
-    for provider in selected:
-        provider_slug = provider.lower()
+    for provider_slug in selected:
+        if provider_slug == CLAUDE_CODE_PROVIDER:
+            try:
+                claude_catalog = fetch_claude_code_model_catalog()
+            except ClaudeCodeSetupError as exc:
+                if claude_requested:
+                    logging.error("Unable to refresh Claude Code models. %s", exc)
+                    claude_failed = True
+                    errors += 1
+                else:
+                    logging.warning("Unable to refresh Claude Code models. %s", exc)
+                continue
+            claude_catalog["timestamp"] = utc_timestamp()
+            catalog[provider_slug] = claude_catalog
+            updated_any = True
+            source = (
+                "Anthropic's public catalog"
+                if claude_catalog["source"] == "public_docs"
+                else "the signed-in Claude Code picker"
+            )
+            logging.info("Loaded %d Claude Code model IDs from %s.", len(claude_catalog["models"]), source)
+            continue
         defaults = available_provider_defaults.get(provider_slug)
         if not defaults:
             defaults = infer_provider_defaults(provider_slug)
@@ -3996,42 +4037,45 @@ def update_model_catalog(
             provider_catalog["model_metadata_endpoint_source"] = metadata_endpoint_source
             provider_catalog["model_metadata_error"] = metadata_error
         catalog[provider_slug] = provider_catalog
+        updated_any = True
         if error or not models:
             errors += 1
 
-    if not catalog:
+    if not catalog or (CLAUDE_CODE_PROVIDER in selected and not updated_any):
         logging.error("No providers were updated; aborting catalog write.")
         return 1
 
     write_model_catalog_js(catalog, output_path)
-    prices_path = os.path.join(os.path.dirname(output_path) or ".", "config_prices.js")
-    try:
-        from scripts.pricing.pricing_catalog import sync_missing_price_entries
+    http_providers = [provider_slug for provider_slug in selected if provider_slug != CLAUDE_CODE_PROVIDER]
+    if http_providers:
+        prices_path = os.path.join(os.path.dirname(output_path) or ".", "config_prices.js")
+        try:
+            from scripts.pricing.pricing_catalog import sync_missing_price_entries
 
-        _, added_price_models = sync_missing_price_entries(
-            output_path,
-            prices_path,
-            providers=selected,
-        )
-        if added_price_models:
-            logging.warning(
-                "Added %d new placeholder pricing entr%s to %s. Fill in the prices manually.",
-                len(added_price_models),
-                "y" if len(added_price_models) == 1 else "ies",
+            _, added_price_models = sync_missing_price_entries(
+                output_path,
                 prices_path,
+                providers=http_providers,
             )
-            for provider_slug, model_id in added_price_models[:20]:
-                logging.warning("Manual pricing needed: %s / %s", provider_slug, model_id)
-            if len(added_price_models) > 20:
-                logging.warning("... and %d more model(s).", len(added_price_models) - 20)
-    except Exception as exc:  # noqa: BLE001
-        logging.warning("Could not sync config_prices.js after model update: %s", exc)
+            if added_price_models:
+                logging.warning(
+                    "Added %d new placeholder pricing entr%s to %s. Fill in the prices manually.",
+                    len(added_price_models),
+                    "y" if len(added_price_models) == 1 else "ies",
+                    prices_path,
+                )
+                for provider_slug, model_id in added_price_models[:20]:
+                    logging.warning("Manual pricing needed: %s / %s", provider_slug, model_id)
+                if len(added_price_models) > 20:
+                    logging.warning("... and %d more model(s).", len(added_price_models) - 20)
+        except Exception as exc:  # noqa: BLE001
+            logging.warning("Could not sync config_prices.js after model update: %s", exc)
     if errors:
         logging.warning(
             "Model catalog generated with %d provider(s) reporting errors. See log for details.",
             errors,
         )
-    return 0
+    return int(claude_failed)
 
 
 
@@ -4812,6 +4856,7 @@ def _run_timeout_probe(
     label_map: Optional[Dict[str, str]],
     invocation_command: str,
     invocation_tokens: List[str],
+    claude_installation: Optional[ClaudeCodeInstallation] = None,
 ) -> int:
     """Execute a controlled timeout probe matrix and print a compact diagnosis."""
     if len(args.input) != 1:
@@ -4931,14 +4976,19 @@ def _run_timeout_probe(
                 scenario.request_interval_ms,
             )
 
-            connector = OpenAIConnector(
-                api_key=api_key,
-                base_url=api_base_url,
-                provider=provider,
-                request_interval_ms=scenario.request_interval_ms,
-                request_timeout_seconds=scenario.request_timeout_seconds,
-                access_token_provider=access_token_provider,
-            )
+            if claude_installation is not None:
+                connector: ModelConnector = ClaudeCodeConnector(
+                    claude_installation, scenario.request_interval_ms, scenario.request_timeout_seconds
+                )
+            else:
+                connector = OpenAIConnector(
+                    api_key=api_key,
+                    base_url=api_base_url,
+                    provider=provider,
+                    request_interval_ms=scenario.request_interval_ms,
+                    request_timeout_seconds=scenario.request_timeout_seconds,
+                    access_token_provider=access_token_provider,
+                )
 
             started_at = time.perf_counter()
             _, _, _, halted_by_quota = process_dataset(
@@ -5007,7 +5057,7 @@ def _run_timeout_probe(
 
             if halted_by_quota:
                 logging.error(
-                    "Timeout probe stopped early due to provider quota/rate-limit exhaustion."
+                    "Timeout probe stopped early because the provider could not continue."
                 )
                 return 2
 
@@ -6271,14 +6321,35 @@ def extract_model_details_from_log_records(
 ) -> Optional[Dict[str, Any]]:
     """Extract run-level model metadata from prompt-log records when available."""
     latest_model_details: Optional[Dict[str, Any]] = None
+    claude_versions: set[str] = set()
+    observed_models: set[str] = set()
     for record in log_records:
         if not isinstance(record, dict):
             continue
-        if record.get("record_type") != "run_metadata":
-            continue
-        model_details = record.get("model_details")
-        if isinstance(model_details, dict):
-            latest_model_details = sanitize_model_details_for_metrics(model_details)
+        if record.get("record_type") == "run_metadata":
+            model_details = record.get("model_details")
+            if isinstance(model_details, dict):
+                latest_model_details = sanitize_model_details_for_metrics(model_details)
+                version = model_details.get("claude_code_version")
+                if isinstance(version, str) and version:
+                    claude_versions.add(version)
+        attempts = record.get("attempts")
+        if (
+            latest_model_details
+            and latest_model_details.get("provider") == CLAUDE_CODE_PROVIDER
+            and isinstance(attempts, list)
+        ):
+            for attempt in attempts:
+                response = attempt.get("response") if isinstance(attempt, dict) else None
+                observed = response.get("model_observed") if isinstance(response, dict) else None
+                if isinstance(observed, str) and observed:
+                    observed_models.add(observed)
+    if latest_model_details and latest_model_details.get("provider") == CLAUDE_CODE_PROVIDER:
+        latest_model_details["claude_code_versions"] = sorted(claude_versions)
+        if len(observed_models) == 1:
+            latest_model_details["model_observed"] = next(iter(observed_models))
+        elif observed_models:
+            latest_model_details["models_observed"] = sorted(observed_models)
     return latest_model_details
 
 
@@ -6516,7 +6587,102 @@ def build_openrouter_jev_request(
     return {"model": model.strip(), "state": state, "questions": decision_format["questions"]}
 
 
-class OpenAIConnector:
+class RequestPacing:
+    """Space request starts across the workers sharing a connector."""
+
+    def __init__(self, request_interval_ms: int) -> None:
+        self._min_request_interval_seconds = max(0, request_interval_ms) / 1000.0
+        self._pacing_lock = threading.Lock()
+        self._last_request_started_at: Optional[float] = None
+
+    def _throttle_request_if_needed(self) -> None:
+        if self._min_request_interval_seconds <= 0:
+            return
+        with self._pacing_lock:
+            if self._last_request_started_at is not None:
+                elapsed = time.perf_counter() - self._last_request_started_at
+                remaining = self._min_request_interval_seconds - elapsed
+                if remaining > 0:
+                    logging.debug("Request pacing active; sleeping %.3fs.", remaining)
+                    time.sleep(remaining)
+            self._last_request_started_at = time.perf_counter()
+
+
+class ClaudeCodeConnector(RequestPacing):
+    """Adapt Claude Code replies to the benchmark's completion contract."""
+
+    def __init__(
+        self,
+        installation: ClaudeCodeInstallation,
+        request_interval_ms: int,
+        request_timeout_seconds: Optional[float],
+    ) -> None:
+        super().__init__(request_interval_ms)
+        self.installation = installation
+        self.request_timeout_seconds = (
+            request_timeout_seconds if request_timeout_seconds and request_timeout_seconds > 0 else None
+        )
+        self._stop_error: Optional[Tuple[str, str]] = None
+
+    def complete(
+        self,
+        *,
+        model: str,
+        messages: List[Dict[str, Any]],
+        effort: Optional[str],
+        **_other_controls: Any,
+    ) -> CompletionResult:
+        if len(messages) < 2 or messages[0].get("role") != "system" or any(
+            item.get("role") != "user" for item in messages[1:]
+        ):
+            raise ClaudeCodeRunStopped(
+                "claude_code_request_rejected", "Claude Code needs a system prompt followed by user text."
+            )
+        if self._stop_error is None:
+            self._throttle_request_if_needed()
+        stop_error = self._stop_error
+        if stop_error is not None:
+            raise ClaudeCodeRunStopped(*stop_error)
+
+        try:
+            reply = run_claude_code(
+                self.installation,
+                model,
+                messages[0]["content"],
+                "\n\n".join(item["content"] for item in messages[1:]),
+                effort,
+                self.request_timeout_seconds,
+            )
+        except ClaudeCodeRunStopped as exc:
+            self._stop_error = (exc.reason, str(exc))
+            raise
+
+        usage = dict(reply.usage)
+        prompt_tokens = usage.get("input_tokens")
+        if prompt_tokens is not None:
+            prompt_tokens += (
+                usage.get("cache_read_input_tokens", 0) + usage.get("cache_creation_input_tokens", 0)
+            )
+            usage["prompt_tokens"] = prompt_tokens
+        completion_tokens = usage.get("output_tokens")
+        total_tokens = None
+        if prompt_tokens is not None and completion_tokens is not None:
+            total_tokens = prompt_tokens + completion_tokens
+            usage["total_tokens"] = total_tokens
+        effort_control = {"effort": effort} if effort else {}
+        return CompletionResult(
+            text=reply.text,
+            prompt_tokens=prompt_tokens,
+            completion_tokens=completion_tokens,
+            total_tokens=total_tokens,
+            usage_metadata={"usage": usage} if usage else None,
+            request_controls_requested=effort_control,
+            request_controls_sent=dict(effort_control),
+            model_observed=reply.model,
+        )
+
+
+class OpenAIConnector(RequestPacing):
     """Thin wrapper supporting both legacy and modern OpenAI Python SDKs."""
 
     def __init__(
@@ -6528,6 +6694,7 @@ class OpenAIConnector:
         request_timeout_seconds: Optional[float] = DEFAULT_REQUEST_TIMEOUT_SECONDS,
         access_token_provider: Optional[AccessTokenProvider] = None,
     ) -> None:
+        super().__init__(request_interval_ms)
         self.client_type: str
         self._provider = (provider or "openai").strip().lower()
         self._api_base = base_url
@@ -6536,9 +6703,7 @@ class OpenAIConnector:
         self._chat_unsupported_params: Dict[str, set[str]] = {}
         self._responses_unsupported_params: Dict[str, set[str]] = {}
         self._logged_vertex_model_normalizations: set[str] = set()
-        self._min_request_interval_seconds = max(0, request_interval_ms) / 1000.0
         self._state_lock = threading.RLock()
-        self._pacing_lock = threading.Lock()
         self._auth_lock = threading.Lock()
         parsed_timeout: Optional[float] = None
         if request_timeout_seconds is not None:
@@ -6549,7 +6714,6 @@ class OpenAIConnector:
             if parsed_timeout <= 0:
                 parsed_timeout = None
         self._request_timeout_seconds = parsed_timeout
-        self._last_request_started_at: Optional[float] = None
         self._access_token_provider = access_token_provider
         self._current_api_key = api_key
         try:
@@ -6613,24 +6777,6 @@ class OpenAIConnector:
     def _normalize_model_for_provider(self, model: str) -> str:
         """Normalize provider-specific model aliases into API-accepted identifiers."""
         return normalize_model_for_provider(self._provider, model)
-
-    def _throttle_request_if_needed(self) -> None:
-        """Sleep if needed to maintain minimum spacing between outgoing API requests."""
-        if self._min_request_interval_seconds <= 0:
-            return
-
-        with self._pacing_lock:
-            now = time.perf_counter()
-            if self._last_request_started_at is not None:
-                elapsed = now - self._last_request_started_at
-                remaining = self._min_request_interval_seconds - elapsed
-                if remaining > 0:
-                    logging.debug(
-                        "Rate limit pacing active; sleeping %.3fs before next API request.",
-                        remaining,
-                    )
-                    time.sleep(remaining)
-            self._last_request_started_at = time.perf_counter()
 
     def _complete_openrouter_jev(self, request: Dict[str, Any]) -> CompletionResult:
         if self.client_type == "legacy":
@@ -7802,6 +7948,9 @@ class OpenAIConnector:
             request_controls_sent=sent_controls,
             request_controls_rejected=final_rejected_controls,
         )
+
+
+ModelConnector = Union[OpenAIConnector, ClaudeCodeConnector]
 
 
 # --------------------------- Prompt Builder -------------------------------- #
@@ -9016,7 +9165,7 @@ def extract_node_echo_logprob(
 
 
 def classify_example(
-    connector: OpenAIConnector,
+    connector: ModelConnector,
     example: Example,
     model: str,
     temperature: Optional[float],
@@ -9242,6 +9391,8 @@ def classify_example(
                 "total_tokens": result.total_tokens,
                 "usage_metadata": result.usage_metadata,
             }
+            if result.model_observed:
+                response_log["model_observed"] = result.model_observed
             log_entry["duration_seconds"] = round(time.perf_counter() - attempt_started_at, 3)
             if include_full_prompt_log:
                 response_log["text"] = raw
@@ -9481,6 +9632,8 @@ def classify_example(
                 shared_prefix_tokens_estimate=prompt_artifacts.shared_prefix_tokens_estimate,
                 variable_prompt_tokens_estimate=prompt_artifacts.variable_payload_tokens_estimate,
             ), interaction_logs
+        except ClaudeCodeRunStopped:
+            raise
         except Exception as exc:  # noqa: BLE001 - surface API errors to user
             attempt_duration_seconds = time.perf_counter() - attempt_started_at
             log_entry["duration_seconds"] = round(attempt_duration_seconds, 3)
@@ -9805,7 +9958,7 @@ def parse_batch_member_prediction(
 
 
 def classify_examples_batch(
-    connector: OpenAIConnector,
+    connector: ModelConnector,
     examples: List[Example],
     batch_id: str,
     model: str,
@@ -9953,6 +10106,8 @@ def classify_examples_batch(
                 "total_tokens": result.total_tokens,
                 "usage_metadata": result.usage_metadata,
             }
+            if result.model_observed:
+                response_log["model_observed"] = result.model_observed
             if include_full_prompt_log:
                 response_log["text"] = raw
             log_entry["response"] = response_log
@@ -10097,6 +10252,8 @@ def classify_examples_batch(
                 shared_prefix_tokens_estimate=prompt_artifacts.shared_prefix_tokens_estimate,
                 variable_prompt_tokens_estimate=prompt_artifacts.variable_payload_tokens_estimate,
             )
+        except ClaudeCodeRunStopped:
+            raise
         except Exception as exc:  # noqa: BLE001
             last_error = exc
             duration = time.perf_counter() - started_at
@@ -10190,7 +10347,7 @@ def missing_label_metrics_diagnostic(prediction_count: int, truth_label_count: i
 
 
 def process_dataset(
-    connector: OpenAIConnector,
+    connector: ModelConnector,
     input_path: str,
     output_path: str,
     args: argparse.Namespace,
@@ -10494,6 +10651,8 @@ def process_dataset(
         api_base_var=args.api_base_var,
         gemini_cached_content=args.gemini_cached_content,
     )
+    if isinstance(connector, ClaudeCodeConnector):
+        run_model_details["claude_code_version"] = connector.installation.version
     run_metadata_record = build_prompt_log_run_metadata_record(
         run_model_details,
         run_config=run_config_snapshot,
@@ -11345,6 +11504,16 @@ def process_dataset(
                         raise terminal_exception
             finally:
                 flush_outputs(force=True)
+    except ClaudeCodeRunStopped as exc:
+        halted_by_quota = True
+        stop_reason = exc.reason
+        logging.error("%s", exc)
+        log_writer.write_record({
+            "record_type": "run_error",
+            "timestamp": utc_timestamp(),
+            "error_category": exc.reason,
+            "error": str(exc),
+        })
     finally:
         log_writer.close()
 
@@ -11408,6 +11577,8 @@ def process_dataset(
         confidences.append(prediction.confidence)
 
     log_records = load_existing_prompt_log(log_path)
+    if run_model_details.get("provider") == CLAUDE_CODE_PROVIDER:
+        run_model_details = extract_model_details_from_log_records(log_records) or run_model_details
     prompt_time_window = compute_prompt_time_window(log_records)
     configured_controls = {
         "reasoning_effort": args.reasoning_effort,
@@ -11876,7 +12047,7 @@ def process_metrics_only_output(
 
 def process_dataset_with_unclassified_retries(
     *,
-    connector: OpenAIConnector,
+    connector: ModelConnector,
     input_path: str,
     output_path: str,
     args: argparse.Namespace,
@@ -11995,6 +12166,34 @@ def process_dataset_with_unclassified_retries(
             "--repeat_unclassified",
         ]
         current_run_command = render_cli_command(current_run_command_argv)
+
+
+def validate_claude_code_args(
+    parser: argparse.ArgumentParser,
+    args: argparse.Namespace,
+    argv: Optional[List[str]],
+) -> None:
+    if args.model and not is_full_claude_model_id(args.model):
+        parser.error("Claude Code requires a full --model ID, such as claude-sonnet-5-5.")
+    if args.effort == "xhigh" and re.match(r"claude-(opus|sonnet)-4-6(?:-|$)", args.model or ""):
+        parser.error(f"{args.model} does not support --effort xhigh.")
+
+    optional_controls = (
+        "temperature", "top_p", "top_k", "verbosity", "reasoning_effort", "thinking_level",
+        "api_key_var", "api_base_var", "prompt_cache_key", "gemini_cached_content",
+        "requesty_auto_cache", "vertex_auto_adc_login", "vertex_access_token_refresh_seconds",
+    )
+    switch_controls = (
+        "logprobs", "openai_cache_breakpoint", "openrouter_cache_control",
+        "create_gemini_cache", "keep_gemini_cache",
+    )
+    unsupported = [f"--{name}" for name in optional_controls if getattr(args, name) is not None]
+    unsupported.extend(f"--{name}" for name in switch_controls if getattr(args, name))
+    explicit = collect_explicit_cli_dests(parser, argv)
+    if args.service_tier not in (None, "standard") or "service_tier" in explicit:
+        unsupported.append("--service_tier")
+    if unsupported:
+        parser.error("Unsupported Claude Code controls: " + ", ".join(unsupported))
 
 
 def main(argv: Optional[List[str]] = None) -> int:
@@ -12134,11 +12333,11 @@ def main(argv: Optional[List[str]] = None) -> int:
     )
     parser.add_argument(
         "--effort",
-        choices=["low", "medium", "high", "max"],
+        choices=["low", "medium", "high", "xhigh", "max"],
         default=None,
         help=(
-            "Optional Claude effort level. "
-            "Sent as effort when provided."
+            "Optional Claude effort level. xhigh is available with --provider claude-code "
+            "on supported models."
         ),
     )
     parser.add_argument(
@@ -12153,10 +12352,15 @@ def main(argv: Optional[List[str]] = None) -> int:
         "--provider",
         default="openai",
         help=(
-            "Model provider identifier used to look up default credentials. "
+            "Select claude-code to use a signed-in Claude subscription. "
             "Known providers are preconfigured; custom providers are inferred from "
             "<PROVIDER>_API_KEY (or <PROVIDER>_ACCESS_TOKEN) and <PROVIDER>_BASE_URL."
         ),
+    )
+    parser.add_argument(
+        "--no-claude-code-setup",
+        action="store_true",
+        help="Check Claude Code installation and sign-in without offering interactive setup.",
     )
     prompt_group = parser.add_mutually_exclusive_group()
     prompt_group.add_argument(
@@ -12519,7 +12723,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         "-updatemodels",
         dest="update_models",
         action="store_true",
-        help="If set, fetch available models for configured providers and update config_models.js.",
+        help="Refresh config_models.js from configured API providers and Claude model suggestions.",
     )
     parser.add_argument(
         "--models-output",
@@ -12531,7 +12735,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         nargs="+",
         help=(
             "Optional list of provider slugs to update when --update-models is specified. "
-            "Custom slugs are allowed; env vars are inferred as <SLUG>_API_KEY "
+            "Select claude-code to refresh Claude model suggestions. "
+            "For custom API slugs, env vars are inferred as <SLUG>_API_KEY "
             "(or <SLUG>_ACCESS_TOKEN) and <SLUG>_BASE_URL."
         ),
     )
@@ -12686,6 +12891,13 @@ def main(argv: Optional[List[str]] = None) -> int:
         args.no_explanation = True
     elif args.decision_criteria_b64 and not args.metrics_only:
         parser.error("--decision_criteria_b64 requires a Jev model.")
+    if model_run:
+        if str(args.provider).strip().lower() == CLAUDE_CODE_PROVIDER:
+            args.provider = CLAUDE_CODE_PROVIDER
+            args.model = str(args.model or "").strip() or None
+            validate_claude_code_args(parser, args, argv)
+        elif args.effort == "xhigh":
+            parser.error("--effort xhigh requires --provider claude-code.")
     args._run_config_snapshot = build_run_config_snapshot(args)
 
     ensure_data_layout()
@@ -12836,9 +13048,9 @@ def main(argv: Optional[List[str]] = None) -> int:
         logging.info("Total runtime: %.2f seconds", elapsed_seconds)
         return 0
 
-    env_map = parse_env_file(".env")
-
     provider = (args.provider or "openai").lower()
+    uses_claude_code = provider == CLAUDE_CODE_PROVIDER
+    env_map = {} if uses_claude_code else parse_env_file(".env")
     if args.openai_cache_breakpoint and provider not in {"openai", "openrouter"}:
         parser.error(
             "--openai_cache_breakpoint is supported only with --provider openai "
@@ -12889,12 +13101,13 @@ def main(argv: Optional[List[str]] = None) -> int:
                 provider,
             )
             args.vertex_access_token_refresh_seconds = None
-    discovered_provider_defaults = discover_provider_defaults(env_map)
-    provider_defaults = discovered_provider_defaults.get(provider) or infer_provider_defaults(provider)
-    if args.api_key_var is None:
-        args.api_key_var = provider_defaults["api_key_var"]
-    if args.api_base_var is None:
-        args.api_base_var = provider_defaults["api_base_var"]
+    if not uses_claude_code:
+        discovered_provider_defaults = discover_provider_defaults(env_map)
+        provider_defaults = discovered_provider_defaults.get(provider) or infer_provider_defaults(provider)
+        if args.api_key_var is None:
+            args.api_key_var = provider_defaults["api_key_var"]
+        if args.api_base_var is None:
+            args.api_base_var = provider_defaults["api_base_var"]
     include_explanation = not args.no_explanation
 
     requested_control_flags = {
@@ -12949,47 +13162,50 @@ def main(argv: Optional[List[str]] = None) -> int:
             return 1
 
     access_token_provider: Optional[AccessTokenProvider] = None
-    api_key = resolve_env_value(args.api_key_var, env_map)
-    if provider == "vertex":
-        bootstrap_token = resolve_vertex_bootstrap_token(args.api_key_var, env_map)
-        access_token_provider = build_vertex_access_token_provider(
-            env_map,
-            bootstrap_token,
-            auto_adc_login_override=args.vertex_auto_adc_login,
-            refresh_interval_seconds_override=args.vertex_access_token_refresh_seconds,
-        )
-        try:
-            api_key = access_token_provider.get_token(force_refresh=True)
-            logging.info("Vertex provider auth initialized with auto-refreshing access token.")
-        except RuntimeError as exc:
-            if is_placeholder_value(bootstrap_token):
-                logging.error("Unable to obtain Vertex access token: %s", exc)
-                return 1
-            api_key = bootstrap_token
-            logging.warning(
-                "Vertex token refresh is unavailable; continuing with static token from env. Details: %s",
-                exc,
+    api_base_url: Optional[str] = None
+    api_key = ""
+    if not uses_claude_code:
+        api_key = resolve_env_value(args.api_key_var, env_map) or ""
+        if provider == "vertex":
+            bootstrap_token = resolve_vertex_bootstrap_token(args.api_key_var, env_map)
+            access_token_provider = build_vertex_access_token_provider(
+                env_map,
+                bootstrap_token,
+                auto_adc_login_override=args.vertex_auto_adc_login,
+                refresh_interval_seconds_override=args.vertex_access_token_refresh_seconds,
             )
-    if is_placeholder_value(api_key):
-        logging.error(
-            "API credential not found. Ensure %s is defined in .env or the environment.",
-            args.api_key_var,
-        )
-        return 1
+            try:
+                api_key = access_token_provider.get_token(force_refresh=True)
+                logging.info("Vertex provider auth initialized with auto-refreshing access token.")
+            except RuntimeError as exc:
+                if is_placeholder_value(bootstrap_token):
+                    logging.error("Unable to obtain Vertex access token: %s", exc)
+                    return 1
+                api_key = bootstrap_token or ""
+                logging.warning(
+                    "Vertex token refresh is unavailable; continuing with static token from env. Details: %s",
+                    exc,
+                )
+        if is_placeholder_value(api_key):
+            logging.error(
+                "API credential not found. Ensure %s is defined in .env or the environment.",
+                args.api_key_var,
+            )
+            return 1
 
-    raw_api_base = resolve_env_value(args.api_base_var, env_map) if args.api_base_var else None
-    api_base_url = normalize_api_base(provider, raw_api_base)
-    if api_base_url:
-        logging.info("Using API base URL from %s: %s", args.api_base_var, api_base_url)
+        raw_api_base = resolve_env_value(args.api_base_var, env_map) if args.api_base_var else None
+        api_base_url = normalize_api_base(provider, raw_api_base)
+        if api_base_url:
+            logging.info("Using API base URL from %s: %s", args.api_base_var, api_base_url)
 
-    if provider == "openrouter" and decision_criteria is not None:
-        logging.info("Using OpenRouter Decisions endpoint: %s", openrouter_decisions_endpoint(api_base_url))
-    elif provider != "openai":
-        logging.info(
-            "Provider '%s' selected. Ensure the endpoint at %s is OpenAI-compatible.",
-            provider,
-            api_base_url or "default base URL",
-        )
+        if provider == "openrouter" and decision_criteria is not None:
+            logging.info("Using OpenRouter Decisions endpoint: %s", openrouter_decisions_endpoint(api_base_url))
+        elif provider != "openai":
+            logging.info(
+                "Provider '%s' selected. Ensure the endpoint at %s is OpenAI-compatible.",
+                provider,
+                api_base_url or "default base URL",
+            )
 
     multiple_inputs = len(input_paths) > 1
     timestamp_tag = datetime.now().strftime("%Y-%m-%d-%H-%M")
@@ -13002,7 +13218,19 @@ def main(argv: Optional[List[str]] = None) -> int:
     else:
         logging.info("Using truth column embedded in the input files.")
 
-    if not ensure_openai_dependency():
+    claude_installation: Optional[ClaudeCodeInstallation] = None
+    if uses_claude_code:
+        missing_input = next((path for path in input_paths if not os.path.isfile(path)), None)
+        if missing_input:
+            logging.error("Input file not found: %s", missing_input)
+            return 1
+        try:
+            claude_installation = prepare_claude_code(allow_setup=not args.no_claude_code_setup)
+        except ClaudeCodeSetupError as exc:
+            logging.error("%s", exc)
+            return 1
+        logging.info("Using Claude Code %s with a Claude subscription.", claude_installation.version)
+    elif not ensure_openai_dependency():
         logging.error(
             "The OpenAI Python SDK is required for model API requests. "
             "Run `python -m pip install openai` with the same Python interpreter and retry."
@@ -13034,6 +13262,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             label_map=label_map,
             invocation_command=invocation_command,
             invocation_tokens=invocation_tokens,
+            claude_installation=claude_installation,
         )
 
     calibration_enabled = args.calibration
@@ -13047,9 +13276,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     if not args.logprobs:
         logging.info("Logprobs disabled; token-level probability estimates will be unavailable.")
     if args.request_timeout_seconds is not None and args.request_timeout_seconds > 0:
-        logging.info("Per-request API timeout set to %.1f seconds.", args.request_timeout_seconds)
+        logging.info("Per-request timeout set to %.1f seconds.", args.request_timeout_seconds)
     else:
-        logging.warning("Per-request API timeout is disabled; requests may block for a long time.")
+        logging.warning("Per-request timeout is disabled; requests may block for a long time.")
     if args.threads > 1:
         logging.info(
             "Multithreaded mode enabled with %d threads; output rows remain in input order.",
@@ -13279,17 +13508,21 @@ def main(argv: Optional[List[str]] = None) -> int:
 
             before_example_hook = maybe_refresh_gemini_cache_ttl
 
-    connector = OpenAIConnector(
-        api_key=api_key,
-        base_url=api_base_url,
-        provider=provider,
-        request_interval_ms=max(0, args.request_interval_ms),
-        request_timeout_seconds=args.request_timeout_seconds,
-        access_token_provider=access_token_provider,
-    )
-
-    if decision_criteria is not None:
-        connector.decision_criteria = decision_criteria
+    if claude_installation is not None:
+        connector: ModelConnector = ClaudeCodeConnector(
+            claude_installation, args.request_interval_ms, args.request_timeout_seconds
+        )
+    else:
+        connector = OpenAIConnector(
+            api_key=api_key,
+            base_url=api_base_url,
+            provider=provider,
+            request_interval_ms=max(0, args.request_interval_ms),
+            request_timeout_seconds=args.request_timeout_seconds,
+            access_token_provider=access_token_provider,
+        )
+        if decision_criteria is not None:
+            connector.decision_criteria = decision_criteria
 
     validator_client: Optional[ValidatorClient] = None
     if args.validator_cmd:
@@ -13370,7 +13603,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             if halted_by_quota:
                 stopped_by_quota = True
                 logging.error(
-                    "Stopping remaining input datasets because the provider reported a quota or billing failure."
+                    "Stopping because the provider could not continue. See the error above."
                 )
                 break
     except RequestedControlRejectedError as exc:
@@ -13433,8 +13666,7 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     if stopped_by_quota:
         logging.error(
-            "Run ended early due to a provider-side quota or billing failure. "
-            "Re-run later with the same --output path to resume."
+            "Run ended early. Use --resume with --output pointing to the partial CSV to continue."
         )
         return 2
 

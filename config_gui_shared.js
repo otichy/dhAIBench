@@ -7,6 +7,13 @@
   const MODE_FIRST_STORAGE_KEY = "benchmarkAgentModeFirst.v1";
   const MODE_FIRST_UI_STORAGE_KEY = "benchmarkAgentModeFirst.ui.v1";
   const DEFAULT_CLASSIC_COMMAND = 'python benchmark_agent.py --input "" --model ""';
+  const CLAUDE_CODE_PROVIDER = "claude-code";
+  const CLAUDE_CODE_UNSUPPORTED = [
+    "temperature", "top_p", "top_k", "logprobs", "service_tier", "verbosity",
+    "reasoning_effort", "thinking_level", "prompt_cache_key", "openai_cache_breakpoint",
+    "openrouter_cache_control", "gemini_cached_content", "create_gemini_cache",
+    "requesty_auto_cache", "api_key_var", "api_base_var",
+  ];
   const PREVIEW_MODES = ["run", "resume", "metrics", "validator"];
   const MODE_PATH_GROUPS = {
     run: "run_validate",
@@ -185,6 +192,7 @@
 
   const providerDefaults = {
     openai: { apiKeyVar: "OPENAI_API_KEY", apiBaseVar: "OPENAI_BASE_URL" },
+    [CLAUDE_CODE_PROVIDER]: { apiKeyVar: "", apiBaseVar: "" },
     anthropic: {
       apiKeyVar: "ANTHROPIC_API_KEY",
       apiBaseVar: "ANTHROPIC_BASE_URL",
@@ -216,6 +224,7 @@
   const knownProviderLabels = {
     openai: "OpenAI-Compatible",
     anthropic: "Anthropic (OpenAI proxy)",
+    [CLAUDE_CODE_PROVIDER]: "Claude Code (subscription)",
     cohere: "Cohere (OpenAI proxy)",
     google: "Google (OpenAI proxy)",
     vertex: "Vertex AI (OpenAI proxy)",
@@ -252,7 +261,7 @@
       "GPT output verbosity level (low, medium, high). Maps to verbosity in Chat Completions and text.verbosity in Responses API.",
     thinking_level:
       "Gemini thinking level (minimal, low, medium, high). Minimal applies only to Gemini Flash models. For Gemini targets this maps to extra_body.google.thinking_config.",
-    effort: "Claude effort control (low, medium, high, max). Adds --effort.",
+    effort: "Adds --effort. Claude Code also offers xhigh on supported models.",
     strict_control_acceptance:
       "Abort examples where requested controls are rejected or omitted from the final successful request.",
     few_shot_examples: "Number of few-shot examples pulled from labels to include in prompt.",
@@ -872,6 +881,9 @@
   }
 
   function summarizeModelPricing(ctx, provider, modelId) {
+    if (provider === CLAUDE_CODE_PROVIDER) {
+      return "";
+    }
     const resolved = resolvePricingCatalogEntry(ctx, provider, modelId);
     if (!resolved) {
       return "";
@@ -916,6 +928,18 @@
       return;
     }
     const entry = ctx.modelCatalog && typeof ctx.modelCatalog === "object" ? ctx.modelCatalog[provider] : null;
+    if (provider === CLAUDE_CODE_PROVIDER) {
+      let note = models.length
+        ? `Loaded ${models.length} Claude Code model ID${models.length === 1 ? "" : "s"}.`
+        : "";
+      if (note && entry?.source === "public_docs") {
+        note += " These are public suggestions. Access depends on your Claude plan.";
+      } else if (note && entry?.claude_code_version) {
+        note += ` From Claude Code ${entry.claude_code_version}.`;
+      }
+      ctx.modelCatalogMeta.textContent = note;
+      return;
+    }
     let note = "";
     if (models.length) {
       note = `Loaded ${models.length} cached model${models.length === 1 ? "" : "s"} for "${provider}".`;
@@ -1693,7 +1717,6 @@
       return;
     }
     ctx.modelList.innerHTML = "";
-    const entry = ctx.modelCatalog[provider];
     const models = getProviderCatalogModels(ctx, provider);
     if (models.length) {
       models.forEach((modelId) => {
@@ -1715,7 +1738,7 @@
       return;
     }
     const catalogEntries = Object.entries(ctx.modelCatalog).filter(
-      ([providerSlug]) => typeof providerSlug === "string" && providerSlug.trim().length > 0
+      ([providerSlug]) => providerSlug.trim().length > 0 && providerSlug !== CLAUDE_CODE_PROVIDER
     );
     if (!catalogEntries.length) {
       return;
@@ -1725,7 +1748,7 @@
     const selectedBefore = ctx.providerSelect.value;
 
     for (const option of Array.from(ctx.providerSelect.options)) {
-      if (!catalogProviderSet.has(option.value)) {
+      if (option.value !== CLAUDE_CODE_PROVIDER && !catalogProviderSet.has(option.value)) {
         option.remove();
       }
     }
@@ -1754,8 +1777,10 @@
       Array.from(ctx.providerSelect.options).some((option) => option.value === selectedBefore)
     ) {
       ctx.providerSelect.value = selectedBefore;
-    } else if (ctx.providerSelect.options.length > 0) {
-      ctx.providerSelect.value = ctx.providerSelect.options[0].value;
+    } else {
+      ctx.providerSelect.value = Array.from(ctx.providerSelect.options).find(
+        (option) => catalogProviderSet.has(option.value)
+      ).value;
     }
   }
 
@@ -1844,6 +1869,9 @@
     }
     if (ctx.apiBaseVarInput && !ctx.apiBaseVarInput.value) {
       ctx.apiBaseVarInput.placeholder = defaults.apiBaseVar;
+    }
+    if (ctx.modelInput) {
+      ctx.modelInput.placeholder = provider === CLAUDE_CODE_PROVIDER ? "claude-sonnet-5-5" : "gpt-4o-mini";
     }
   }
 
@@ -2168,7 +2196,8 @@
         if (name === "provider" && typeof value === "string") {
           const hasCatalogProviders =
             ctx.modelCatalog && typeof ctx.modelCatalog === "object" && Object.keys(ctx.modelCatalog).length > 0;
-          if (hasCatalogProviders && !Object.prototype.hasOwnProperty.call(ctx.modelCatalog, value)) {
+          if (value !== CLAUDE_CODE_PROVIDER && hasCatalogProviders &&
+              !Object.prototype.hasOwnProperty.call(ctx.modelCatalog, value)) {
             continue;
           }
           ensureProviderRegistered(ctx, value, value);
@@ -2563,10 +2592,13 @@
 
   function isClaudeTarget(provider, modelValue) {
     const model = (modelValue || "").toString().trim().toLowerCase();
-    return provider === "anthropic" || model.includes("claude");
+    return provider === CLAUDE_CODE_PROVIDER || provider === "anthropic" || model.includes("claude");
   }
 
   function getAllowedServiceTiers(provider, modelValue) {
+    if (provider === CLAUDE_CODE_PROVIDER) {
+      return new Set(["standard"]);
+    }
     if (isClaudeTarget(provider, modelValue)) {
       return new Set(["standard", "priority"]);
     }
@@ -2634,22 +2666,23 @@
   function applyProviderVisibility(ctx) {
     const provider = ctx.providerSelect?.value || defaultValues.provider;
     const modelValue = ctx.modelInput?.value || "";
-    document.querySelectorAll("[data-provider-visible]").forEach((element) => {
-      const shouldShow = matchesProviderVisibility(
-        element.getAttribute("data-provider-visible"),
-        provider,
-        modelValue
-      );
-      element.hidden = !shouldShow;
+    const mode = normalizeMode(ctx.activeMode);
+    document.querySelectorAll("[data-provider-visible], [data-provider-hidden]").forEach((element) => {
+      const visibleProviders = element.getAttribute("data-provider-visible");
+      const hiddenProviders = element.getAttribute("data-provider-hidden");
+      const hiddenModes = (element.getAttribute("data-mode-hidden") || "").split(/\s+/);
+      element.hidden = hiddenModes.includes(mode) ||
+        (visibleProviders && !matchesProviderVisibility(visibleProviders, provider, modelValue)) ||
+        Boolean(hiddenProviders && matchesProviderVisibility(hiddenProviders, provider, modelValue));
     });
-    document.querySelectorAll("[data-provider-hidden]").forEach((element) => {
-      const shouldHide = matchesProviderVisibility(
-        element.getAttribute("data-provider-hidden"),
-        provider,
-        modelValue
-      );
-      element.hidden = shouldHide;
-    });
+    const effort = ctx.form.elements.namedItem("effort");
+    const xhigh = effort?.querySelector('option[value="xhigh"]');
+    if (xhigh) {
+      xhigh.disabled = provider !== CLAUDE_CODE_PROVIDER;
+      if (xhigh.disabled && xhigh.selected) {
+        effort.value = "";
+      }
+    }
   }
 
   function applyModeVisibility(ctx) {
@@ -2718,7 +2751,7 @@
           : "Provide one path per line.";
     }
     if (ctx.logprobsInput) {
-      const logprobsEnabled = normalizedMode !== "metrics";
+      const logprobsEnabled = normalizedMode !== "metrics" && ctx.providerSelect?.value !== CLAUDE_CODE_PROVIDER;
       ctx.logprobsInput.disabled = !logprobsEnabled;
       ctx.logprobsInput.setAttribute("aria-disabled", logprobsEnabled ? "false" : "true");
     }
@@ -2785,8 +2818,8 @@
     }
     if (isModeFirstVariant(ctx.variant)) {
       applyModeVisibility(ctx);
-      applyProviderVisibility(ctx);
     }
+    applyProviderVisibility(ctx);
   }
 
   window.toggleGeminiCacheMode = function toggleGeminiCacheMode(createEnabled) {
@@ -2823,7 +2856,17 @@
     }
   }
 
+  function filterClaudeCodeOptions(data) {
+    if (data.get("provider") !== CLAUDE_CODE_PROVIDER) {
+      return data;
+    }
+    const filtered = new Map(data);
+    CLAUDE_CODE_UNSUPPORTED.forEach((name) => filtered.delete(name));
+    return filtered;
+  }
+
   function buildCommandClassic(data) {
+    data = filterClaudeCodeOptions(data);
     const command = createCommandAccumulator();
     if (!data.get("metrics_only")) {
       requireTaskPrompt(data);
@@ -3115,6 +3158,7 @@
   }
 
   function buildCommandPreview(ctx, data) {
+    data = filterClaudeCodeOptions(data);
     const mode = normalizeMode(ctx.activeMode);
     const command = createCommandAccumulator();
     if (mode === "run" || mode === "validator") {

@@ -25,6 +25,7 @@ const metricsAggregationApi =
     : null;
 const API_PROVIDER_LABELS = {
   anthropic: "Anthropic",
+  "claude-code": "Claude Code (subscription)",
   "e-infra": "e-INFRA",
   google: "Google AI",
   huggingface: "Hugging Face",
@@ -984,7 +985,7 @@ function normalizeRun(filePath, payload) {
   const ts = payload.first_prompt_timestamp || nameParts.timestamp;
   const taskNameFromMetrics = asTrimmedString(runConfig.task_name) || asTrimmedString(payload.task_name);
   const providerFromMetrics =
-    asTrimmedString(modelDetails.provider) || asTrimmedString(payload.provider);
+    asTrimmedString(modelDetails.provider) || asTrimmedString(payload.provider) || asTrimmedString(runConfig.provider);
   const modelFromMetrics =
     asTrimmedString(payload.model) ||
     asTrimmedString(modelDetails.model_requested) ||
@@ -1078,6 +1079,9 @@ function normalizeRun(filePath, payload) {
   normalizedRun.openWeights = openWeights;
   const providerKey = asTrimmedString(pricingApi?.normalizeProviderKey?.(normalizedRun.provider));
   normalizedRun.apiProvider = providerKey || normalizedRun.provider.toLowerCase() || "unknown";
+  if (normalizedRun.apiProvider === "claude-code" && normalizedRun.model) {
+    normalizedRun.model = `${normalizedRun.model} (Claude Code)`;
+  }
 
   const pricing = pricingApi ? pricingApi.estimateRunCost(window.MODEL_PRICING_CATALOG, normalizedRun) : null;
   normalizedRun.pricing = pricing;
@@ -9055,6 +9059,7 @@ function fillRunDetailsContent(run) {
   addPairs(model, [["Model", run.model], ["Provider", run.provider]]);
   addFields(model, metadata, [
     ["model_requested", "Model Requested"], ["model_for_requests", "Model For Requests"],
+    ["model_observed", "Observed Model"], ["claude_code_version", "Claude Code Version"],
     ["model_source", "Model Source"], ["quantization", "Quantization"],
     ["context_size", "Context Size"], ["max_output_tokens", "Max Output Tokens"],
     ["api_base_url", "API Base URL"], ["chat_completions_endpoint", "Chat Completions Endpoint"],

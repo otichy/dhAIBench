@@ -14,9 +14,11 @@ usage: benchmark_agent.py [-h] [--input INPUT [INPUT ...]] [--labels LABELS]
                           [--verbosity {low,medium,high}]
                           [--reasoning_effort {low,medium,high,xhigh}]
                           [--thinking_level {minimal,low,medium,high}]
-                          [--effort {low,medium,high,max}]
+                          [--effort {low,medium,high,xhigh,max}]
                           [--strict_control_acceptance] [--provider PROVIDER]
-                          [--system_prompt SYSTEM_PROMPT | --system_prompt_b64 SYSTEM_PROMPT_B64]
+                          [--no-claude-code-setup]
+                          [--system_prompt SYSTEM_PROMPT |
+                          --system_prompt_b64 SYSTEM_PROMPT_B64]
                           [--decision_criteria_b64 DECISION_CRITERIA_B64]
                           [--few_shot_examples FEW_SHOT_EXAMPLES]
                           [--prompt_layout {standard,compact}]
@@ -134,17 +136,20 @@ options:
                         Gemini Flash models). Sent via
                         extra_body.google.thinking_config for Gemini OpenAI-
                         compatible targets.
-  --effort {low,medium,high,max}
-                        Optional Claude effort level. Sent as effort when
-                        provided.
+  --effort {low,medium,high,xhigh,max}
+                        Optional Claude effort level. xhigh is available with
+                        --provider claude-code on supported models.
   --strict_control_acceptance
                         Fail an example when requested controls are rejected
                         or not present in the final successful request
                         payload.
-  --provider PROVIDER   Model provider identifier used to look up default
-                        credentials. Known providers are preconfigured; custom
-                        providers are inferred from <PROVIDER>_API_KEY (or
-                        <PROVIDER>_ACCESS_TOKEN) and <PROVIDER>_BASE_URL.
+  --provider PROVIDER   Select claude-code to use a signed-in Claude
+                        subscription. Known providers are preconfigured;
+                        custom providers are inferred from <PROVIDER>_API_KEY
+                        (or <PROVIDER>_ACCESS_TOKEN) and <PROVIDER>_BASE_URL.
+  --no-claude-code-setup
+                        Check Claude Code installation and sign-in without
+                        offering interactive setup.
   --system_prompt SYSTEM_PROMPT
                         Task-specific prompt defining the classification task
                         and allowed labels. Required for model runs unless
@@ -317,15 +322,16 @@ options:
   --log_level LOG_LEVEL
                         Logging level (DEBUG, INFO, WARNING, ERROR, CRITICAL).
   --update-models, -updatemodels
-                        If set, fetch available models for configured
-                        providers and update config_models.js.
+                        Refresh config_models.js from configured API providers
+                        and Claude model suggestions.
   --models-output MODELS_OUTPUT
                         Output path for generated model catalog JS when
                         --update-models is used.
   --models-providers MODELS_PROVIDERS [MODELS_PROVIDERS ...]
                         Optional list of provider slugs to update when
-                        --update-models is specified. Custom slugs are
-                        allowed; env vars are inferred as <SLUG>_API_KEY (or
+                        --update-models is specified. Select claude-code to
+                        refresh Claude model suggestions. For custom API
+                        slugs, env vars are inferred as <SLUG>_API_KEY (or
                         <SLUG>_ACCESS_TOKEN) and <SLUG>_BASE_URL.
   --summarize-log-errors SUMMARIZE_LOG_ERRORS
                         Path to a prompt log file (*.log) produced by this

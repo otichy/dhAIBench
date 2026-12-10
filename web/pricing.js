@@ -392,6 +392,15 @@
       resolvedKey: "",
       missingBuckets: [],
     };
+    const providerKey = normalizeProviderKey(run?.provider || run?.modelDetails?.provider);
+    if (providerKey === "claude-code") {
+      return {
+        ...baseResult,
+        providerKey,
+        status: "subscription",
+        statusLabel: "subscription usage",
+      };
+    }
 
     if (!catalog) {
       return {
