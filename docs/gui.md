@@ -23,6 +23,10 @@ For a ChatGPT plan, select **Codex (subscription)**. Select a Codex model
 and set **Reasoning Effort** if needed, then run the generated command in a
 terminal. [Codex setup and model refresh](providers.md#codex-subscription)
 
+For a Google AI plan, select **Antigravity CLI (subscription)**. Select a
+model and set **Model Effort** if needed, then run the generated command
+in a terminal. [Antigravity setup and model refresh](providers.md#antigravity-cli-subscription)
+
 In Metrics only mode, leave the existing output CSV field empty to generate a command that refreshes only `agreement_summary.json` and `agreement_clusters.json`.
 
 ## System Prompt Handling
@@ -47,8 +51,8 @@ python benchmark_agent.py --update-models
 ```
 
 To refresh an individual subscription catalog, run
-`python benchmark_agent.py --update --models-providers claude-code` for Claude
-Code or `python benchmark_agent.py --update --models-providers codex` for Codex.
+`python benchmark_agent.py --update --models-providers <provider>` with
+`claude-code`, `codex`, or `antigravity`.
 Then click **Refresh Model List** in the GUI. Before you set up Claude Code,
 the suggestions come from Anthropic's public model catalog.
 

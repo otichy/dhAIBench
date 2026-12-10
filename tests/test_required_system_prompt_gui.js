@@ -90,6 +90,25 @@ test("Codex command builders use reasoning effort and discard API controls", () 
   }
 });
 
+test("Antigravity command builders pass model effort and omit Gemini API settings", () => {
+  for (const build of [buildCommandClassic, (values) => buildCommandPreview({ activeMode: "run" }, values)]) {
+    const form = data(prompt);
+    for (const [key, value] of Object.entries({
+      provider: "antigravity", model: "gemini-4-hydrogen-medium", effort: "medium",
+      thinking_level: "high", reasoning_effort: "high", temperature: "0",
+      api_key_var: "GOOGLE_API_KEY", logprobs: true,
+    })) {
+      form.set(key, value);
+    }
+    const { args, flags } = build(form);
+    assert.equal(args[args.indexOf("--provider") + 1], "antigravity");
+    assert.equal(args[args.indexOf("--effort") + 1], "medium");
+    for (const flag of ["--thinking_level", "--reasoning_effort", "--api_key_var", "--temperature", "--logprobs"]) {
+      assert.ok(!flags.includes(flag), flag);
+    }
+  }
+});
+
 vm.runInContext(fs.readFileSync(path.join(__dirname, "..", "web", "pricing.js"), "utf8"), context);
 const { estimateRunCost } = context.window.DHAIBenchPricing;
 const standardRates = (input, cached, output, cacheWrite) => ({
@@ -155,4 +174,17 @@ test("Codex estimates use the observed model and require reported tokens", () =>
   assert.equal(withUsage.providerKey, "openai");
   assert.ok(Math.abs(withUsage.estimatedCostUsd - 0.009184) < 1e-12);
   assert.equal(estimateRunCost(catalog, run).status, "usage_missing");
+});
+
+test("Antigravity prices the publisher model represented by an effort-specific ID", () => {
+  const catalog = {
+    providers: { google: { models: { "models/gemini-4-hydrogen": standardRates(1, 0.1, 5) } } },
+  };
+  const result = estimateRunCost(catalog, {
+    provider: "antigravity", model: "gemini-4-hydrogen-medium",
+    inputTokensTotal: 1_000_000, outputTokensTotal: 100_000,
+  });
+  assert.equal(result.estimatedCostUsd, 1.5);
+  assert.equal(result.providerKey, "google");
+  assert.equal(result.pricingBasis, "api_equivalent");
 });

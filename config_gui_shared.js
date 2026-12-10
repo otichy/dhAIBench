@@ -9,7 +9,8 @@
   const DEFAULT_CLASSIC_COMMAND = 'python benchmark_agent.py --input "" --model ""';
   const CLAUDE_CODE_PROVIDER = "claude-code";
   const CODEX_PROVIDER = "codex";
-  const SUBSCRIPTION_PROVIDERS = new Set([CLAUDE_CODE_PROVIDER, CODEX_PROVIDER]);
+  const ANTIGRAVITY_PROVIDER = "antigravity";
+  const SUBSCRIPTION_PROVIDERS = new Set([CLAUDE_CODE_PROVIDER, CODEX_PROVIDER, ANTIGRAVITY_PROVIDER]);
   const SUBSCRIPTION_UNSUPPORTED = [
     "temperature", "top_p", "top_k", "logprobs", "service_tier", "verbosity",
     "thinking_level", "prompt_cache_key", "openai_cache_breakpoint",
@@ -197,6 +198,7 @@
     openai: { apiKeyVar: "OPENAI_API_KEY", apiBaseVar: "OPENAI_BASE_URL" },
     [CLAUDE_CODE_PROVIDER]: { apiKeyVar: "", apiBaseVar: "" },
     [CODEX_PROVIDER]: { apiKeyVar: "", apiBaseVar: "" },
+    [ANTIGRAVITY_PROVIDER]: { apiKeyVar: "", apiBaseVar: "" },
     anthropic: {
       apiKeyVar: "ANTHROPIC_API_KEY",
       apiBaseVar: "ANTHROPIC_BASE_URL",
@@ -230,6 +232,7 @@
     anthropic: "Anthropic (OpenAI proxy)",
     [CLAUDE_CODE_PROVIDER]: "Claude Code (subscription)",
     [CODEX_PROVIDER]: "Codex (subscription)",
+    [ANTIGRAVITY_PROVIDER]: "Antigravity CLI (subscription)",
     cohere: "Cohere (OpenAI proxy)",
     google: "Google (OpenAI proxy)",
     vertex: "Vertex AI (OpenAI proxy)",
@@ -266,7 +269,7 @@
       "GPT output verbosity level (low, medium, high). Maps to verbosity in Chat Completions and text.verbosity in Responses API.",
     thinking_level:
       "Gemini thinking level (minimal, low, medium, high). Minimal applies only to Gemini Flash models. For Gemini targets this maps to extra_body.google.thinking_config.",
-    effort: "Adds --effort. Claude Code also offers xhigh on supported models.",
+    effort: "Adds --effort. The available levels depend on your model and provider.",
     strict_control_acceptance:
       "Abort examples where requested controls are rejected or omitted from the final successful request.",
     few_shot_examples: "Number of few-shot examples pulled from labels to include in prompt.",
@@ -949,6 +952,12 @@
       ctx.modelCatalogMeta.textContent = models.length
         ? `Loaded ${models.length} Codex model IDs from ${entry?.codex_version ? `Codex ${entry.codex_version}` : "the local picker"}. Access depends on your ChatGPT plan.`
         : "";
+      return;
+    }
+    if (provider === ANTIGRAVITY_PROVIDER) {
+      ctx.modelCatalogMeta.textContent = entry?.source === "antigravity_public_docs"
+        ? "Model IDs from Google’s documentation. Sign in and update to check availability for your account."
+        : models.length ? `Loaded ${models.length} Antigravity CLI model IDs.` : "";
       return;
     }
     let note = "";
@@ -1882,7 +1891,11 @@
       ctx.apiBaseVarInput.placeholder = defaults.apiBaseVar;
     }
     if (ctx.modelInput) {
-      const exampleModels = { [CLAUDE_CODE_PROVIDER]: "claude-sonnet-5-5", [CODEX_PROVIDER]: "gpt-6.2-sol" };
+      const exampleModels = {
+        [CLAUDE_CODE_PROVIDER]: "claude-sonnet-5-5",
+        [CODEX_PROVIDER]: "gpt-6.2-sol",
+        [ANTIGRAVITY_PROVIDER]: "gemini-4-hydrogen-medium",
+      };
       ctx.modelInput.placeholder = exampleModels[provider] || "gpt-4o-mini";
     }
   }
@@ -2688,10 +2701,9 @@
         Boolean(hiddenProviders && matchesProviderVisibility(hiddenProviders, provider, modelValue));
     });
     const effort = ctx.form.elements.namedItem("effort");
-    const xhigh = effort?.querySelector('option[value="xhigh"]');
-    if (xhigh) {
-      xhigh.disabled = provider !== CLAUDE_CODE_PROVIDER;
-      if (xhigh.disabled && xhigh.selected) {
+    for (const option of effort?.querySelectorAll("[data-provider-visible]") || []) {
+      option.disabled = option.hidden;
+      if (option.disabled && option.selected) {
         effort.value = "";
       }
     }
@@ -3392,7 +3404,7 @@
         command.pushFlag("--thinking_level", thinkingLevel);
       }
       const effort = data.get("effort");
-      if (claudeTarget && effort && effort !== defaultValues.effort) {
+      if ((claudeTarget || provider === ANTIGRAVITY_PROVIDER) && effort && effort !== defaultValues.effort) {
         command.pushFlag("--effort", effort);
       }
 

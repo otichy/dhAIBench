@@ -24,6 +24,7 @@ const metricsAggregationApi =
     ? window.DHAIBenchMetricsAggregation
     : null;
 const API_PROVIDER_LABELS = {
+  antigravity: "Antigravity CLI (subscription)",
   anthropic: "Anthropic",
   "claude-code": "Claude Code (subscription)",
   codex: "Codex (subscription)",
@@ -38,7 +39,6 @@ const API_PROVIDER_LABELS = {
   unknown: "Unknown",
   vertex: "Vertex AI",
 };
-const SUBSCRIPTION_MODEL_SUFFIXES = new Map([["claude-code", "Claude Code"], ["codex", "Codex"]]);
 
 const state = {
   runs: [],
@@ -1085,11 +1085,6 @@ function normalizeRun(filePath, payload) {
   normalizedRun.pricing = pricing;
   normalizedRun.estimatedCostUsd = pricing && safeNum(pricing.estimatedCostUsd) !== null ? pricing.estimatedCostUsd : null;
   normalizedRun.pricingStatus = pricing ? pricing.statusLabel : "catalog unavailable";
-
-  const subscriptionSuffix = SUBSCRIPTION_MODEL_SUFFIXES.get(normalizedRun.apiProvider);
-  if (subscriptionSuffix && normalizedRun.model) {
-    normalizedRun.model = `${normalizedRun.model} (${subscriptionSuffix})`;
-  }
 
   return normalizedRun;
 }
@@ -9067,6 +9062,7 @@ function fillRunDetailsContent(run) {
     ["model_requested", "Model Requested"], ["model_for_requests", "Model For Requests"],
     ["model_observed", "Observed Model"], ["claude_code_version", "Claude Code Version"],
     ["codex_version", "Codex CLI Version"], ["codex_reasoning_efforts", "Applied Reasoning Effort"],
+    ["antigravity_version", "Antigravity CLI Version"],
     ["model_source", "Model Source"], ["quantization", "Quantization"],
     ["context_size", "Context Size"], ["max_output_tokens", "Max Output Tokens"],
     ["api_base_url", "API Base URL"], ["chat_completions_endpoint", "Chat Completions Endpoint"],
@@ -9364,7 +9360,11 @@ function applyLoadedResult(result) {
   if (state.leaderboardTab !== "custom") {
     state.selectedTasks = sanitizeSelections(state.selectedTasks.map(normalizeDashboardTaskName), state.tasks);
   }
-  state.selectedModels = sanitizeSelections(state.selectedModels, state.models);
+  // Restore selections from saved dashboards and links that used a provider suffix.
+  const selectedModels = state.selectedModels.map((model) =>
+    state.models.includes(model) ? model : model.replace(/ \((?:Claude Code|Codex)\)$/, "")
+  );
+  state.selectedModels = sanitizeSelections(selectedModels, state.models);
   state.modelFilters.producers = sanitizeSelections(state.modelFilters.producers, state.modelFacetOptions.producers);
   state.modelFilters.providers = sanitizeSelections(state.modelFilters.providers, state.modelFacetOptions.providers);
   state.selectedTags = sanitizeSelections(state.selectedTags, state.tags);

@@ -27,6 +27,8 @@ To run with a paid Claude subscription, select `--provider claude-code` or **Cla
 
 To run with your ChatGPT plan, select `--provider codex` or **Codex (subscription)** in the GUI. Follow the [Codex setup and run example](docs/providers.md#codex-subscription).
 
+To run with your Google AI plan, select `--provider antigravity` or **Antigravity CLI (subscription)** in the GUI. Follow the [Antigravity CLI setup and run example](docs/providers.md#antigravity-cli-subscription).
+
 The bundled `example_input.csv` contains the first 100 data rows of the prepositions task, with a gold label on every row. The task is to correct the node preposition in a transcribed learner dialogue: return the correct preposition, or `0` if it should be omitted. This sample targets `in`: 83 labels retain `in`, and 17 mark omission with `0`. The `speakerID` column is preserved as metadata.
 
 Run the example with the task's system prompt (shown on one line for the command):

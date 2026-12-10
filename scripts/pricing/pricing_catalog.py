@@ -19,7 +19,7 @@ INCEPTION_PRICING_URL = "https://docs.inceptionlabs.ai/get-started/models"
 REQUESTY_PROVIDER_URL_TEMPLATE = "https://www.requesty.ai/models/{provider}"
 USER_AGENT = "Mozilla/5.0 (compatible; dhAIBenchPriceCatalog/1.0; +https://github.com/otichy/dhAIBench)"
 HTTP_TIMEOUT_SECONDS = 30
-SUBSCRIPTION_PROVIDERS = {"claude-code", "codex"}
+SUBSCRIPTION_PROVIDERS = {"claude-code", "codex", "antigravity"}
 
 
 FetchHtmlFn = Callable[[str], Tuple[str, str]]

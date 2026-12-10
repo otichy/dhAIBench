@@ -35,6 +35,16 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional, Protocol, Tuple, Union
 
+from antigravity_provider import (
+    PROVIDER as ANTIGRAVITY_PROVIDER,
+    AntigravityInstallation,
+    AntigravityRunStopped,
+    AntigravitySetupError,
+    fetch_antigravity_model_catalog,
+    is_antigravity_model_id,
+    prepare_antigravity,
+    run_antigravity,
+)
 from claude_code_provider import (
     PROVIDER as CLAUDE_CODE_PROVIDER,
     ClaudeCodeInstallation,
@@ -51,7 +61,6 @@ from codex_provider import (
     CodexInstallation,
     CodexRunStopped,
     CodexSetupError,
-    codex_output_schema,
     fetch_codex_model_catalog,
     is_codex_model_id,
     prepare_codex,
@@ -60,10 +69,19 @@ from codex_provider import (
 from validator_client import ValidatorClient, ValidatorError, ValidatorRunInfo
 
 
-SUBSCRIPTION_PROVIDERS = {CLAUDE_CODE_PROVIDER: "Claude Code", CODEX_PROVIDER: "Codex"}
-SUBSCRIPTION_VERSION_KEYS = {CLAUDE_CODE_PROVIDER: "claude_code_version", CODEX_PROVIDER: "codex_version"}
-SUBSCRIPTION_STOPS = (ClaudeCodeRunStopped, CodexRunStopped)
-SubscriptionInstallation = Union[ClaudeCodeInstallation, CodexInstallation]
+SUBSCRIPTION_PROVIDERS = {
+    CLAUDE_CODE_PROVIDER: "Claude Code",
+    CODEX_PROVIDER: "Codex",
+    ANTIGRAVITY_PROVIDER: "Antigravity CLI",
+}
+SUBSCRIPTION_VERSION_KEYS = {
+    CLAUDE_CODE_PROVIDER: "claude_code_version",
+    CODEX_PROVIDER: "codex_version",
+    ANTIGRAVITY_PROVIDER: "antigravity_version",
+}
+SUBSCRIPTION_STOPS = (ClaudeCodeRunStopped, CodexRunStopped, AntigravityRunStopped)
+SUBSCRIPTION_SETUP_ERRORS = (ClaudeCodeSetupError, CodexSetupError, AntigravitySetupError)
+SubscriptionInstallation = Union[ClaudeCodeInstallation, CodexInstallation, AntigravityInstallation]
 
 
 NODE_MARKER_LEFT = "\u27E6"
@@ -3916,17 +3934,18 @@ def update_model_catalog(
     errors = 0
     subscription_failed = False
     updated_any = False
+    subscription_catalog_fetchers = {
+        CLAUDE_CODE_PROVIDER: fetch_claude_code_model_catalog,
+        CODEX_PROVIDER: fetch_codex_model_catalog,
+        ANTIGRAVITY_PROVIDER: fetch_antigravity_model_catalog,
+    }
 
     for provider_slug in selected:
         if provider_slug in SUBSCRIPTION_PROVIDERS:
             provider_name = SUBSCRIPTION_PROVIDERS[provider_slug]
-            fetch_catalog = (
-                fetch_claude_code_model_catalog if provider_slug == CLAUDE_CODE_PROVIDER
-                else fetch_codex_model_catalog
-            )
             try:
-                subscription_catalog = fetch_catalog()
-            except (ClaudeCodeSetupError, CodexSetupError) as exc:
+                subscription_catalog = subscription_catalog_fetchers[provider_slug]()
+            except SUBSCRIPTION_SETUP_ERRORS as exc:
                 if provider_slug in subscription_requested:
                     logging.error("Unable to refresh %s models. %s", provider_name, exc)
                     subscription_failed = True
@@ -3940,6 +3959,7 @@ def update_model_catalog(
             source = {
                 "public_docs": "Anthropic's public catalog",
                 "codex_local_catalog": "the local Codex catalog",
+                "antigravity_public_docs": "Google's public Antigravity documentation",
             }.get(subscription_catalog["source"], f"the signed-in {provider_name} picker")
             logging.info("Loaded %d %s model IDs from %s.", len(subscription_catalog["models"]), provider_name, source)
             continue
@@ -6766,6 +6786,61 @@ class CodexConnector(RequestPacing):
         )
 
 
+class AntigravityConnector(RequestPacing):
+    """Run each classification in a new Antigravity CLI conversation."""
+
+    def __init__(
+        self, installation: AntigravityInstallation, request_interval_ms: int,
+        request_timeout_seconds: Optional[float],
+    ) -> None:
+        super().__init__(request_interval_ms)
+        self.installation = installation
+        self.request_timeout_seconds = (
+            request_timeout_seconds if request_timeout_seconds and request_timeout_seconds > 0 else None
+        )
+        self._stop_error: Optional[Tuple[str, str]] = None
+
+    def complete(
+        self,
+        *,
+        model: str,
+        messages: List[Dict[str, Any]],
+        effort: Optional[str],
+        output_schema: Dict[str, Any],
+        **_other_controls: Any,
+    ) -> CompletionResult:
+        if len(messages) < 2 or messages[0].get("role") != "system" or any(
+            item.get("role") != "user" for item in messages[1:]
+        ):
+            raise AntigravityRunStopped(
+                "antigravity_request_rejected", "Antigravity needs a system prompt followed by user text."
+            )
+        if self._stop_error is None:
+            self._throttle_request_if_needed()
+        if self._stop_error is not None:
+            raise AntigravityRunStopped(*self._stop_error)
+        try:
+            reply = run_antigravity(
+                self.installation, model, messages[0]["content"],
+                "\n\n".join(item["content"] for item in messages[1:]),
+                effort, output_schema, self.request_timeout_seconds,
+            )
+        except AntigravityRunStopped as exc:
+            self._stop_error = (exc.reason, str(exc))
+            raise
+        controls = {"effort": effort} if effort else {}
+        return CompletionResult(
+            text=reply.text,
+            prompt_tokens=reply.usage.get("input_tokens"),
+            completion_tokens=reply.usage.get("output_tokens"),
+            total_tokens=reply.usage.get("total_tokens"),
+            usage_metadata={"usage": reply.usage} if reply.usage else None,
+            request_controls_requested=controls,
+            request_controls_sent=dict(controls),
+            model_observed=reply.model,
+        )
+
+
 class OpenAIConnector(RequestPacing):
     """Thin wrapper supporting both legacy and modern OpenAI Python SDKs."""
 
@@ -8034,7 +8109,33 @@ class OpenAIConnector(RequestPacing):
         )
 
 
-ModelConnector = Union[OpenAIConnector, ClaudeCodeConnector, CodexConnector]
+ModelConnector = Union[OpenAIConnector, ClaudeCodeConnector, CodexConnector, AntigravityConnector]
+SCHEMA_CONNECTORS = (CodexConnector, AntigravityConnector)
+
+
+def classification_output_schema(include_explanation: bool, *, batch: bool = False) -> Dict[str, Any]:
+    properties = {
+        "label": {"type": "string"},
+        "confidence": {"type": "number"},
+        "node_echo": {"type": "string"},
+        "span_source": {"type": "string", "enum": ["node", "marked_subspan"]},
+    }
+    if include_explanation:
+        properties["explanation"] = {"type": "string"}
+    if batch:
+        properties["example_id"] = {"type": "string"}
+    row_schema = {
+        "type": "object", "properties": properties,
+        "required": list(properties), "additionalProperties": False,
+    }
+    if not batch:
+        return row_schema
+    return {
+        "type": "object",
+        "properties": {"results": {"type": "array", "items": row_schema}},
+        "required": ["results"],
+        "additionalProperties": False,
+    }
 
 
 def build_model_connector(
@@ -8051,6 +8152,8 @@ def build_model_connector(
         return ClaudeCodeConnector(subscription_installation, request_interval_ms, request_timeout_seconds)
     if isinstance(subscription_installation, CodexInstallation):
         return CodexConnector(subscription_installation, request_interval_ms, request_timeout_seconds)
+    if isinstance(subscription_installation, AntigravityInstallation):
+        return AntigravityConnector(subscription_installation, request_interval_ms, request_timeout_seconds)
     if provider in SUBSCRIPTION_PROVIDERS:
         raise RuntimeError(f"{SUBSCRIPTION_PROVIDERS[provider]} setup is required to run this provider.")
     return OpenAIConnector(
@@ -9319,8 +9422,9 @@ def classify_example(
         suppress_system_message=bool(gemini_cached_content),
     )
     base_messages = prompt_artifacts.messages
-    codex_options = (
-        {"output_schema": codex_output_schema(include_explanation)} if isinstance(connector, CodexConnector) else {}
+    schema_options = (
+        {"output_schema": classification_output_schema(include_explanation)}
+        if isinstance(connector, SCHEMA_CONNECTORS) else {}
     )
     decision_format = None
     criteria = getattr(connector, "decision_criteria", None)
@@ -9453,7 +9557,7 @@ def classify_example(
                 openai_cache_breakpoint=openai_cache_breakpoint,
                 openrouter_cache_control=openrouter_cache_control,
                 **({"decision_format": decision_format} if decision_format is not None else {}),
-                **codex_options,
+                **schema_options,
             )
             raw = result.text
             latest_raw_response = raw
@@ -10115,9 +10219,9 @@ def classify_examples_batch(
         suppress_system_message=bool(gemini_cached_content),
     )
     base_messages = prompt_artifacts.messages
-    codex_options = (
-        {"output_schema": codex_output_schema(include_explanation, batch=True)}
-        if isinstance(connector, CodexConnector) else {}
+    schema_options = (
+        {"output_schema": classification_output_schema(include_explanation, batch=True)}
+        if isinstance(connector, SCHEMA_CONNECTORS) else {}
     )
     if openai_cache_breakpoint:
         content_type = (
@@ -10194,7 +10298,7 @@ def classify_examples_batch(
                 requesty_auto_cache=requesty_auto_cache,
                 openai_cache_breakpoint=openai_cache_breakpoint,
                 openrouter_cache_control=openrouter_cache_control,
-                **codex_options,
+                **schema_options,
             )
             raw = result.text
             latest_prompt_tokens = result.prompt_tokens
@@ -10767,7 +10871,7 @@ def process_dataset(
         api_base_var=args.api_base_var,
         gemini_cached_content=args.gemini_cached_content,
     )
-    if isinstance(connector, (ClaudeCodeConnector, CodexConnector)):
+    if isinstance(connector, (ClaudeCodeConnector, CodexConnector, AntigravityConnector)):
         run_model_details[SUBSCRIPTION_VERSION_KEYS[run_model_details["provider"]]] = connector.installation.version
     run_metadata_record = build_prompt_log_run_metadata_record(
         run_model_details,
@@ -12295,10 +12399,14 @@ def validate_subscription_args(
         if args.effort == "xhigh" and re.match(r"claude-(opus|sonnet)-4-6(?:-|$)", args.model or ""):
             parser.error(f"{args.model} does not support --effort xhigh.")
         unsupported_effort = "reasoning_effort"
-    else:
+    elif args.provider == CODEX_PROVIDER:
         if args.model and not is_codex_model_id(args.model):
             parser.error("Codex requires a model ID from its picker, such as gpt-6.2-sol.")
         unsupported_effort = "effort"
+    else:
+        if args.model and not is_antigravity_model_id(args.model):
+            parser.error("Antigravity requires a single-model ID from 'agy models', such as gemini-4-hydrogen-medium.")
+        unsupported_effort = "reasoning_effort"
 
     optional_controls = (
         "temperature", "top_p", "top_k", "verbosity", unsupported_effort, "thinking_level",
@@ -12455,11 +12563,10 @@ def main(argv: Optional[List[str]] = None) -> int:
     )
     parser.add_argument(
         "--effort",
-        choices=["low", "medium", "high", "xhigh", "max"],
+        choices=["none", "low", "medium", "high", "xhigh", "max"],
         default=None,
         help=(
-            "Optional Claude effort level. xhigh is available with --provider claude-code "
-            "on supported models."
+            "Optional Claude or Antigravity effort level. Levels depend on the selected model."
         ),
     )
     parser.add_argument(
@@ -12474,7 +12581,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         "--provider",
         default="openai",
         help=(
-            "Select claude-code for a Claude subscription or codex for a ChatGPT subscription. "
+            "Select claude-code, codex, or antigravity to use a signed-in subscription. "
             "Known providers are preconfigured; custom providers are inferred from "
             "<PROVIDER>_API_KEY (or <PROVIDER>_ACCESS_TOKEN) and <PROVIDER>_BASE_URL."
         ),
@@ -12488,6 +12595,11 @@ def main(argv: Optional[List[str]] = None) -> int:
         "--no-codex-setup",
         action="store_true",
         help="Check Codex installation and ChatGPT sign-in without offering interactive setup.",
+    )
+    parser.add_argument(
+        "--no-antigravity-setup",
+        action="store_true",
+        help="Check Antigravity CLI installation and Google Account sign-in without interactive setup.",
     )
     prompt_group = parser.add_mutually_exclusive_group()
     prompt_group.add_argument(
@@ -12863,7 +12975,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         nargs="+",
         help=(
             "Optional list of provider slugs to update when --update-models is specified. "
-            "Select claude-code or codex to refresh subscription model suggestions. "
+            "Select claude-code, codex, or antigravity to refresh subscription model suggestions. "
             "For custom API slugs, env vars are inferred as <SLUG>_API_KEY "
             "(or <SLUG>_ACCESS_TOKEN) and <SLUG>_BASE_URL."
         ),
@@ -13021,12 +13133,14 @@ def main(argv: Optional[List[str]] = None) -> int:
         parser.error("--decision_criteria_b64 requires a Jev model.")
     if model_run:
         selected_provider = str(args.provider or "").strip().lower()
+        if args.effort == "none" and selected_provider != ANTIGRAVITY_PROVIDER:
+            parser.error("--effort none requires --provider antigravity.")
         if selected_provider in SUBSCRIPTION_PROVIDERS:
             args.provider = selected_provider
             args.model = str(args.model or "").strip() or None
             validate_subscription_args(parser, args, argv)
         elif args.effort == "xhigh":
-            parser.error("--effort xhigh requires --provider claude-code.")
+            parser.error("--effort xhigh requires --provider claude-code or antigravity.")
         elif args.reasoning_effort not in {None, "low", "medium", "high", "xhigh"}:
             parser.error(f"--reasoning_effort {args.reasoning_effort} requires --provider codex.")
     args._run_config_snapshot = build_run_config_snapshot(args)
@@ -13358,9 +13472,11 @@ def main(argv: Optional[List[str]] = None) -> int:
         try:
             if provider == CLAUDE_CODE_PROVIDER:
                 subscription_installation = prepare_claude_code(allow_setup=not args.no_claude_code_setup)
-            else:
+            elif provider == CODEX_PROVIDER:
                 subscription_installation = prepare_codex(allow_setup=not args.no_codex_setup)
-        except (ClaudeCodeSetupError, CodexSetupError) as exc:
+            else:
+                subscription_installation = prepare_antigravity(allow_setup=not args.no_antigravity_setup)
+        except SUBSCRIPTION_SETUP_ERRORS as exc:
             logging.error("%s", exc)
             return 1
         logging.info("Using %s %s with subscription authentication.", subscription_name, subscription_installation.version)

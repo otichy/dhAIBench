@@ -359,14 +359,20 @@
   function resolveSubscriptionPricing(catalog, run, nativeProvider, requiredBuckets) {
     const observedModel = asTrimmedString(run?.modelDetails?.model_observed);
     const candidates = buildLookupCandidates(observedModel ? { model: observedModel } : run);
+    const antigravity = normalizeProviderKey(run?.provider || run?.modelDetails?.provider) === "antigravity";
     const modelIds = new Set();
     for (const candidate of candidates) {
       const id = candidate.split("/").pop();
       modelIds.add(id);
-      if (nativeProvider === "anthropic") {
-        // Anthropic uses dashes in its model IDs. Router slugs can use dots.
-        modelIds.add(id.replace(/^(claude-[a-z]+-\d+)-(\d+)(?=-|$)/, "$1.$2"));
-        modelIds.add(id.replace(/^(claude-[a-z]+-\d+)\.(\d+)(?=-|$)/, "$1-$2"));
+      if (antigravity) {
+        modelIds.add(id.replace(/-(?:none|low|medium|high|xhigh|max)$/, ""));
+      }
+    }
+    if (nativeProvider === "anthropic") {
+      // Anthropic uses dashes in its model IDs. Router slugs can use dots.
+      for (const name of [...modelIds]) {
+        modelIds.add(name.replace(/^(claude-[a-z]+-\d+)-(\d+)(?=-|$)/, "$1.$2"));
+        modelIds.add(name.replace(/^(claude-[a-z]+-\d+)\.(\d+)(?=-|$)/, "$1-$2"));
       }
     }
 
@@ -414,7 +420,17 @@
   function estimateRunCost(catalogInput, run) {
     const catalog = getPricingCatalog(catalogInput);
     const providerKey = normalizeProviderKey(run?.provider || run?.modelDetails?.provider);
-    const nativeProvider = SUBSCRIPTION_NATIVE_PROVIDERS.get(providerKey);
+    let nativeProvider = SUBSCRIPTION_NATIVE_PROVIDERS.get(providerKey);
+    if (providerKey === "antigravity") {
+      const model = asTrimmedString(run?.modelDetails?.model_observed || run?.modelDetails?.model_requested || run?.model);
+      if (model.startsWith("claude-")) {
+        nativeProvider = "anthropic";
+      } else if (model.startsWith("gpt-")) {
+        nativeProvider = "openai";
+      } else {
+        nativeProvider = "google";
+      }
+    }
     const serviceTier = nativeProvider ? "standard" : normalizeServiceTier(
       run && run.rawMetrics && run.rawMetrics.run_config ? run.rawMetrics.run_config.service_tier : run && run.serviceTier
     );

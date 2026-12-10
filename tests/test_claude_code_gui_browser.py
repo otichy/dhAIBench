@@ -112,6 +112,29 @@ class ClaudeCodeGuiTests(unittest.TestCase):
                 self.assertTrue(reasoning.locator("option[value='ultra']").is_disabled())
                 page.reload()
                 self.assertEqual(page.locator("#provider").input_value(), "codex")
+
+                page.locator("#provider").select_option("antigravity")
+                page.locator("#model").fill("gemini-4-hydrogen-medium")
+                catalog = """{
+                    "requesty": {"models": ["test-model"]},
+                    "antigravity": {
+                        "models": ["gemini-4-hydrogen-medium", "gemini-4-neon-xhigh"],
+                        "source": "antigravity_public_docs"
+                    }
+                }"""
+                page.get_by_role("button", name="Refresh Model List", exact=True).click()
+                page.wait_for_function(
+                    "document.getElementById('model-options').options[0]?.value === 'gemini-4-hydrogen-medium'"
+                )
+                if controls.locator("..").get_attribute("open") is None:
+                    controls.click()
+                page.locator("#effort").select_option("medium")
+                command = page.locator("#command-output").inner_text()
+                self.assertIn("--provider antigravity", command)
+                self.assertIn("--effort medium", command)
+                self.assertFalse(page.locator("#thinking_level").is_visible())
+                self.assertFalse(page.locator("#reasoning_effort").is_visible())
+                self.assertIn("Google’s documentation", page.locator("#model-catalog-meta").inner_text())
             finally:
                 browser.close()
 

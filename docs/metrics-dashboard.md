@@ -184,13 +184,12 @@ Scores are averaged within each model and task first, then combined
 as `sum(weight * task_score) / sum(weight)`. Repeat counts and dataset sizes do not
 change task importance. Runs with the same model name are grouped across providers,
 service tiers and generation settings, matching `Group By: Model` in the Chart
-tab. Provider names are listed under each model; individual run details retain
+tab. The leaderboard lists providers under each model, and run details show
 the provider and configuration. Costs are calculated for each run before
-averaging within tasks. Subscription runs carry a `(Claude Code)` or `(Codex)`
-model suffix in comparisons and show API-equivalent estimates. The dashboard
-uses the native API's standard rates where available, followed by OpenRouter
-and Requesty rates for the same model. The estimate uses saved token totals
-and prices reported cache writes at the rate in the selected rate card.
+averaging within tasks. The dashboard estimates subscription runs at standard
+native API rates, with OpenRouter and Requesty as fallbacks for the same
+model. It uses saved token totals and prices reported cache writes at the rate
+in the selected rate card.
 
 Only models with a score on every enabled, positively weighted task
 receive a rank. Incomplete models appear below them with task-count and

@@ -119,10 +119,39 @@ Logs and metrics record the Codex CLI version, resolved model, applied
 reasoning effort, and reported token usage. A model change, quota error,
 or sign-in failure stops the run and preserves completed predictions.
 Continue with `python benchmark_agent.py --resume --output <partial.csv>`.
-The dashboard adds a `(Codex)` suffix to the model name and shows an
-API-equivalent cost estimate. Codex can add agent context to the request.
+The dashboard shows an API-equivalent cost estimate for Codex runs.
+Codex can add agent context to the request.
 Your plan allowance and any enabled usage credits determine billing.
 [Codex App Server](https://learn.chatgpt.com/docs/app-server) · [ChatGPT and Codex usage limits](https://help.openai.com/en/articles/20001625-understanding-chatgpt-and-codex-usage-limits)
+
+## Antigravity CLI subscription
+
+Select `--provider antigravity` to use the official Antigravity CLI through a
+Google Account. Install `agy` 1.5.28 or newer on the machine that runs Python
+and run `agy login` with the account that has your Google AI Pro or Ultra plan.
+The benchmark can offer Google's Windows Command Prompt installer and Google
+sign-in in an interactive terminal. Use `--no-antigravity-setup` to check setup
+without prompts. On a headless machine, `agy acp --login` starts the terminal
+sign-in flow. [Installation](https://antigravity.google/docs/getting-started/?tab=cli) · [Account authentication](https://antigravity.google/docs/install/?tab=cli)
+
+```bash
+python benchmark_agent.py --update --models-providers antigravity
+python benchmark_agent.py --provider antigravity --model gemini-4-hydrogen-medium --input example_input.csv --request_timeout_seconds 120 --system_prompt "Correct the marked preposition in context. Return the corrected preposition, or 0 if it should be omitted."
+```
+
+In the GUI, choose **Antigravity CLI (subscription)** and click **Refresh Model
+List** after the update. The update lists single-model IDs from `agy models`
+when signed in. It offers IDs from Google's documentation during setup. Use
+`--effort` with an eligible model and choose a level that matches any effort
+already specified in the model ID. [Model selection](https://antigravity.google/docs/models/)
+
+Each example or batch uses a new headless conversation in a temporary working
+directory, with a restricted classification agent and structured JSON output.
+Antigravity manages its account, quota, and conversation history. The benchmark
+records the reported model selection, CLI version, and token usage. A quota
+or sign-in error preserves finished rows for `--resume`. Dashboard estimates
+use API rates for the selected underlying model when available.
+[Headless mode](https://antigravity.google/docs/cli/headless/) · [Headless use and account terms](https://antigravity.google/docs/faq/)
 
 ## Request Controls
 
@@ -137,7 +166,9 @@ Use only the controls supported by your target provider:
   top-level `service_tier` request field; support depends on the selected model.
 - `--verbosity {low,medium,high}` for GPT output detail
 - `--thinking_level {minimal,low,medium,high}` for Gemini thinking configuration
-- `--effort {low,medium,high,max}` for Claude-style effort, with `xhigh` also available through Claude Code on supported models
+- `--effort {low,medium,high,max}` for Claude-style effort. Claude Code and
+  Antigravity CLI also expose `xhigh` on supported models. Antigravity can use
+  `none` where the model supports it.
 - `--prompt_cache_key` for OpenAI-style cache routing
 - `--openai_cache_breakpoint` for the OpenAI-compatible explicit system-prefix boundary
 - `--openrouter_cache_control` for explicit Gemini caching through OpenRouter
@@ -312,8 +343,8 @@ python benchmark_agent.py --update-models
 
 The default refresh includes Claude model suggestions. Select
 `--models-providers claude-code` to refresh those suggestions on their own.
-Use `--models-providers codex` for the local Codex picker. `--update` is an
-alias for `--update-models`.
+Use `--models-providers codex` or `--models-providers antigravity` for their
+CLI pickers. `--update` is an alias for `--update-models`.
 
 Useful flags:
 

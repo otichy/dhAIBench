@@ -388,31 +388,6 @@ def fetch_codex_model_catalog() -> dict[str, Any]:
     }
 
 
-def codex_output_schema(include_explanation: bool, *, batch: bool = False) -> dict[str, Any]:
-    properties = {
-        "label": {"type": "string"},
-        "confidence": {"type": "number"},
-        "node_echo": {"type": "string"},
-        "span_source": {"type": "string", "enum": ["node", "marked_subspan"]},
-    }
-    if include_explanation:
-        properties["explanation"] = {"type": "string"}
-    if batch:
-        properties["example_id"] = {"type": "string"}
-    row_schema = {
-        "type": "object", "properties": properties,
-        "required": list(properties), "additionalProperties": False,
-    }
-    if not batch:
-        return row_schema
-    return {
-        "type": "object",
-        "properties": {"results": {"type": "array", "items": row_schema}},
-        "required": ["results"],
-        "additionalProperties": False,
-    }
-
-
 def _read_turn(
     server: _AppServer, thread_id: str, turn_id: str, initial_events: list[dict[str, Any]]
 ) -> tuple[str, dict[str, int]]:
