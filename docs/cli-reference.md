@@ -12,11 +12,11 @@ usage: benchmark_agent.py [-h] [--input INPUT [INPUT ...]] [--labels LABELS]
                           [--service_tier {standard,flex,priority}]
                           [--load_params LOAD_PARAMS]
                           [--verbosity {low,medium,high}]
-                          [--reasoning_effort {low,medium,high,xhigh}]
+                          [--reasoning_effort {none,minimal,low,medium,high,xhigh,max,ultra}]
                           [--thinking_level {minimal,low,medium,high}]
                           [--effort {low,medium,high,xhigh,max}]
                           [--strict_control_acceptance] [--provider PROVIDER]
-                          [--no-claude-code-setup]
+                          [--no-claude-code-setup] [--no-codex-setup]
                           [--system_prompt SYSTEM_PROMPT |
                           --system_prompt_b64 SYSTEM_PROMPT_B64]
                           [--decision_criteria_b64 DECISION_CRITERIA_B64]
@@ -127,10 +127,10 @@ options:
                         Optional output verbosity control for GPT models. Sent
                         as verbosity (Chat Completions) or text.verbosity
                         (Responses API).
-  --reasoning_effort {low,medium,high,xhigh}
-                        Optional reasoning effort level. Sent as
-                        reasoning.effort for OpenAI-style models and as
-                        reasoning_effort for Gemini targets.
+  --reasoning_effort {none,minimal,low,medium,high,xhigh,max,ultra}
+                        Optional reasoning effort level. API providers accept
+                        low, medium, high, or xhigh. Codex uses the levels
+                        supported by the selected model.
   --thinking_level {minimal,low,medium,high}
                         Optional Gemini thinking level (minimal applies to
                         Gemini Flash models). Sent via
@@ -143,12 +143,15 @@ options:
                         Fail an example when requested controls are rejected
                         or not present in the final successful request
                         payload.
-  --provider PROVIDER   Select claude-code to use a signed-in Claude
-                        subscription. Known providers are preconfigured;
-                        custom providers are inferred from <PROVIDER>_API_KEY
-                        (or <PROVIDER>_ACCESS_TOKEN) and <PROVIDER>_BASE_URL.
+  --provider PROVIDER   Select claude-code for a Claude subscription or codex
+                        for a ChatGPT subscription. Known providers are
+                        preconfigured; custom providers are inferred from
+                        <PROVIDER>_API_KEY (or <PROVIDER>_ACCESS_TOKEN) and
+                        <PROVIDER>_BASE_URL.
   --no-claude-code-setup
                         Check Claude Code installation and sign-in without
+                        offering interactive setup.
+  --no-codex-setup      Check Codex installation and ChatGPT sign-in without
                         offering interactive setup.
   --system_prompt SYSTEM_PROMPT
                         Task-specific prompt defining the classification task
@@ -321,18 +324,19 @@ options:
                         level.
   --log_level LOG_LEVEL
                         Logging level (DEBUG, INFO, WARNING, ERROR, CRITICAL).
-  --update-models, -updatemodels
-                        Refresh config_models.js from configured API providers
-                        and Claude model suggestions.
+  --update-models, --update, -updatemodels
+                        Refresh config_models.js from configured API and
+                        subscription providers.
   --models-output MODELS_OUTPUT
                         Output path for generated model catalog JS when
                         --update-models is used.
   --models-providers MODELS_PROVIDERS [MODELS_PROVIDERS ...]
                         Optional list of provider slugs to update when
-                        --update-models is specified. Select claude-code to
-                        refresh Claude model suggestions. For custom API
-                        slugs, env vars are inferred as <SLUG>_API_KEY (or
-                        <SLUG>_ACCESS_TOKEN) and <SLUG>_BASE_URL.
+                        --update-models is specified. Select claude-code or
+                        codex to refresh subscription model suggestions. For
+                        custom API slugs, env vars are inferred as
+                        <SLUG>_API_KEY (or <SLUG>_ACCESS_TOKEN) and
+                        <SLUG>_BASE_URL.
   --summarize-log-errors SUMMARIZE_LOG_ERRORS
                         Path to a prompt log file (*.log) produced by this
                         benchmark. Supports NDJSON and legacy JSON-array logs.

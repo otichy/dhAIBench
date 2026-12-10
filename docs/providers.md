@@ -79,14 +79,58 @@ and reported token usage. Claude Code can supply additional context, so compare
 these runs as a distinct benchmark condition. If the run stops on a quota or
 sign-in error, continue with `python benchmark_agent.py --resume --output <partial.csv>`.
 Anthropic can draw on enabled usage credits at pay-as-you-go rates after the
-included allowance runs out. The dashboard leaves the API cost estimate blank.
+included allowance runs out. The dashboard shows an API-equivalent estimate
+based on the reported token counts and the pricing catalog.
 [Claude Code programmatic mode](https://code.claude.com/docs/en/headless) · [Anthropic usage credits](https://support.claude.com/en/articles/12429409-manage-usage-credits-for-paid-claude-plans)
+
+## Codex subscription
+
+Select `--provider codex` to run the official Codex CLI under your ChatGPT
+account. Install the CLI on the machine that runs Python and use `codex login`
+to sign in with ChatGPT. Codex manages its credentials and uses your ChatGPT
+plan allowance. Check the active sign-in with `codex login status`.
+[Codex CLI](https://learn.chatgpt.com/docs/codex-cli) · [Authentication](https://learn.chatgpt.com/docs/auth)
+
+In an interactive Windows terminal, the benchmark offers a WinGet installation
+when the standalone CLI is missing. It can use the executable in WinGet's
+package directory when the launcher is unavailable. In interactive terminals
+it can also launch the Codex browser sign-in. For Jupyter or SSH, sign in under the same
+user as the benchmark with `codex login --device-auth`. Use `--no-codex-setup`
+to check the prerequisites without interactive setup.
+
+```bash
+python benchmark_agent.py --update --models-providers codex
+python benchmark_agent.py --provider codex --model gpt-6.2-sol --reasoning_effort low --input example_input.csv --request_timeout_seconds 120 --system_prompt "Correct the marked preposition in context. Return the corrected preposition, or 0 if it should be omitted."
+```
+
+In the GUI, select **Codex (subscription)** and click **Refresh Model List**
+after running the update. The model picker uses Codex's catalog and shows
+the reasoning effort levels each model advertises. Access depends on your
+ChatGPT plan. You can also enter a model ID manually. If Codex can list its
+local catalog before sign-in, the update saves those suggestions.
+
+Each example or batch uses a fresh ephemeral thread in an isolated
+directory. Codex receives the benchmark instructions and input separately
+and returns structured JSON. The provider accepts `--reasoning_effort`
+according to the selected model and rejects API credentials, sampling
+controls, logprobs, and service tiers.
+
+Logs and metrics record the Codex CLI version, resolved model, applied
+reasoning effort, and reported token usage. A model change, quota error,
+or sign-in failure stops the run and preserves completed predictions.
+Continue with `python benchmark_agent.py --resume --output <partial.csv>`.
+The dashboard adds a `(Codex)` suffix to the model name and shows an
+API-equivalent cost estimate. Codex can add agent context to the request.
+Your plan allowance and any enabled usage credits determine billing.
+[Codex App Server](https://learn.chatgpt.com/docs/app-server) · [ChatGPT and Codex usage limits](https://help.openai.com/en/articles/20001625-understanding-chatgpt-and-codex-usage-limits)
 
 ## Request Controls
 
 Use only the controls supported by your target provider:
 
-- `--reasoning_effort {low,medium,high,xhigh}` for OpenAI-style reasoning
+- `--reasoning_effort` for OpenAI-style reasoning. API providers accept
+  `low`, `medium`, `high`, and `xhigh`. Codex offers the selected model's
+  advertised levels.
 - `--service_tier {standard,flex,priority}` for providers with throughput tiers
   (OpenAI, OpenRouter, and Gemini/Vertex expose all three. Compatible Claude
   API endpoints can use `standard` or `priority`). OpenRouter receives the selected tier as the
@@ -268,6 +312,8 @@ python benchmark_agent.py --update-models
 
 The default refresh includes Claude model suggestions. Select
 `--models-providers claude-code` to refresh those suggestions on their own.
+Use `--models-providers codex` for the local Codex picker. `--update` is an
+alias for `--update-models`.
 
 Useful flags:
 

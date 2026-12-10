@@ -8,6 +8,7 @@ config_models.js
 !/tests/test_jev_gui_browser.py
 !/tests/test_claude_code.py
 !/tests/test_claude_code_gui_browser.py
+!/tests/test_codex_provider.py
 !/tests/test_web_custom_leaderboard.py
 !/tests/test_web_custom_leaderboard_browser.py
 !/tests/test_web_tag_filters.py

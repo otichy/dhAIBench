@@ -80,6 +80,38 @@ class ClaudeCodeGuiTests(unittest.TestCase):
                 page.reload()
                 self.assertEqual(page.locator("#provider").input_value(), "claude-code")
                 self.assertIn("--effort xhigh", page.locator("#command-output").inner_text())
+
+                page.locator("#provider").select_option("codex")
+                page.locator("#model").fill("gpt-6.2-sol")
+                self.assertEqual(choices.count(), 0)
+                catalog = """{
+                    "requesty": {"models": ["test-model"]},
+                    "codex": {
+                        "models": ["gpt-6.2-sol", "gpt-6.1-sol"],
+                        "source": "codex",
+                        "reasoning_efforts": {"gpt-6.2-sol": ["low", "ultra"], "gpt-6.1-sol": ["low"]}
+                    }
+                }"""
+                page.get_by_role("button", name="Refresh Model List", exact=True).click()
+                page.wait_for_function(
+                    "document.getElementById('model-options').options[0]?.value === 'gpt-6.2-sol'"
+                )
+                controls = page.locator("summary", has_text="Provider controls")
+                if controls.locator("..").get_attribute("open") is None:
+                    controls.click()
+                reasoning = page.locator("#reasoning_effort")
+                reasoning.select_option("ultra")
+                self.assertTrue(reasoning.locator("option[value='medium']").is_disabled())
+                self.assertTrue(page.locator("#logprobs").is_disabled())
+                command = page.locator("#command-output").inner_text()
+                self.assertIn("--provider codex", command)
+                self.assertIn("--reasoning_effort ultra", command)
+                self.assertNotIn("--effort", command)
+                page.locator("#model").fill("gpt-6.1-sol")
+                self.assertEqual(reasoning.input_value(), "")
+                self.assertTrue(reasoning.locator("option[value='ultra']").is_disabled())
+                page.reload()
+                self.assertEqual(page.locator("#provider").input_value(), "codex")
             finally:
                 browser.close()
 

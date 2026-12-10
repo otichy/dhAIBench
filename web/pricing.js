@@ -5,6 +5,10 @@
     einfra: "e-infra",
   };
   const SERVICE_TIERS = new Set(["standard", "flex", "priority", "batch"]);
+  const SUBSCRIPTION_NATIVE_PROVIDERS = new Map([
+    ["claude-code", "anthropic"],
+    ["codex", "openai"],
+  ]);
 
   function asTrimmedString(value) {
     return typeof value === "string" ? value.trim() : "";
@@ -147,7 +151,7 @@
     }
   }
 
-  function deriveRequestyPrimaryRouteCandidates(providerModels, candidate) {
+  function deriveRequestyPrimaryRouteCandidates(providerModels, candidate, acceptEntry) {
     const trimmed = asTrimmedString(candidate);
     if (!trimmed || trimmed.includes("/")) {
       return [];
@@ -168,7 +172,8 @@
           return null;
         }
         const resolved = resolveEntryForKey(providerModels, normalizedKey);
-        if (!resolved || classifyCatalogEntry(resolved.entry) !== "priced") {
+        if (!resolved || classifyCatalogEntry(resolved.entry) !== "priced" ||
+            (acceptEntry && !acceptEntry(resolved.entry))) {
           return null;
         }
         return {
@@ -211,7 +216,7 @@
     return [best.key, best.resolvedKey, sanitizeModelIdentifier(best.resolvedKey)];
   }
 
-  function buildProviderScopedCandidates(providerKey, candidate, providerModels) {
+  function buildProviderScopedCandidates(providerKey, candidate, providerModels, acceptEntry) {
     const scoped = [];
     const seen = new Set();
     const trimmed = asTrimmedString(candidate);
@@ -228,7 +233,7 @@
     }
 
     if (normalizeProviderKey(providerKey) === "requesty") {
-      deriveRequestyPrimaryRouteCandidates(providerModels, trimmed).forEach((value) => {
+      deriveRequestyPrimaryRouteCandidates(providerModels, trimmed, acceptEntry).forEach((value) => {
         pushUnique(scoped, seen, value);
       });
     }
@@ -236,15 +241,15 @@
     return scoped;
   }
 
-  function resolveProviderMatch(providerKey, providerModels, candidates) {
+  function resolveProviderMatch(providerKey, providerModels, candidates, acceptEntry) {
     for (const candidate of candidates) {
-      const scopedCandidates = buildProviderScopedCandidates(providerKey, candidate, providerModels);
+      const scopedCandidates = buildProviderScopedCandidates(providerKey, candidate, providerModels, acceptEntry);
       for (const scopedCandidate of scopedCandidates) {
         if (!Object.prototype.hasOwnProperty.call(providerModels, scopedCandidate)) {
           continue;
         }
         const resolved = resolveEntryForKey(providerModels, scopedCandidate);
-        if (resolved) {
+        if (resolved && (!acceptEntry || acceptEntry(resolved.entry))) {
           return {
             providerKey,
             matchedKey: scopedCandidate,
@@ -347,6 +352,41 @@
     return uniqueProviderMatch(catalog, candidates);
   }
 
+  function missingRateBuckets(tierRates, requiredBuckets) {
+    return requiredBuckets.filter((bucket) => safeNum(tierRates[`${bucket}_usd_per_mtokens`]) == null);
+  }
+
+  function resolveSubscriptionPricing(catalog, run, nativeProvider, requiredBuckets) {
+    const observedModel = asTrimmedString(run?.modelDetails?.model_observed);
+    const candidates = buildLookupCandidates(observedModel ? { model: observedModel } : run);
+    const modelIds = new Set();
+    for (const candidate of candidates) {
+      const id = candidate.split("/").pop();
+      modelIds.add(id);
+      if (nativeProvider === "anthropic") {
+        // Anthropic uses dashes in its model IDs. Router slugs can use dots.
+        modelIds.add(id.replace(/^(claude-[a-z]+-\d+)-(\d+)(?=-|$)/, "$1.$2"));
+        modelIds.add(id.replace(/^(claude-[a-z]+-\d+)\.(\d+)(?=-|$)/, "$1-$2"));
+      }
+    }
+
+    const ids = [...modelIds];
+    const routerCandidates = [...ids.map((id) => `${nativeProvider}/${id}`), ...ids];
+    const canPrice = (entry) => {
+      const rates = getServiceTiers(entry).standard;
+      return rates && !missingRateBuckets(rates, requiredBuckets).length;
+    };
+    for (const providerKey of [nativeProvider, "openrouter", "requesty"]) {
+      const models = catalog.providers?.[providerKey]?.models || {};
+      const lookup = providerKey === nativeProvider ? ids : routerCandidates;
+      const match = resolveProviderMatch(providerKey, models, lookup, canPrice);
+      if (match) {
+        return match;
+      }
+    }
+    return null;
+  }
+
   function statusLabel(status) {
     switch (status) {
       case "priced":
@@ -363,6 +403,8 @@
         return "ambiguous match";
       case "catalog_missing":
         return "catalog unavailable";
+      case "usage_missing":
+        return "missing token usage";
       case "model_missing":
       default:
         return "no pricing match";
@@ -371,18 +413,27 @@
 
   function estimateRunCost(catalogInput, run) {
     const catalog = getPricingCatalog(catalogInput);
-    const serviceTier = normalizeServiceTier(
+    const providerKey = normalizeProviderKey(run?.provider || run?.modelDetails?.provider);
+    const nativeProvider = SUBSCRIPTION_NATIVE_PROVIDERS.get(providerKey);
+    const serviceTier = nativeProvider ? "standard" : normalizeServiceTier(
       run && run.rawMetrics && run.rawMetrics.run_config ? run.rawMetrics.run_config.service_tier : run && run.serviceTier
     );
     const inputTotal = toNonNegativeNumber(run ? run.inputTokensTotal : null);
-    const cachedTotal = toNonNegativeNumber(run ? (run.cachedInputTokensTotal != null ? run.cachedInputTokensTotal : run.cachedTokens) : null);
+    const reportedReads = nativeProvider
+      ? safeNum(run?.tokenUsageTotals?.cached_input_tokens_total) ?? safeNum(run?.usageSummary?.cache_read_tokens_total)
+      : null;
+    const cachedTotal = toNonNegativeNumber(reportedReads ?? run?.cachedInputTokensTotal ?? run?.cachedTokens);
     const nonCachedInputTotal = run && safeNum(run.nonCachedInputTokensTotal) != null
       ? toNonNegativeNumber(run.nonCachedInputTokensTotal)
       : Math.max(inputTotal - cachedTotal, 0);
     const outputTotal = toNonNegativeNumber(run ? run.outputTokensTotal : null);
+    const requiredBuckets = [
+      ["input", nonCachedInputTotal], ["cached_input", cachedTotal], ["output", outputTotal],
+    ].filter(([, tokens]) => tokens > 0).map(([bucket]) => bucket);
 
     const baseResult = {
       pricingTier: serviceTier,
+      pricingBasis: nativeProvider ? "api_equivalent" : "",
       estimatedCostUsd: null,
       pricingCalculation: null,
       status: "model_missing",
@@ -392,16 +443,6 @@
       resolvedKey: "",
       missingBuckets: [],
     };
-    const providerKey = normalizeProviderKey(run?.provider || run?.modelDetails?.provider);
-    if (providerKey === "claude-code") {
-      return {
-        ...baseResult,
-        providerKey,
-        status: "subscription",
-        statusLabel: "subscription usage",
-      };
-    }
-
     if (!catalog) {
       return {
         ...baseResult,
@@ -410,15 +451,26 @@
       };
     }
 
-    const strongCandidates = buildLookupCandidates(run, { includeFileModelSlug: false });
-    let match = resolvePricingMatch(catalog, run, strongCandidates);
-    if (!match) {
-      const allCandidates = buildLookupCandidates(run);
-      const hasWeakOnlyCandidates = allCandidates.some((candidate) => !strongCandidates.includes(candidate));
-      if (hasWeakOnlyCandidates) {
-        match = resolvePricingMatch(catalog, run, allCandidates, {
-          allowUniqueProviderFallback: strongCandidates.length === 0,
-        });
+    let match;
+    if (nativeProvider) {
+      if (!requiredBuckets.length) {
+        return { ...baseResult, status: "usage_missing", statusLabel: statusLabel("usage_missing") };
+      }
+      if (Array.isArray(run?.modelDetails?.models_observed) && run.modelDetails.models_observed.length > 1) {
+        return { ...baseResult, status: "ambiguous", statusLabel: statusLabel("ambiguous") };
+      }
+      match = resolveSubscriptionPricing(catalog, run, nativeProvider, requiredBuckets);
+    } else {
+      const strongCandidates = buildLookupCandidates(run, { includeFileModelSlug: false });
+      match = resolvePricingMatch(catalog, run, strongCandidates);
+      if (!match) {
+        const allCandidates = buildLookupCandidates(run);
+        const hasWeakOnlyCandidates = allCandidates.some((candidate) => !strongCandidates.includes(candidate));
+        if (hasWeakOnlyCandidates) {
+          match = resolvePricingMatch(catalog, run, allCandidates, {
+            allowUniqueProviderFallback: strongCandidates.length === 0,
+          });
+        }
       }
     }
     if (!match) {
@@ -450,16 +502,7 @@
       };
     }
 
-    const missingBuckets = [];
-    if (nonCachedInputTotal > 0 && safeNum(tierRates.input_usd_per_mtokens) == null) {
-      missingBuckets.push("input");
-    }
-    if (cachedTotal > 0 && safeNum(tierRates.cached_input_usd_per_mtokens) == null) {
-      missingBuckets.push("cached_input");
-    }
-    if (outputTotal > 0 && safeNum(tierRates.output_usd_per_mtokens) == null) {
-      missingBuckets.push("output");
-    }
+    const missingBuckets = missingRateBuckets(tierRates, requiredBuckets);
     if (missingBuckets.length) {
       return {
         ...baseResult,
@@ -473,11 +516,16 @@
     }
 
     const tokenPriceUnit = 1000000;
-    const pricingComponents = [
+    const cacheWriteRate = safeNum(tierRates.cache_write_usd_per_mtokens);
+    // Subscription metrics include cache writes in the non-cached input total.
+    const cacheWriteTokens = nativeProvider && cacheWriteRate != null
+      ? Math.min(nonCachedInputTotal, toNonNegativeNumber(run?.usageSummary?.cache_write_tokens_total))
+      : 0;
+    const components = [
       {
         type: "input",
         label: "Non-cached input",
-        tokens: nonCachedInputTotal,
+        tokens: nonCachedInputTotal - cacheWriteTokens,
         rateUsdPerMillionTokens: safeNum(tierRates.input_usd_per_mtokens),
       },
       {
@@ -492,7 +540,16 @@
         tokens: outputTotal,
         rateUsdPerMillionTokens: safeNum(tierRates.output_usd_per_mtokens),
       },
-    ].map((component) => ({
+    ];
+    if (cacheWriteTokens > 0) {
+      components.splice(1, 0, {
+        type: "cache_write",
+        label: "Cache writes",
+        tokens: cacheWriteTokens,
+        rateUsdPerMillionTokens: cacheWriteRate,
+      });
+    }
+    const pricingComponents = components.map((component) => ({
       ...component,
       costUsd:
         (component.tokens * toNonNegativeNumber(component.rateUsdPerMillionTokens)) /
@@ -520,7 +577,7 @@
       matchedKey: match.matchedKey,
       resolvedKey: match.resolvedKey,
       status: "priced",
-      statusLabel: statusLabel("priced"),
+      statusLabel: nativeProvider ? "API-equivalent estimate" : statusLabel("priced"),
       estimatedCostUsd,
       pricingCalculation,
     };

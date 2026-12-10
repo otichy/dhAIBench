@@ -72,12 +72,87 @@ test("Claude Code command builders omit the API settings stored in the form", ()
   }
 });
 
-test("Claude subscription usage has no API cost estimate", () => {
-  vm.runInContext(fs.readFileSync(path.join(__dirname, "..", "web", "pricing.js"), "utf8"), context);
-  const { estimateRunCost } = context.window.DHAIBenchPricing;
-  const result = estimateRunCost({ providers: {} }, {
-    provider: "claude-code", model: "claude-sonnet-5-5", inputTokensTotal: 42, outputTokensTotal: 14,
+test("Codex command builders use reasoning effort and discard API controls", () => {
+  for (const build of [buildCommandClassic, (values) => buildCommandPreview({ activeMode: "run" }, values)]) {
+    const form = data(prompt);
+    for (const [key, value] of Object.entries({
+      provider: "codex", model: "gpt-6.2-sol", reasoning_effort: "ultra",
+      effort: "max", temperature: "0", logprobs: true, api_key_var: "OPENAI_API_KEY",
+    })) {
+      form.set(key, value);
+    }
+    const { args, flags } = build(form);
+    assert.equal(args[args.indexOf("--provider") + 1], "codex");
+    assert.equal(args[args.indexOf("--reasoning_effort") + 1], "ultra");
+    for (const flag of ["--effort", "--temperature", "--logprobs", "--api_key_var"]) {
+      assert.ok(!flags.includes(flag), flag);
+    }
+  }
+});
+
+vm.runInContext(fs.readFileSync(path.join(__dirname, "..", "web", "pricing.js"), "utf8"), context);
+const { estimateRunCost } = context.window.DHAIBenchPricing;
+const standardRates = (input, cached, output, cacheWrite) => ({
+  service_tiers: {
+    standard: {
+      input_usd_per_mtokens: input,
+      cached_input_usd_per_mtokens: cached,
+      output_usd_per_mtokens: output,
+      cache_write_usd_per_mtokens: cacheWrite,
+    },
+  },
+});
+
+test("Claude Code uses native standard prices for uncached input, cache reads and writes, and output", () => {
+  const result = estimateRunCost({
+    providers: {
+      anthropic: { models: { "claude-sonnet-5-5": standardRates(2, 0.1, 10, 2.5) } },
+      openrouter: { models: { "anthropic/claude-sonnet-5.5": standardRates(3, 0.3, 15) } },
+    },
+  }, {
+    provider: "claude-code", model: "claude-sonnet-5-5", serviceTier: "flex",
+    inputTokensTotal: 1_000_000, cachedInputTokensTotal: 200_000, outputTokensTotal: 100_000,
+    usageSummary: { cache_write_tokens_total: 500_000 },
   });
-  assert.equal(result.estimatedCostUsd, null);
-  assert.equal(result.status, "subscription");
+  assert.equal(result.providerKey, "anthropic");
+  assert.equal(result.pricingTier, "standard");
+  assert.equal(result.pricingBasis, "api_equivalent");
+  assert.ok(Math.abs(result.estimatedCostUsd - 2.87) < 1e-12);
+  const components = result.pricingCalculation.components;
+  assert.equal(components.find((item) => item.type === "input").tokens, 300_000);
+  assert.equal(components.find((item) => item.type === "cache_write").tokens, 500_000);
+});
+
+test("Subscription estimates fall back to OpenRouter, then Requesty for the same model", () => {
+  const router = standardRates(2, 0.1, 10);
+  const catalog = {
+    providers: {
+      anthropic: { models: { "claude-sonnet-5-5": standardRates(2, null, 10) } },
+      openrouter: { models: { "anthropic/claude-sonnet-5.5": router } },
+      requesty: { models: { "anthropic/claude-sonnet-5-5": standardRates(3, 0.3, 15) } },
+    },
+  };
+  const run = {
+    provider: "claude-code", model: "claude-sonnet-5-5",
+    inputTokensTotal: 20_000, cachedInputTokensTotal: 10_000, outputTokensTotal: 2_000,
+  };
+  const openrouter = estimateRunCost(catalog, run);
+  assert.equal(openrouter.providerKey, "openrouter");
+  assert.equal(openrouter.resolvedKey, "anthropic/claude-sonnet-5.5");
+  router.service_tiers.standard.cached_input_usd_per_mtokens = null;
+  assert.equal(estimateRunCost(catalog, run).providerKey, "requesty");
+});
+
+test("Codex estimates use the observed model and require reported tokens", () => {
+  const catalog = {
+    providers: { openai: { models: { "gpt-6.1-terra": standardRates(1, 0.05, 5) } } },
+  };
+  const run = {
+    provider: "codex", model: "default",
+    modelDetails: { model_observed: "gpt-6.1-terra" },
+  };
+  const withUsage = estimateRunCost(catalog, { ...run, inputTokensTotal: 7419, outputTokensTotal: 353 });
+  assert.equal(withUsage.providerKey, "openai");
+  assert.ok(Math.abs(withUsage.estimatedCostUsd - 0.009184) < 1e-12);
+  assert.equal(estimateRunCost(catalog, run).status, "usage_missing");
 });

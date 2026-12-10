@@ -19,6 +19,10 @@ For a paid Claude subscription, select **Claude Code (subscription)**. Choose a
 suggested full model ID or enter one directly. Set **Claude Effort** if needed,
 then run the generated command in a terminal. [Claude Code setup and model refresh](providers.md#claude-code-subscription)
 
+For a ChatGPT plan, select **Codex (subscription)**. Select a Codex model
+and set **Reasoning Effort** if needed, then run the generated command in a
+terminal. [Codex setup and model refresh](providers.md#codex-subscription)
+
 In Metrics only mode, leave the existing output CSV field empty to generate a command that refreshes only `agreement_summary.json` and `agreement_clusters.json`.
 
 ## System Prompt Handling
@@ -42,8 +46,9 @@ Refresh it when provider offerings change:
 python benchmark_agent.py --update-models
 ```
 
-To refresh just the subscription models, run
-`python benchmark_agent.py --update-models --models-providers claude-code`.
+To refresh an individual subscription catalog, run
+`python benchmark_agent.py --update --models-providers claude-code` for Claude
+Code or `python benchmark_agent.py --update --models-providers codex` for Codex.
 Then click **Refresh Model List** in the GUI. Before you set up Claude Code,
 the suggestions come from Anthropic's public model catalog.
 

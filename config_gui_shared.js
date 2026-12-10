@@ -8,11 +8,14 @@
   const MODE_FIRST_UI_STORAGE_KEY = "benchmarkAgentModeFirst.ui.v1";
   const DEFAULT_CLASSIC_COMMAND = 'python benchmark_agent.py --input "" --model ""';
   const CLAUDE_CODE_PROVIDER = "claude-code";
-  const CLAUDE_CODE_UNSUPPORTED = [
+  const CODEX_PROVIDER = "codex";
+  const SUBSCRIPTION_PROVIDERS = new Set([CLAUDE_CODE_PROVIDER, CODEX_PROVIDER]);
+  const SUBSCRIPTION_UNSUPPORTED = [
     "temperature", "top_p", "top_k", "logprobs", "service_tier", "verbosity",
-    "reasoning_effort", "thinking_level", "prompt_cache_key", "openai_cache_breakpoint",
-    "openrouter_cache_control", "gemini_cached_content", "create_gemini_cache",
-    "requesty_auto_cache", "api_key_var", "api_base_var",
+    "thinking_level", "prompt_cache_key", "openai_cache_breakpoint",
+    "openrouter_cache_control", "gemini_cached_content", "create_gemini_cache", "keep_gemini_cache",
+    "requesty_auto_cache", "api_key_var", "api_base_var", "vertex_auto_adc_login",
+    "vertex_access_token_refresh_seconds",
   ];
   const PREVIEW_MODES = ["run", "resume", "metrics", "validator"];
   const MODE_PATH_GROUPS = {
@@ -193,6 +196,7 @@
   const providerDefaults = {
     openai: { apiKeyVar: "OPENAI_API_KEY", apiBaseVar: "OPENAI_BASE_URL" },
     [CLAUDE_CODE_PROVIDER]: { apiKeyVar: "", apiBaseVar: "" },
+    [CODEX_PROVIDER]: { apiKeyVar: "", apiBaseVar: "" },
     anthropic: {
       apiKeyVar: "ANTHROPIC_API_KEY",
       apiBaseVar: "ANTHROPIC_BASE_URL",
@@ -225,6 +229,7 @@
     openai: "OpenAI-Compatible",
     anthropic: "Anthropic (OpenAI proxy)",
     [CLAUDE_CODE_PROVIDER]: "Claude Code (subscription)",
+    [CODEX_PROVIDER]: "Codex (subscription)",
     cohere: "Cohere (OpenAI proxy)",
     google: "Google (OpenAI proxy)",
     vertex: "Vertex AI (OpenAI proxy)",
@@ -256,7 +261,7 @@
     service_tier:
       "OpenAI-compatible service tier for OpenAI, OpenRouter, Gemini/Vertex, and Claude targets. Claude supports standard and priority.",
     reasoning_effort:
-      "Reasoning effort level (low, medium, high, xhigh). Maps to OpenAI reasoning.effort or Gemini reasoning_effort.",
+      "Reasoning effort for OpenAI, Gemini, and Codex. The Codex catalog supplies the supported levels per model.",
     verbosity:
       "GPT output verbosity level (low, medium, high). Maps to verbosity in Chat Completions and text.verbosity in Responses API.",
     thinking_level:
@@ -881,7 +886,7 @@
   }
 
   function summarizeModelPricing(ctx, provider, modelId) {
-    if (provider === CLAUDE_CODE_PROVIDER) {
+    if (SUBSCRIPTION_PROVIDERS.has(provider)) {
       return "";
     }
     const resolved = resolvePricingCatalogEntry(ctx, provider, modelId);
@@ -938,6 +943,12 @@
         note += ` From Claude Code ${entry.claude_code_version}.`;
       }
       ctx.modelCatalogMeta.textContent = note;
+      return;
+    }
+    if (provider === CODEX_PROVIDER) {
+      ctx.modelCatalogMeta.textContent = models.length
+        ? `Loaded ${models.length} Codex model IDs from ${entry?.codex_version ? `Codex ${entry.codex_version}` : "the local picker"}. Access depends on your ChatGPT plan.`
+        : "";
       return;
     }
     let note = "";
@@ -1738,7 +1749,7 @@
       return;
     }
     const catalogEntries = Object.entries(ctx.modelCatalog).filter(
-      ([providerSlug]) => providerSlug.trim().length > 0 && providerSlug !== CLAUDE_CODE_PROVIDER
+      ([providerSlug]) => providerSlug.trim().length > 0 && !SUBSCRIPTION_PROVIDERS.has(providerSlug)
     );
     if (!catalogEntries.length) {
       return;
@@ -1748,7 +1759,7 @@
     const selectedBefore = ctx.providerSelect.value;
 
     for (const option of Array.from(ctx.providerSelect.options)) {
-      if (option.value !== CLAUDE_CODE_PROVIDER && !catalogProviderSet.has(option.value)) {
+      if (!SUBSCRIPTION_PROVIDERS.has(option.value) && !catalogProviderSet.has(option.value)) {
         option.remove();
       }
     }
@@ -1871,7 +1882,8 @@
       ctx.apiBaseVarInput.placeholder = defaults.apiBaseVar;
     }
     if (ctx.modelInput) {
-      ctx.modelInput.placeholder = provider === CLAUDE_CODE_PROVIDER ? "claude-sonnet-5-5" : "gpt-4o-mini";
+      const exampleModels = { [CLAUDE_CODE_PROVIDER]: "claude-sonnet-5-5", [CODEX_PROVIDER]: "gpt-6.2-sol" };
+      ctx.modelInput.placeholder = exampleModels[provider] || "gpt-4o-mini";
     }
   }
 
@@ -2196,7 +2208,7 @@
         if (name === "provider" && typeof value === "string") {
           const hasCatalogProviders =
             ctx.modelCatalog && typeof ctx.modelCatalog === "object" && Object.keys(ctx.modelCatalog).length > 0;
-          if (value !== CLAUDE_CODE_PROVIDER && hasCatalogProviders &&
+          if (!SUBSCRIPTION_PROVIDERS.has(value) && hasCatalogProviders &&
               !Object.prototype.hasOwnProperty.call(ctx.modelCatalog, value)) {
             continue;
           }
@@ -2596,7 +2608,7 @@
   }
 
   function getAllowedServiceTiers(provider, modelValue) {
-    if (provider === CLAUDE_CODE_PROVIDER) {
+    if (SUBSCRIPTION_PROVIDERS.has(provider)) {
       return new Set(["standard"]);
     }
     if (isClaudeTarget(provider, modelValue)) {
@@ -2683,6 +2695,19 @@
         effort.value = "";
       }
     }
+    const reasoning = ctx.form.elements.namedItem("reasoning_effort");
+    if (reasoning) {
+      const codexEfforts = ctx.modelCatalog?.[CODEX_PROVIDER]?.reasoning_efforts?.[modelValue.trim()];
+      const allowed = provider === CODEX_PROVIDER
+        ? (Array.isArray(codexEfforts) ? codexEfforts : ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"])
+        : ["low", "medium", "high", "xhigh"];
+      for (const option of reasoning.options) {
+        option.disabled = option.hidden = Boolean(option.value && !allowed.includes(option.value));
+      }
+      if (reasoning.selectedOptions[0]?.disabled) {
+        reasoning.value = "";
+      }
+    }
   }
 
   function applyModeVisibility(ctx) {
@@ -2751,7 +2776,7 @@
           : "Provide one path per line.";
     }
     if (ctx.logprobsInput) {
-      const logprobsEnabled = normalizedMode !== "metrics" && ctx.providerSelect?.value !== CLAUDE_CODE_PROVIDER;
+      const logprobsEnabled = normalizedMode !== "metrics" && !SUBSCRIPTION_PROVIDERS.has(ctx.providerSelect?.value);
       ctx.logprobsInput.disabled = !logprobsEnabled;
       ctx.logprobsInput.setAttribute("aria-disabled", logprobsEnabled ? "false" : "true");
     }
@@ -2856,17 +2881,19 @@
     }
   }
 
-  function filterClaudeCodeOptions(data) {
-    if (data.get("provider") !== CLAUDE_CODE_PROVIDER) {
+  function filterSubscriptionOptions(data) {
+    const provider = data.get("provider");
+    if (!SUBSCRIPTION_PROVIDERS.has(provider)) {
       return data;
     }
     const filtered = new Map(data);
-    CLAUDE_CODE_UNSUPPORTED.forEach((name) => filtered.delete(name));
+    SUBSCRIPTION_UNSUPPORTED.forEach((name) => filtered.delete(name));
+    filtered.delete(provider === CODEX_PROVIDER ? "effort" : "reasoning_effort");
     return filtered;
   }
 
   function buildCommandClassic(data) {
-    data = filterClaudeCodeOptions(data);
+    data = filterSubscriptionOptions(data);
     const command = createCommandAccumulator();
     if (!data.get("metrics_only")) {
       requireTaskPrompt(data);
@@ -3158,7 +3185,7 @@
   }
 
   function buildCommandPreview(ctx, data) {
-    data = filterClaudeCodeOptions(data);
+    data = filterSubscriptionOptions(data);
     const mode = normalizeMode(ctx.activeMode);
     const command = createCommandAccumulator();
     if (mode === "run" || mode === "validator") {

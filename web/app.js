@@ -26,6 +26,7 @@ const metricsAggregationApi =
 const API_PROVIDER_LABELS = {
   anthropic: "Anthropic",
   "claude-code": "Claude Code (subscription)",
+  codex: "Codex (subscription)",
   "e-infra": "e-INFRA",
   google: "Google AI",
   huggingface: "Hugging Face",
@@ -37,6 +38,7 @@ const API_PROVIDER_LABELS = {
   unknown: "Unknown",
   vertex: "Vertex AI",
 };
+const SUBSCRIPTION_MODEL_SUFFIXES = new Map([["claude-code", "Claude Code"], ["codex", "Codex"]]);
 
 const state = {
   runs: [],
@@ -1079,14 +1081,15 @@ function normalizeRun(filePath, payload) {
   normalizedRun.openWeights = openWeights;
   const providerKey = asTrimmedString(pricingApi?.normalizeProviderKey?.(normalizedRun.provider));
   normalizedRun.apiProvider = providerKey || normalizedRun.provider.toLowerCase() || "unknown";
-  if (normalizedRun.apiProvider === "claude-code" && normalizedRun.model) {
-    normalizedRun.model = `${normalizedRun.model} (Claude Code)`;
-  }
-
   const pricing = pricingApi ? pricingApi.estimateRunCost(window.MODEL_PRICING_CATALOG, normalizedRun) : null;
   normalizedRun.pricing = pricing;
   normalizedRun.estimatedCostUsd = pricing && safeNum(pricing.estimatedCostUsd) !== null ? pricing.estimatedCostUsd : null;
   normalizedRun.pricingStatus = pricing ? pricing.statusLabel : "catalog unavailable";
+
+  const subscriptionSuffix = SUBSCRIPTION_MODEL_SUFFIXES.get(normalizedRun.apiProvider);
+  if (subscriptionSuffix && normalizedRun.model) {
+    normalizedRun.model = `${normalizedRun.model} (${subscriptionSuffix})`;
+  }
 
   return normalizedRun;
 }
@@ -8858,7 +8861,7 @@ function buildRunCostTooltip(run) {
 
   lines.push(`Estimated total: ${formatDetailedUsd(calculation.totalUsd)}`);
   return {
-    title: "Pricing calculation",
+    title: pricing.pricingBasis === "api_equivalent" ? "API-equivalent pricing calculation" : "Pricing calculation",
     lines,
   };
 }
@@ -9010,6 +9013,9 @@ function fillRunDetailsContent(run) {
   };
   const stopReason = raw.stop_reason;
   const status = stopReason ? `Stopped: ${stopReason}` : "No recorded stop reason";
+  const costLabel = run.pricing?.pricingBasis === "api_equivalent"
+    ? "API-Equivalent Cost Estimate"
+    : "Estimated Cost (current catalogue)";
   els.runModalTitle.textContent = `${run.task} / ${run.model}`;
   els.runModalMeta.textContent = run.fileName;
   els.runModalContent.innerHTML = "";
@@ -9024,7 +9030,7 @@ function fillRunDetailsContent(run) {
     ["Timestamp", formatTs(run.timestamp)], ["Tags", run.tagsDisplay], ["Run Status", status],
     ["Accuracy", pct(run.accuracy)], ["Macro F1", pct(run.macroF1)],
     ["Evaluated Examples", formatNum(run.totalExamples, 0)],
-    ["Estimated Cost (current catalogue)", formatUsd(run.estimatedCostUsd), { tooltip: buildRunCostTooltip(run) }],
+    [costLabel, formatUsd(run.estimatedCostUsd), { tooltip: buildRunCostTooltip(run) }],
   ]);
 
   const evaluation = addGroup("Evaluation", `Accuracy ${pct(run.accuracy)} · F1 ${pct(run.macroF1)}`, true);
@@ -9060,6 +9066,7 @@ function fillRunDetailsContent(run) {
   addFields(model, metadata, [
     ["model_requested", "Model Requested"], ["model_for_requests", "Model For Requests"],
     ["model_observed", "Observed Model"], ["claude_code_version", "Claude Code Version"],
+    ["codex_version", "Codex CLI Version"], ["codex_reasoning_efforts", "Applied Reasoning Effort"],
     ["model_source", "Model Source"], ["quantization", "Quantization"],
     ["context_size", "Context Size"], ["max_output_tokens", "Max Output Tokens"],
     ["api_base_url", "API Base URL"], ["chat_completions_endpoint", "Chat Completions Endpoint"],
@@ -9114,13 +9121,13 @@ function fillRunDetailsContent(run) {
     execution.appendChild(control.group);
   });
 
-  const tokens = addGroup("Tokens, cache & cost", `Estimated cost ${formatUsd(run.estimatedCostUsd)}`);
+  const tokens = addGroup("Tokens, cache & cost", `${costLabel} ${formatUsd(run.estimatedCostUsd)}`);
   addPairs(tokens, [
     ["Input Tokens (total)", formatNum(run.inputTokensTotal, 0)], ["Cached Input Tokens (total)", formatNum(run.cachedInputTokensTotal, 0)],
     ["Non-Cached Input Tokens", formatNum(run.nonCachedInputTokensTotal, 0)], ["Output Tokens (total)", formatNum(run.outputTokensTotal, 0)],
     ["Thinking Tokens (total)", formatNum(run.thinkingTokensTotal, 0)],
-    ["Estimated Cost (current catalogue)", formatUsd(run.estimatedCostUsd), { tooltip: buildRunCostTooltip(run) }],
-    ["Pricing Tier", run.serviceTier || "standard"], ["Pricing Status", run.pricingStatus],
+    [costLabel, formatUsd(run.estimatedCostUsd), { tooltip: buildRunCostTooltip(run) }],
+    ["Pricing Tier", run.pricing?.pricingTier || run.serviceTier || "standard"], ["Pricing Status", run.pricingStatus],
   ]);
   const diagnostics = [
     ["Usage reporting", run.tokenUsageTotals, ["attempts_total", "attempts_with_token_usage", "attempts_with_cached_input_tokens", "attempts_with_output_tokens", "attempts_with_thinking_tokens", "output_tokens_definition"]],

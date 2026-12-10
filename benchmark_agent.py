@@ -45,7 +45,25 @@ from claude_code_provider import (
     prepare_claude_code,
     run_claude_code,
 )
+from codex_provider import (
+    PROVIDER as CODEX_PROVIDER,
+    REASONING_EFFORTS as CODEX_REASONING_EFFORTS,
+    CodexInstallation,
+    CodexRunStopped,
+    CodexSetupError,
+    codex_output_schema,
+    fetch_codex_model_catalog,
+    is_codex_model_id,
+    prepare_codex,
+    run_codex,
+)
 from validator_client import ValidatorClient, ValidatorError, ValidatorRunInfo
+
+
+SUBSCRIPTION_PROVIDERS = {CLAUDE_CODE_PROVIDER: "Claude Code", CODEX_PROVIDER: "Codex"}
+SUBSCRIPTION_VERSION_KEYS = {CLAUDE_CODE_PROVIDER: "claude_code_version", CODEX_PROVIDER: "codex_version"}
+SUBSCRIPTION_STOPS = (ClaudeCodeRunStopped, CodexRunStopped)
+SubscriptionInstallation = Union[ClaudeCodeInstallation, CodexInstallation]
 
 
 NODE_MARKER_LEFT = "\u27E6"
@@ -1935,13 +1953,14 @@ def apply_resume_artifact_defaults(
     recovered_defaults = recover_resume_defaults_from_artifacts(parser, resolved_output)
     saved_provider = str(recovered_defaults.get("provider") or "").strip().lower()
     selected_provider = str(args.provider or "").strip().lower()
+    subscription = SUBSCRIPTION_PROVIDERS.get(saved_provider) or SUBSCRIPTION_PROVIDERS.get(selected_provider)
     if "provider" in explicit_dests and saved_provider and selected_provider != saved_provider:
-        if CLAUDE_CODE_PROVIDER in {saved_provider, selected_provider}:
-            parser.error("Use a new --output when switching to or from the Claude Code provider.")
-    if saved_provider == CLAUDE_CODE_PROVIDER and "model" in explicit_dests:
+        if subscription:
+            parser.error(f"Use a new --output when switching to or from the {subscription} provider.")
+    if saved_provider in SUBSCRIPTION_PROVIDERS and "model" in explicit_dests:
         saved_model = recovered_defaults.get("model")
         if saved_model and str(args.model or "").strip() != saved_model:
-            parser.error("Use a new --output when changing the model for a Claude Code run.")
+            parser.error(f"Use a new --output when changing the model for a {subscription} run.")
     for dest in RESUME_RECOVERABLE_ARG_DESTS:
         if dest in explicit_dests or not hasattr(args, dest):
             continue
@@ -2039,7 +2058,7 @@ def build_default_output_filename(
 ) -> str:
     """Construct the default output filename for an input dataset."""
     base_name = os.path.splitext(os.path.basename(input_path))[0]
-    provider_slug = provider if provider == CLAUDE_CODE_PROVIDER else sanitize_model_identifier(provider)
+    provider_slug = provider if provider in SUBSCRIPTION_PROVIDERS else sanitize_model_identifier(provider)
     model_slug = sanitize_model_identifier(model)
     return f"{format_run_basename(base_name, provider_slug, model_slug, timestamp_tag)}.csv"
 
@@ -2331,7 +2350,7 @@ def discover_provider_defaults(env_map: Dict[str, str]) -> Dict[str, Dict[str, s
             continue
         prefix = match.group(1)
         slug = re.sub(r"[^a-z0-9]+", "-", prefix.lower()).strip("-")
-        if not slug or slug == CLAUDE_CODE_PROVIDER:
+        if not slug or slug in SUBSCRIPTION_PROVIDERS:
             continue
         discovered.setdefault(
             slug,
@@ -3376,8 +3395,8 @@ def build_run_model_details(
         "model_for_requests": normalized_request_model,
         "api_base_url": api_base_url or "",
     }
-    if provider_slug == CLAUDE_CODE_PROVIDER:
-        details["transport"] = CLAUDE_CODE_PROVIDER
+    if provider_slug in SUBSCRIPTION_PROVIDERS:
+        details["transport"] = "codex-app-server" if provider_slug == CODEX_PROVIDER else provider_slug
         details["authentication"] = "subscription"
         return details
     if provider_slug == "openrouter" and is_jev_model(requested_model):
@@ -3859,10 +3878,10 @@ def update_model_catalog(
     providers: Optional[List[str]],
     output_path: str,
 ) -> int:
-    """Generate model suggestions for configured API providers and Claude Code."""
+    """Generate model suggestions for API and subscription providers."""
     selected = list(dict.fromkeys(provider.strip().lower() for provider in providers or []))
-    claude_requested = CLAUDE_CODE_PROVIDER in selected
-    env_map = {} if selected == [CLAUDE_CODE_PROVIDER] else parse_env_file(".env")
+    subscription_requested = SUBSCRIPTION_PROVIDERS.keys() & selected
+    env_map = {} if selected and len(subscription_requested) == len(selected) else parse_env_file(".env")
     available_provider_defaults = discover_provider_defaults(env_map)
     if not providers:
         for provider_slug, defaults in sorted(available_provider_defaults.items()):
@@ -3882,7 +3901,7 @@ def update_model_catalog(
             if is_placeholder_value(api_key):
                 continue
             selected.append(provider_slug)
-        selected.append(CLAUDE_CODE_PROVIDER)
+        selected.extend(SUBSCRIPTION_PROVIDERS)
 
     logging.info("Updating model catalog for providers: %s", ", ".join(selected))
     try:
@@ -3893,34 +3912,36 @@ def update_model_catalog(
     if providers:
         catalog = existing_catalog
     else:
-        catalog = {}
-        if CLAUDE_CODE_PROVIDER in existing_catalog:
-            catalog[CLAUDE_CODE_PROVIDER] = existing_catalog[CLAUDE_CODE_PROVIDER]
+        catalog = {slug: existing_catalog[slug] for slug in SUBSCRIPTION_PROVIDERS if slug in existing_catalog}
     errors = 0
-    claude_failed = False
+    subscription_failed = False
     updated_any = False
 
     for provider_slug in selected:
-        if provider_slug == CLAUDE_CODE_PROVIDER:
+        if provider_slug in SUBSCRIPTION_PROVIDERS:
+            provider_name = SUBSCRIPTION_PROVIDERS[provider_slug]
+            fetch_catalog = (
+                fetch_claude_code_model_catalog if provider_slug == CLAUDE_CODE_PROVIDER
+                else fetch_codex_model_catalog
+            )
             try:
-                claude_catalog = fetch_claude_code_model_catalog()
-            except ClaudeCodeSetupError as exc:
-                if claude_requested:
-                    logging.error("Unable to refresh Claude Code models. %s", exc)
-                    claude_failed = True
+                subscription_catalog = fetch_catalog()
+            except (ClaudeCodeSetupError, CodexSetupError) as exc:
+                if provider_slug in subscription_requested:
+                    logging.error("Unable to refresh %s models. %s", provider_name, exc)
+                    subscription_failed = True
                     errors += 1
                 else:
-                    logging.warning("Unable to refresh Claude Code models. %s", exc)
+                    logging.warning("Unable to refresh %s models. %s", provider_name, exc)
                 continue
-            claude_catalog["timestamp"] = utc_timestamp()
-            catalog[provider_slug] = claude_catalog
+            subscription_catalog["timestamp"] = utc_timestamp()
+            catalog[provider_slug] = subscription_catalog
             updated_any = True
-            source = (
-                "Anthropic's public catalog"
-                if claude_catalog["source"] == "public_docs"
-                else "the signed-in Claude Code picker"
-            )
-            logging.info("Loaded %d Claude Code model IDs from %s.", len(claude_catalog["models"]), source)
+            source = {
+                "public_docs": "Anthropic's public catalog",
+                "codex_local_catalog": "the local Codex catalog",
+            }.get(subscription_catalog["source"], f"the signed-in {provider_name} picker")
+            logging.info("Loaded %d %s model IDs from %s.", len(subscription_catalog["models"]), provider_name, source)
             continue
         defaults = available_provider_defaults.get(provider_slug)
         if not defaults:
@@ -4041,12 +4062,12 @@ def update_model_catalog(
         if error or not models:
             errors += 1
 
-    if not catalog or (CLAUDE_CODE_PROVIDER in selected and not updated_any):
+    if not catalog or not updated_any:
         logging.error("No providers were updated; aborting catalog write.")
         return 1
 
     write_model_catalog_js(catalog, output_path)
-    http_providers = [provider_slug for provider_slug in selected if provider_slug != CLAUDE_CODE_PROVIDER]
+    http_providers = [provider_slug for provider_slug in selected if provider_slug not in SUBSCRIPTION_PROVIDERS]
     if http_providers:
         prices_path = os.path.join(os.path.dirname(output_path) or ".", "config_prices.js")
         try:
@@ -4075,7 +4096,7 @@ def update_model_catalog(
             "Model catalog generated with %d provider(s) reporting errors. See log for details.",
             errors,
         )
-    return int(claude_failed)
+    return int(subscription_failed)
 
 
 
@@ -4856,7 +4877,7 @@ def _run_timeout_probe(
     label_map: Optional[Dict[str, str]],
     invocation_command: str,
     invocation_tokens: List[str],
-    claude_installation: Optional[ClaudeCodeInstallation] = None,
+    subscription_installation: Optional[SubscriptionInstallation] = None,
 ) -> int:
     """Execute a controlled timeout probe matrix and print a compact diagnosis."""
     if len(args.input) != 1:
@@ -4976,19 +4997,15 @@ def _run_timeout_probe(
                 scenario.request_interval_ms,
             )
 
-            if claude_installation is not None:
-                connector: ModelConnector = ClaudeCodeConnector(
-                    claude_installation, scenario.request_interval_ms, scenario.request_timeout_seconds
-                )
-            else:
-                connector = OpenAIConnector(
-                    api_key=api_key,
-                    base_url=api_base_url,
-                    provider=provider,
-                    request_interval_ms=scenario.request_interval_ms,
-                    request_timeout_seconds=scenario.request_timeout_seconds,
-                    access_token_provider=access_token_provider,
-                )
+            connector = build_model_connector(
+                provider=provider,
+                api_key=api_key,
+                api_base_url=api_base_url,
+                request_interval_ms=scenario.request_interval_ms,
+                request_timeout_seconds=scenario.request_timeout_seconds,
+                access_token_provider=access_token_provider,
+                subscription_installation=subscription_installation,
+            )
 
             started_at = time.perf_counter()
             _, _, _, halted_by_quota = process_dataset(
@@ -6321,8 +6338,9 @@ def extract_model_details_from_log_records(
 ) -> Optional[Dict[str, Any]]:
     """Extract run-level model metadata from prompt-log records when available."""
     latest_model_details: Optional[Dict[str, Any]] = None
-    claude_versions: set[str] = set()
+    versions_by_key: Dict[str, set[str]] = defaultdict(set)
     observed_models: set[str] = set()
+    codex_applied_efforts: set[str] = set()
     for record in log_records:
         if not isinstance(record, dict):
             continue
@@ -6330,26 +6348,39 @@ def extract_model_details_from_log_records(
             model_details = record.get("model_details")
             if isinstance(model_details, dict):
                 latest_model_details = sanitize_model_details_for_metrics(model_details)
-                version = model_details.get("claude_code_version")
+                version_key = SUBSCRIPTION_VERSION_KEYS.get(model_details.get("provider"))
+                version = model_details.get(version_key) if version_key else None
                 if isinstance(version, str) and version:
-                    claude_versions.add(version)
+                    versions_by_key[version_key].add(version)
         attempts = record.get("attempts")
         if (
             latest_model_details
-            and latest_model_details.get("provider") == CLAUDE_CODE_PROVIDER
+            and latest_model_details.get("provider") in SUBSCRIPTION_PROVIDERS
             and isinstance(attempts, list)
         ):
             for attempt in attempts:
                 response = attempt.get("response") if isinstance(attempt, dict) else None
-                observed = response.get("model_observed") if isinstance(response, dict) else None
+                if not isinstance(response, dict):
+                    continue
+                observed = response.get("model_observed")
                 if isinstance(observed, str) and observed:
                     observed_models.add(observed)
-    if latest_model_details and latest_model_details.get("provider") == CLAUDE_CODE_PROVIDER:
-        latest_model_details["claude_code_versions"] = sorted(claude_versions)
-        if len(observed_models) == 1:
-            latest_model_details["model_observed"] = next(iter(observed_models))
-        elif observed_models:
-            latest_model_details["models_observed"] = sorted(observed_models)
+                if latest_model_details["provider"] == CODEX_PROVIDER:
+                    usage = response.get("usage_metadata")
+                    codex_usage = usage.get("codex") if isinstance(usage, dict) else None
+                    effort = codex_usage.get("reasoning_effort") if isinstance(codex_usage, dict) else None
+                    if effort in CODEX_REASONING_EFFORTS:
+                        codex_applied_efforts.add(effort)
+    if latest_model_details:
+        version_key = SUBSCRIPTION_VERSION_KEYS.get(latest_model_details.get("provider"))
+        if version_key:
+            latest_model_details[f"{version_key}s"] = sorted(versions_by_key[version_key])
+            if len(observed_models) == 1:
+                latest_model_details["model_observed"] = next(iter(observed_models))
+            elif observed_models:
+                latest_model_details["models_observed"] = sorted(observed_models)
+        if codex_applied_efforts:
+            latest_model_details["codex_reasoning_efforts"] = sorted(codex_applied_efforts)
     return latest_model_details
 
 
@@ -6678,6 +6709,59 @@ class ClaudeCodeConnector(RequestPacing):
             usage_metadata={"usage": usage} if usage else None,
             request_controls_requested=effort_control,
             request_controls_sent=dict(effort_control),
+            model_observed=reply.model,
+        )
+
+
+class CodexConnector(RequestPacing):
+    """Run each classification in a new local Codex thread."""
+
+    def __init__(
+        self, installation: CodexInstallation, request_interval_ms: int,
+        request_timeout_seconds: Optional[float],
+    ) -> None:
+        super().__init__(request_interval_ms)
+        self.installation = installation
+        self.request_timeout_seconds = (
+            request_timeout_seconds if request_timeout_seconds and request_timeout_seconds > 0 else None
+        )
+        self._stop_error: Optional[Tuple[str, str]] = None
+
+    def complete(
+        self,
+        *,
+        model: str,
+        messages: List[Dict[str, Any]],
+        reasoning_effort: Optional[str],
+        output_schema: Dict[str, Any],
+        **_other_controls: Any,
+    ) -> CompletionResult:
+        if len(messages) < 2 or messages[0].get("role") != "system" or any(
+            item.get("role") != "user" for item in messages[1:]
+        ):
+            raise CodexRunStopped("codex_request_rejected", "Codex needs a system prompt followed by user text.")
+        if self._stop_error is None:
+            self._throttle_request_if_needed()
+        if self._stop_error is not None:
+            raise CodexRunStopped(*self._stop_error)
+        try:
+            reply = run_codex(
+                self.installation, model, messages[0]["content"],
+                "\n\n".join(item["content"] for item in messages[1:]),
+                reasoning_effort, output_schema, self.request_timeout_seconds,
+            )
+        except CodexRunStopped as exc:
+            self._stop_error = (exc.reason, str(exc))
+            raise
+        control = {"reasoning_effort": reasoning_effort} if reasoning_effort else {}
+        return CompletionResult(
+            text=reply.text,
+            prompt_tokens=reply.usage.get("prompt_tokens"),
+            completion_tokens=reply.usage.get("completion_tokens"),
+            total_tokens=reply.usage.get("total_tokens"),
+            usage_metadata={"usage": reply.usage, "codex": {"reasoning_effort": reply.reasoning_effort}},
+            request_controls_requested=control,
+            request_controls_sent=dict(control),
             model_observed=reply.model,
         )
 
@@ -7950,7 +8034,30 @@ class OpenAIConnector(RequestPacing):
         )
 
 
-ModelConnector = Union[OpenAIConnector, ClaudeCodeConnector]
+ModelConnector = Union[OpenAIConnector, ClaudeCodeConnector, CodexConnector]
+
+
+def build_model_connector(
+    *,
+    provider: str,
+    api_key: str,
+    api_base_url: Optional[str],
+    request_interval_ms: int,
+    request_timeout_seconds: Optional[float],
+    access_token_provider: Optional[AccessTokenProvider],
+    subscription_installation: Optional[SubscriptionInstallation],
+) -> ModelConnector:
+    if isinstance(subscription_installation, ClaudeCodeInstallation):
+        return ClaudeCodeConnector(subscription_installation, request_interval_ms, request_timeout_seconds)
+    if isinstance(subscription_installation, CodexInstallation):
+        return CodexConnector(subscription_installation, request_interval_ms, request_timeout_seconds)
+    if provider in SUBSCRIPTION_PROVIDERS:
+        raise RuntimeError(f"{SUBSCRIPTION_PROVIDERS[provider]} setup is required to run this provider.")
+    return OpenAIConnector(
+        api_key=api_key, base_url=api_base_url, provider=provider,
+        request_interval_ms=request_interval_ms, request_timeout_seconds=request_timeout_seconds,
+        access_token_provider=access_token_provider,
+    )
 
 
 # --------------------------- Prompt Builder -------------------------------- #
@@ -9212,6 +9319,9 @@ def classify_example(
         suppress_system_message=bool(gemini_cached_content),
     )
     base_messages = prompt_artifacts.messages
+    codex_options = (
+        {"output_schema": codex_output_schema(include_explanation)} if isinstance(connector, CodexConnector) else {}
+    )
     decision_format = None
     criteria = getattr(connector, "decision_criteria", None)
     if is_jev_model(model):
@@ -9343,6 +9453,7 @@ def classify_example(
                 openai_cache_breakpoint=openai_cache_breakpoint,
                 openrouter_cache_control=openrouter_cache_control,
                 **({"decision_format": decision_format} if decision_format is not None else {}),
+                **codex_options,
             )
             raw = result.text
             latest_raw_response = raw
@@ -9632,7 +9743,7 @@ def classify_example(
                 shared_prefix_tokens_estimate=prompt_artifacts.shared_prefix_tokens_estimate,
                 variable_prompt_tokens_estimate=prompt_artifacts.variable_payload_tokens_estimate,
             ), interaction_logs
-        except ClaudeCodeRunStopped:
+        except SUBSCRIPTION_STOPS:
             raise
         except Exception as exc:  # noqa: BLE001 - surface API errors to user
             attempt_duration_seconds = time.perf_counter() - attempt_started_at
@@ -10004,6 +10115,10 @@ def classify_examples_batch(
         suppress_system_message=bool(gemini_cached_content),
     )
     base_messages = prompt_artifacts.messages
+    codex_options = (
+        {"output_schema": codex_output_schema(include_explanation, batch=True)}
+        if isinstance(connector, CodexConnector) else {}
+    )
     if openai_cache_breakpoint:
         content_type = (
             "input_text"
@@ -10079,6 +10194,7 @@ def classify_examples_batch(
                 requesty_auto_cache=requesty_auto_cache,
                 openai_cache_breakpoint=openai_cache_breakpoint,
                 openrouter_cache_control=openrouter_cache_control,
+                **codex_options,
             )
             raw = result.text
             latest_prompt_tokens = result.prompt_tokens
@@ -10252,7 +10368,7 @@ def classify_examples_batch(
                 shared_prefix_tokens_estimate=prompt_artifacts.shared_prefix_tokens_estimate,
                 variable_prompt_tokens_estimate=prompt_artifacts.variable_payload_tokens_estimate,
             )
-        except ClaudeCodeRunStopped:
+        except SUBSCRIPTION_STOPS:
             raise
         except Exception as exc:  # noqa: BLE001
             last_error = exc
@@ -10651,8 +10767,8 @@ def process_dataset(
         api_base_var=args.api_base_var,
         gemini_cached_content=args.gemini_cached_content,
     )
-    if isinstance(connector, ClaudeCodeConnector):
-        run_model_details["claude_code_version"] = connector.installation.version
+    if isinstance(connector, (ClaudeCodeConnector, CodexConnector)):
+        run_model_details[SUBSCRIPTION_VERSION_KEYS[run_model_details["provider"]]] = connector.installation.version
     run_metadata_record = build_prompt_log_run_metadata_record(
         run_model_details,
         run_config=run_config_snapshot,
@@ -11504,7 +11620,7 @@ def process_dataset(
                         raise terminal_exception
             finally:
                 flush_outputs(force=True)
-    except ClaudeCodeRunStopped as exc:
+    except SUBSCRIPTION_STOPS as exc:
         halted_by_quota = True
         stop_reason = exc.reason
         logging.error("%s", exc)
@@ -11577,7 +11693,7 @@ def process_dataset(
         confidences.append(prediction.confidence)
 
     log_records = load_existing_prompt_log(log_path)
-    if run_model_details.get("provider") == CLAUDE_CODE_PROVIDER:
+    if run_model_details.get("provider") in SUBSCRIPTION_PROVIDERS:
         run_model_details = extract_model_details_from_log_records(log_records) or run_model_details
     prompt_time_window = compute_prompt_time_window(log_records)
     configured_controls = {
@@ -12168,18 +12284,24 @@ def process_dataset_with_unclassified_retries(
         current_run_command = render_cli_command(current_run_command_argv)
 
 
-def validate_claude_code_args(
+def validate_subscription_args(
     parser: argparse.ArgumentParser,
     args: argparse.Namespace,
     argv: Optional[List[str]],
 ) -> None:
-    if args.model and not is_full_claude_model_id(args.model):
-        parser.error("Claude Code requires a full --model ID, such as claude-sonnet-5-5.")
-    if args.effort == "xhigh" and re.match(r"claude-(opus|sonnet)-4-6(?:-|$)", args.model or ""):
-        parser.error(f"{args.model} does not support --effort xhigh.")
+    if args.provider == CLAUDE_CODE_PROVIDER:
+        if args.model and not is_full_claude_model_id(args.model):
+            parser.error("Claude Code requires a full --model ID, such as claude-sonnet-5-5.")
+        if args.effort == "xhigh" and re.match(r"claude-(opus|sonnet)-4-6(?:-|$)", args.model or ""):
+            parser.error(f"{args.model} does not support --effort xhigh.")
+        unsupported_effort = "reasoning_effort"
+    else:
+        if args.model and not is_codex_model_id(args.model):
+            parser.error("Codex requires a model ID from its picker, such as gpt-6.2-sol.")
+        unsupported_effort = "effort"
 
     optional_controls = (
-        "temperature", "top_p", "top_k", "verbosity", "reasoning_effort", "thinking_level",
+        "temperature", "top_p", "top_k", "verbosity", unsupported_effort, "thinking_level",
         "api_key_var", "api_base_var", "prompt_cache_key", "gemini_cached_content",
         "requesty_auto_cache", "vertex_auto_adc_login", "vertex_access_token_refresh_seconds",
     )
@@ -12193,7 +12315,7 @@ def validate_claude_code_args(
     if args.service_tier not in (None, "standard") or "service_tier" in explicit:
         unsupported.append("--service_tier")
     if unsupported:
-        parser.error("Unsupported Claude Code controls: " + ", ".join(unsupported))
+        parser.error(f"Unsupported {SUBSCRIPTION_PROVIDERS[args.provider]} controls: " + ", ".join(unsupported))
 
 
 def main(argv: Optional[List[str]] = None) -> int:
@@ -12315,11 +12437,11 @@ def main(argv: Optional[List[str]] = None) -> int:
     )
     parser.add_argument(
         "--reasoning_effort",
-        choices=["low", "medium", "high", "xhigh"],
+        choices=CODEX_REASONING_EFFORTS,
         default=None,
         help=(
-            "Optional reasoning effort level. "
-            "Sent as reasoning.effort for OpenAI-style models and as reasoning_effort for Gemini targets."
+            "Optional reasoning effort level. API providers accept low, medium, high, or xhigh. "
+            "Codex uses the levels supported by the selected model."
         ),
     )
     parser.add_argument(
@@ -12352,7 +12474,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         "--provider",
         default="openai",
         help=(
-            "Select claude-code to use a signed-in Claude subscription. "
+            "Select claude-code for a Claude subscription or codex for a ChatGPT subscription. "
             "Known providers are preconfigured; custom providers are inferred from "
             "<PROVIDER>_API_KEY (or <PROVIDER>_ACCESS_TOKEN) and <PROVIDER>_BASE_URL."
         ),
@@ -12361,6 +12483,11 @@ def main(argv: Optional[List[str]] = None) -> int:
         "--no-claude-code-setup",
         action="store_true",
         help="Check Claude Code installation and sign-in without offering interactive setup.",
+    )
+    parser.add_argument(
+        "--no-codex-setup",
+        action="store_true",
+        help="Check Codex installation and ChatGPT sign-in without offering interactive setup.",
     )
     prompt_group = parser.add_mutually_exclusive_group()
     prompt_group.add_argument(
@@ -12720,10 +12847,11 @@ def main(argv: Optional[List[str]] = None) -> int:
     )
     parser.add_argument(
         "--update-models",
+        "--update",
         "-updatemodels",
         dest="update_models",
         action="store_true",
-        help="Refresh config_models.js from configured API providers and Claude model suggestions.",
+        help="Refresh config_models.js from configured API and subscription providers.",
     )
     parser.add_argument(
         "--models-output",
@@ -12735,7 +12863,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         nargs="+",
         help=(
             "Optional list of provider slugs to update when --update-models is specified. "
-            "Select claude-code to refresh Claude model suggestions. "
+            "Select claude-code or codex to refresh subscription model suggestions. "
             "For custom API slugs, env vars are inferred as <SLUG>_API_KEY "
             "(or <SLUG>_ACCESS_TOKEN) and <SLUG>_BASE_URL."
         ),
@@ -12892,12 +13020,15 @@ def main(argv: Optional[List[str]] = None) -> int:
     elif args.decision_criteria_b64 and not args.metrics_only:
         parser.error("--decision_criteria_b64 requires a Jev model.")
     if model_run:
-        if str(args.provider).strip().lower() == CLAUDE_CODE_PROVIDER:
-            args.provider = CLAUDE_CODE_PROVIDER
+        selected_provider = str(args.provider or "").strip().lower()
+        if selected_provider in SUBSCRIPTION_PROVIDERS:
+            args.provider = selected_provider
             args.model = str(args.model or "").strip() or None
-            validate_claude_code_args(parser, args, argv)
+            validate_subscription_args(parser, args, argv)
         elif args.effort == "xhigh":
             parser.error("--effort xhigh requires --provider claude-code.")
+        elif args.reasoning_effort not in {None, "low", "medium", "high", "xhigh"}:
+            parser.error(f"--reasoning_effort {args.reasoning_effort} requires --provider codex.")
     args._run_config_snapshot = build_run_config_snapshot(args)
 
     ensure_data_layout()
@@ -13049,8 +13180,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         return 0
 
     provider = (args.provider or "openai").lower()
-    uses_claude_code = provider == CLAUDE_CODE_PROVIDER
-    env_map = {} if uses_claude_code else parse_env_file(".env")
+    subscription_name = SUBSCRIPTION_PROVIDERS.get(provider)
+    env_map = {} if subscription_name else parse_env_file(".env")
     if args.openai_cache_breakpoint and provider not in {"openai", "openrouter"}:
         parser.error(
             "--openai_cache_breakpoint is supported only with --provider openai "
@@ -13101,7 +13232,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                 provider,
             )
             args.vertex_access_token_refresh_seconds = None
-    if not uses_claude_code:
+    if not subscription_name:
         discovered_provider_defaults = discover_provider_defaults(env_map)
         provider_defaults = discovered_provider_defaults.get(provider) or infer_provider_defaults(provider)
         if args.api_key_var is None:
@@ -13164,7 +13295,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     access_token_provider: Optional[AccessTokenProvider] = None
     api_base_url: Optional[str] = None
     api_key = ""
-    if not uses_claude_code:
+    if not subscription_name:
         api_key = resolve_env_value(args.api_key_var, env_map) or ""
         if provider == "vertex":
             bootstrap_token = resolve_vertex_bootstrap_token(args.api_key_var, env_map)
@@ -13218,18 +13349,21 @@ def main(argv: Optional[List[str]] = None) -> int:
     else:
         logging.info("Using truth column embedded in the input files.")
 
-    claude_installation: Optional[ClaudeCodeInstallation] = None
-    if uses_claude_code:
+    subscription_installation: Optional[SubscriptionInstallation] = None
+    if subscription_name:
         missing_input = next((path for path in input_paths if not os.path.isfile(path)), None)
         if missing_input:
             logging.error("Input file not found: %s", missing_input)
             return 1
         try:
-            claude_installation = prepare_claude_code(allow_setup=not args.no_claude_code_setup)
-        except ClaudeCodeSetupError as exc:
+            if provider == CLAUDE_CODE_PROVIDER:
+                subscription_installation = prepare_claude_code(allow_setup=not args.no_claude_code_setup)
+            else:
+                subscription_installation = prepare_codex(allow_setup=not args.no_codex_setup)
+        except (ClaudeCodeSetupError, CodexSetupError) as exc:
             logging.error("%s", exc)
             return 1
-        logging.info("Using Claude Code %s with a Claude subscription.", claude_installation.version)
+        logging.info("Using %s %s with subscription authentication.", subscription_name, subscription_installation.version)
     elif not ensure_openai_dependency():
         logging.error(
             "The OpenAI Python SDK is required for model API requests. "
@@ -13262,7 +13396,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             label_map=label_map,
             invocation_command=invocation_command,
             invocation_tokens=invocation_tokens,
-            claude_installation=claude_installation,
+            subscription_installation=subscription_installation,
         )
 
     calibration_enabled = args.calibration
@@ -13508,21 +13642,17 @@ def main(argv: Optional[List[str]] = None) -> int:
 
             before_example_hook = maybe_refresh_gemini_cache_ttl
 
-    if claude_installation is not None:
-        connector: ModelConnector = ClaudeCodeConnector(
-            claude_installation, args.request_interval_ms, args.request_timeout_seconds
-        )
-    else:
-        connector = OpenAIConnector(
-            api_key=api_key,
-            base_url=api_base_url,
-            provider=provider,
-            request_interval_ms=max(0, args.request_interval_ms),
-            request_timeout_seconds=args.request_timeout_seconds,
-            access_token_provider=access_token_provider,
-        )
-        if decision_criteria is not None:
-            connector.decision_criteria = decision_criteria
+    connector = build_model_connector(
+        provider=provider,
+        api_key=api_key,
+        api_base_url=api_base_url,
+        request_interval_ms=max(0, args.request_interval_ms),
+        request_timeout_seconds=args.request_timeout_seconds,
+        access_token_provider=access_token_provider,
+        subscription_installation=subscription_installation,
+    )
+    if decision_criteria is not None:
+        connector.decision_criteria = decision_criteria
 
     validator_client: Optional[ValidatorClient] = None
     if args.validator_cmd:

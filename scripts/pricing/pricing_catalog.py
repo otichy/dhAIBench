@@ -19,6 +19,7 @@ INCEPTION_PRICING_URL = "https://docs.inceptionlabs.ai/get-started/models"
 REQUESTY_PROVIDER_URL_TEMPLATE = "https://www.requesty.ai/models/{provider}"
 USER_AGENT = "Mozilla/5.0 (compatible; dhAIBenchPriceCatalog/1.0; +https://github.com/otichy/dhAIBench)"
 HTTP_TIMEOUT_SECONDS = 30
+SUBSCRIPTION_PROVIDERS = {"claude-code", "codex"}
 
 
 FetchHtmlFn = Callable[[str], Tuple[str, str]]
@@ -1425,7 +1426,7 @@ def build_pricing_catalog(
 
     for provider_key in model_catalog.keys():
         normalized_provider = normalize_provider_key(provider_key)
-        if normalized_provider not in selected:
+        if normalized_provider not in selected or normalized_provider in SUBSCRIPTION_PROVIDERS:
             continue
         source_entries = provider_source_entries(provider_key, model_catalog, fetcher)
         metadata_entries = model_metadata_source_entries(provider_key, model_catalog)
@@ -1501,7 +1502,7 @@ def sync_pricing_catalog_with_model_catalog(
 
     for provider_key in model_catalog.keys():
         normalized_provider = normalize_provider_key(provider_key)
-        if normalized_provider not in selected:
+        if normalized_provider not in selected or normalized_provider in SUBSCRIPTION_PROVIDERS:
             continue
         provider_entry = providers_out.setdefault(provider_key, {})
         models_map = provider_entry.setdefault("models", {})
