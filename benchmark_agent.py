@@ -31,9 +31,10 @@ import urllib.parse
 import urllib.request
 from collections import defaultdict
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional, Protocol, Tuple, Union
+from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional, Protocol, TextIO, Tuple, Union
 
 from antigravity_provider import (
     PROVIDER as ANTIGRAVITY_PROVIDER,
@@ -4120,21 +4121,76 @@ def update_model_catalog(
 
 
 
+EXAMPLE_CSV_COLUMNS = ("ID", "node")
+PREDICTION_CSV_COLUMNS = ("ID", "prediction")
+
+
+class InputCSVError(ValueError):
+    """A missing, unreadable, or invalid CSV file."""
+
+
+@contextmanager
+def open_input_csv(path: str) -> Iterator[TextIO]:
+    """Read a CSV and explain file and parsing errors to the user."""
+    description = f'CSV file "{path}"'
+    if os.path.isdir(path):
+        raise InputCSVError(f'"{path}" is a folder. Specify a CSV file.')
+    try:
+        with open(path, "r", encoding="utf-8-sig", newline="") as handle:
+            yield handle
+    except (FileNotFoundError, NotADirectoryError) as exc:
+        raise InputCSVError(
+            f"{description} was not found. Check the filename or supply the full path."
+        ) from exc
+    except UnicodeDecodeError as exc:
+        raise InputCSVError(f"{description} must use UTF-8 encoding. Save it as a UTF-8 CSV.") from exc
+    except csv.Error as exc:
+        raise InputCSVError(
+            f"{description} contains malformed CSV data ({exc}). Check the quotes and semicolon separators."
+        ) from exc
+    except OSError as exc:
+        raise InputCSVError(f"Unable to read {description} ({exc.strerror or exc}).") from exc
+
+
+def require_csv_columns(
+    fieldnames: Iterable[str], path: str, required_columns: Tuple[str, ...]
+) -> List[str]:
+    columns = [name for name in fieldnames if name]
+    required = " and ".join(required_columns)
+    if not columns:
+        raise InputCSVError(f'CSV file "{path}" has no header. Start with a header containing {required}.')
+
+    column_keys = {normalize_column_name(column) for column in columns}
+    missing = [column for column in required_columns if normalize_column_name(column) not in column_keys]
+    if missing:
+        raise InputCSVError(
+            f'Missing required columns in "{path}" ({", ".join(missing)}). '
+            f"Use a semicolon-delimited CSV with {required} in the header."
+        )
+    return columns
+
+
+def validate_input_csv(path: str, *, metrics_only: bool) -> None:
+    """Check the format before setup, without keeping the dataset in memory."""
+    required_columns = PREDICTION_CSV_COLUMNS if metrics_only else EXAMPLE_CSV_COLUMNS
+    with open_input_csv(path) as handle:
+        reader = csv.DictReader(handle, delimiter=";", strict=True)
+        fieldnames = require_csv_columns(reader.fieldnames or [], path, required_columns)
+        column_lookup = build_case_insensitive_column_lookup(fieldnames, path)
+        id_column = resolve_column_name(column_lookup, "ID")
+        rows_with_ids = sum(1 for row in reader if row_text_value(row, id_column))
+    if rows_with_ids == 0 and not metrics_only:
+        raise InputCSVError(f'Input CSV "{path}" has no data rows with an ID. Add at least one example with an ID.')
+
+
 def read_examples(path: str) -> Tuple[List[Example], List[str]]:
     """Read a semicolon-delimited CSV file into Example records."""
     examples: List[Example] = []
     extra_field_order: List[str] = []
-    with open(path, "r", encoding="utf-8-sig", newline="") as handle:
-        reader = csv.DictReader(handle, delimiter=";")
-        fieldnames = [name for name in (reader.fieldnames or []) if name]
+    with open_input_csv(path) as handle:
+        reader = csv.DictReader(handle, delimiter=";", strict=True)
+        fieldnames = require_csv_columns(reader.fieldnames or [], path, EXAMPLE_CSV_COLUMNS)
         column_lookup = build_case_insensitive_column_lookup(fieldnames, path)
-
-        required_fields = {"ID", "node"}
-        missing = sorted(
-            name for name in required_fields if resolve_column_name(column_lookup, name) is None
-        )
-        if missing:
-            raise ValueError(f"Missing required columns in {path}: {sorted(missing)}")
 
         allowed_fields = {"ID", "leftContext", "node", "rightContext", "truth", "info"}
         allowed_field_keys = {normalize_column_name(name) for name in allowed_fields}
@@ -4171,9 +4227,11 @@ def read_examples(path: str) -> Tuple[List[Example], List[str]]:
                 extras=extras,
             )
             if not example.example_id:
-                logging.warning("Skipping row with empty ID: %s", row)
+                logging.warning("Skipping row with an empty ID in %s (line %d).", path, reader.line_num)
                 continue
             examples.append(example)
+    if not examples:
+        raise InputCSVError(f'Input CSV "{path}" has no examples with an ID. Add an ID to at least one row.')
     return examples, extra_field_order
 
 
@@ -4737,11 +4795,10 @@ def _percentile_linear(sorted_values: List[float], quantile: float) -> Optional[
 def _build_timeout_probe_subset(input_path: str, output_path: str, sample_size: int) -> int:
     """Write a deterministic input subset with the first N data rows from the source CSV."""
     safe_size = max(1, int(sample_size))
-    with open(input_path, "r", encoding="utf-8-sig", newline="") as source_handle:
-        reader = csv.reader(source_handle, delimiter=";")
-        header = next(reader, None)
-        if not header:
-            raise ValueError(f"Input CSV has no header row: {input_path}")
+    with open_input_csv(input_path) as source_handle:
+        reader = csv.reader(source_handle, delimiter=";", strict=True)
+        header = next(reader, [])
+        require_csv_columns(header, input_path, EXAMPLE_CSV_COLUMNS)
         rows: List[List[str]] = []
         for row in reader:
             rows.append(row)
@@ -4749,7 +4806,7 @@ def _build_timeout_probe_subset(input_path: str, output_path: str, sample_size: 
                 break
 
     if not rows:
-        raise ValueError(f"Input CSV has no data rows: {input_path}")
+        raise InputCSVError(f'Input CSV "{input_path}" has no data rows. Add at least one example.')
 
     ensure_directory(output_path)
     with open(output_path, "w", encoding="utf-8", newline="") as target_handle:
@@ -5228,21 +5285,14 @@ def load_existing_output_predictions(
     total_completion_tokens = 0
     total_reported_tokens = 0
 
-    with open(output_path, "r", encoding="utf-8-sig", newline="") as handle:
-        reader = csv.DictReader(handle, delimiter=";")
+    with open_input_csv(output_path) as handle:
+        reader = csv.DictReader(handle, delimiter=";", strict=True)
         existing_fieldnames = [name for name in (reader.fieldnames or []) if name]
         if not existing_fieldnames:
             return [], predictions, total_prompt_tokens, total_completion_tokens, total_reported_tokens
 
+        require_csv_columns(existing_fieldnames, output_path, PREDICTION_CSV_COLUMNS)
         column_lookup = build_case_insensitive_column_lookup(existing_fieldnames, output_path)
-        required_fields = {"ID", "prediction"}
-        missing = sorted(
-            name for name in required_fields if resolve_column_name(column_lookup, name) is None
-        )
-        if missing:
-            raise ValueError(
-                f"Cannot resume from {output_path}: missing required output columns {sorted(missing)}."
-            )
 
         id_column = resolve_column_name(column_lookup, "ID")
         prediction_column = resolve_column_name(column_lookup, "prediction")
@@ -6262,16 +6312,15 @@ def remove_output_rows_by_id(output_path: str, ids_to_remove: set[str]) -> int:
 def read_truth_labels_from_output(path: str) -> Tuple[Dict[str, Optional[str]], bool]:
     """Load truth labels from an existing output CSV keyed by ID."""
     labels: Dict[str, Optional[str]] = {}
-    with open(path, "r", encoding="utf-8-sig", newline="") as handle:
-        reader = csv.DictReader(handle, delimiter=";")
+    with open_input_csv(path) as handle:
+        reader = csv.DictReader(handle, delimiter=";", strict=True)
         fieldnames = [name for name in (reader.fieldnames or []) if name]
         if not fieldnames:
             return labels, False
+        require_csv_columns(fieldnames, path, ("ID",))
         column_lookup = build_case_insensitive_column_lookup(fieldnames, path)
 
         id_column = resolve_column_name(column_lookup, "ID")
-        if not id_column:
-            raise ValueError(f"Missing required columns in {path}: ['ID']")
 
         truth_column = resolve_column_name(column_lookup, "truth")
         has_truth_column = truth_column is not None
@@ -6316,16 +6365,10 @@ def collect_unclassified_output_state(output_path: str) -> Tuple[set[str], bool]
 def read_label_file(path: str) -> Dict[str, str]:
     """Load labels from a semicolon-delimited CSV file keyed by ID."""
     labels: Dict[str, str] = {}
-    with open(path, "r", encoding="utf-8-sig", newline="") as handle:
-        reader = csv.DictReader(handle, delimiter=";")
-        required_fields = {"ID", "truth"}
-        fieldnames = [name for name in (reader.fieldnames or []) if name]
+    with open_input_csv(path) as handle:
+        reader = csv.DictReader(handle, delimiter=";", strict=True)
+        fieldnames = require_csv_columns(reader.fieldnames or [], path, ("ID", "truth"))
         column_lookup = build_case_insensitive_column_lookup(fieldnames, path)
-        missing = sorted(
-            name for name in required_fields if resolve_column_name(column_lookup, name) is None
-        )
-        if missing:
-            raise ValueError(f"Missing required columns in {path}: {sorted(missing)}")
 
         id_column = resolve_column_name(column_lookup, "ID")
         truth_column = resolve_column_name(column_lookup, "truth")
@@ -12008,8 +12051,6 @@ def process_metrics_only_output(
 ) -> Tuple[int, int, int]:
     """Compute metrics from an already-produced output CSV without model/API calls."""
     resolved_output = resolve_user_path(output_path)
-    if not os.path.exists(resolved_output):
-        raise FileNotFoundError(f"Output CSV does not exist: {resolved_output}")
 
     (
         existing_fieldnames,
@@ -12019,7 +12060,7 @@ def process_metrics_only_output(
         total_reported_tokens,
     ) = load_existing_output_predictions(resolved_output)
     if not existing_fieldnames:
-        raise ValueError(f"Output CSV {resolved_output} has no header.")
+        raise InputCSVError(f'CSV file "{resolved_output}" has no header. Supply an existing benchmark output CSV.')
 
     truth_by_id, has_truth_column = read_truth_labels_from_output(resolved_output)
     if not has_truth_column and not label_map:
@@ -12427,6 +12468,14 @@ def validate_subscription_args(
 
 
 def main(argv: Optional[List[str]] = None) -> int:
+    try:
+        return _run_cli(argv)
+    except InputCSVError as exc:
+        logging.error("%s", exc)
+        return 1
+
+
+def _run_cli(argv: Optional[List[str]]) -> int:
     parser = argparse.ArgumentParser(
         description="Benchmark an OpenAI model on a linguistic classification dataset."
     )
@@ -13220,22 +13269,33 @@ def main(argv: Optional[List[str]] = None) -> int:
     overall_start = time.perf_counter()
     input_paths = [resolve_user_path(path) for path in (args.input or [])]
 
-    if args.metrics_only:
-        if not input_paths:
-            if args.output:
-                logging.warning("--output is ignored when --metrics_only is run without --input.")
-            if args.labels:
-                logging.warning("--labels is ignored when --metrics_only is run without --input.")
-            logging.info(
-                "No --input provided in --metrics_only mode; refreshing only %s and %s.",
-                AGREEMENT_SUMMARY_FILENAME,
-                AGREEMENT_CLUSTERS_FILENAME,
-            )
-            refresh_agreement_summary()
-            elapsed_seconds = time.perf_counter() - overall_start
-            logging.info("Total runtime: %.2f seconds", elapsed_seconds)
-            return 0
+    if args.metrics_only and not input_paths:
+        if args.output:
+            logging.warning("--output is ignored when --metrics_only is run without --input.")
+        if args.labels:
+            logging.warning("--labels is ignored when --metrics_only is run without --input.")
+        logging.info(
+            "No --input provided in --metrics_only mode; refreshing only %s and %s.",
+            AGREEMENT_SUMMARY_FILENAME,
+            AGREEMENT_CLUSTERS_FILENAME,
+        )
+        refresh_agreement_summary()
+        elapsed_seconds = time.perf_counter() - overall_start
+        logging.info("Total runtime: %.2f seconds", elapsed_seconds)
+        return 0
 
+    for input_path in input_paths:
+        validate_input_csv(input_path, metrics_only=args.metrics_only)
+
+    label_map: Optional[Dict[str, str]] = None
+    if args.labels:
+        labels_path = resolve_user_path(args.labels)
+        logging.info("Loading labels from %s", labels_path)
+        label_map = read_label_file(labels_path)
+    elif not args.metrics_only:
+        logging.info("Using truth column embedded in the input files.")
+
+    if args.metrics_only:
         if args.output:
             logging.warning(
                 "--output is ignored in --metrics_only mode. Metrics are written to %s.",
@@ -13247,12 +13307,6 @@ def main(argv: Optional[List[str]] = None) -> int:
             logging.warning("--repeat_unclassified is ignored in --metrics_only mode.")
         if args.create_gemini_cache:
             logging.warning("--create_gemini_cache is ignored in --metrics_only mode.")
-
-        label_map: Optional[Dict[str, str]] = None
-        if args.labels:
-            labels_path = resolve_user_path(args.labels)
-            logging.info("Loading labels from %s", labels_path)
-            label_map = read_label_file(labels_path)
 
         calibration_enabled = args.calibration
         if calibration_enabled and not ensure_calibration_dependencies():
@@ -13455,20 +13509,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     multiple_inputs = len(input_paths) > 1
     timestamp_tag = datetime.now().strftime("%Y-%m-%d-%H-%M")
 
-    label_map: Optional[Dict[str, str]] = None
-    if args.labels:
-        labels_path = resolve_user_path(args.labels)
-        logging.info("Loading labels from %s", labels_path)
-        label_map = read_label_file(labels_path)
-    else:
-        logging.info("Using truth column embedded in the input files.")
-
     subscription_installation: Optional[SubscriptionInstallation] = None
     if subscription_name:
-        missing_input = next((path for path in input_paths if not os.path.isfile(path)), None)
-        if missing_input:
-            logging.error("Input file not found: %s", missing_input)
-            return 1
         try:
             if provider == CLAUDE_CODE_PROVIDER:
                 subscription_installation = prepare_claude_code(allow_setup=not args.no_claude_code_setup)
