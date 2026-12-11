@@ -75,14 +75,19 @@ def find_claude_code() -> Optional[str]:
     native_dir = Path.home() / ".local" / "bin"
     if os.name != "nt":
         return _find_executable("claude", (native_dir,))
-    winget_links = tuple(
-        Path(base) / "WinGet" / "Links"
-        for key in ("LOCALAPPDATA", "ProgramFiles")
+    winget_roots = tuple(
+        Path(base) / suffix / "WinGet"
+        for key, suffix in (("LOCALAPPDATA", ""), ("ProgramFiles", ""), ("LOCALAPPDATA", "Microsoft"))
         if (base := os.environ.get(key))
     )
-    if os.environ.get("LOCALAPPDATA"):
-        winget_links += (Path(os.environ["LOCALAPPDATA"]) / "Microsoft" / "WinGet" / "Links",)
-    return _find_executable("claude.exe", (native_dir, *winget_links))
+    winget_links = tuple(root / "Links" for root in winget_roots)
+    # WinGet can install the executable without creating a launcher in Links.
+    winget_packages = tuple(
+        directory
+        for root in winget_roots
+        for directory in sorted((root / "Packages").glob(f"{WINGET_PACKAGE}_*"))
+    )
+    return _find_executable("claude.exe", (native_dir, *winget_links, *winget_packages))
 
 
 def _child_environment() -> dict[str, str]:
@@ -128,6 +133,19 @@ def _run_setup_command(
         raise ClaudeCodeSetupError(error) from None
 
 
+def _install_claude_code_with_winget(winget: str) -> str:
+    try:
+        result = subprocess.run([winget, "install", "--id", WINGET_PACKAGE, "--exact", "--source", "winget"])
+    except (OSError, KeyboardInterrupt):
+        raise ClaudeCodeSetupError(f"WinGet could not finish installing Claude Code. See {INSTALL_DOCS}") from None
+    # WinGet can return a nonzero exit code when the installed release is current.
+    if executable := find_claude_code():
+        return executable
+    raise ClaudeCodeSetupError(
+        f"WinGet exited with code {result.returncode} and the Claude Code executable is unavailable. See {INSTALL_DOCS}"
+    )
+
+
 def _read_cli_version(executable: str, env: dict[str, str], cwd: str) -> str:
     result = subprocess.run(
         [executable, "--version"], env=env, cwd=cwd, capture_output=True, timeout=15
@@ -171,17 +189,7 @@ def prepare_claude_code(allow_setup: bool) -> ClaudeCodeInstallation:
     if not executable:
         winget = _find_executable("winget.exe") if interactive and os.name == "nt" else None
         if winget and _confirm("Install Claude Code with WinGet?"):
-            _run_setup_command(
-                [winget, "install", "--id", WINGET_PACKAGE, "--exact", "--source", "winget"],
-                dict(os.environ),
-                f"Claude Code installation did not complete. See {INSTALL_DOCS}",
-            )
-            executable = find_claude_code()
-            if not executable:
-                raise ClaudeCodeSetupError(
-                    "Claude Code is still unavailable. Open a new terminal, check "
-                    "`claude --version`, and rerun the benchmark."
-                )
+            executable = _install_claude_code_with_winget(winget)
         else:
             raise ClaudeCodeSetupError(
                 f"Install Claude Code on the machine running the benchmark, then rerun. {INSTALL_DOCS}"

@@ -134,8 +134,30 @@ with (
 
 
 class ClaudeCodeSetupTests(unittest.TestCase):
-    def test_windows_install_and_login_continue_original_setup(self):
+    def test_finds_winget_package_without_launcher_or_path_entry(self):
+        with tempfile.TemporaryDirectory() as directory:
+            local = Path(directory)
+            package = local / "Microsoft" / "WinGet" / "Packages" / f"{cc.WINGET_PACKAGE}_Microsoft.Winget.Source"
+            package.mkdir(parents=True)
+            executable = package / "claude.exe"
+            executable.touch(mode=0o755)
+            with (
+                patch.object(cc, "os", wraps=os) as platform,
+                patch.object(Path, "home", return_value=local),
+                patch.dict(os.environ, {"LOCALAPPDATA": directory, "ProgramFiles": "", "PATH": ""}),
+            ):
+                platform.name = "nt"
+                self.assertEqual(cc.find_claude_code(), str(executable))
+
+    def test_windows_setup_continues_when_winget_finds_no_upgrade(self):
         executable = r"C:\Users\test\.local\bin\claude.exe"
+
+        def launch_setup(argv, **kwargs):
+            result = subprocess.CompletedProcess(argv, 0x8A15002B if argv[0] == "winget.exe" else 0)
+            if kwargs.get("check"):
+                result.check_returncode()
+            return result
+
         with (
             patch.object(cc, "os", wraps=os) as platform,
             patch.object(cc, "sys", wraps=sys) as terminal,
@@ -144,7 +166,7 @@ class ClaudeCodeSetupTests(unittest.TestCase):
             patch.object(cc, "_confirm", return_value=True),
             patch.object(cc, "_read_cli_version", return_value="2.1.330"),
             patch.object(cc, "_has_subscription", side_effect=[False, True]),
-            patch.object(cc, "_run_setup_command") as launch,
+            patch.object(cc.subprocess, "run", side_effect=launch_setup) as launch,
         ):
             platform.name = "nt"
             terminal.stdin.isatty.return_value = True

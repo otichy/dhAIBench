@@ -33,10 +33,12 @@ storage. The provider requires Claude Code 2.1.248 or later and uses the CLI
 directly through Python's standard library. [Claude subscription usage](https://support.claude.com/en/articles/15036540-use-the-claude-agent-sdk-with-your-claude-plan)
 
 In an interactive Windows terminal, the benchmark offers to install a missing
-CLI with WinGet. Once installed, it offers to launch `claude auth login` if
-needed. Choose your Claude subscription in Anthropic's browser sign-in. When
-the checks pass, the original command continues. Use Anthropic's installer
-instructions on Linux, macOS, or Windows without WinGet. [Claude Code installation](https://code.claude.com/docs/en/setup#install-claude-code)
+CLI with WinGet. It can use the executable in WinGet's package directory when
+the `claude` launcher is missing. Once installed, it offers to launch
+`claude auth login` if needed. Choose your Claude subscription in Anthropic's
+browser sign-in. When the checks pass, the original command continues. Use
+Anthropic's installer instructions on Linux, macOS, or Windows without WinGet.
+[Claude Code installation](https://code.claude.com/docs/en/setup#install-claude-code)
 
 On a remote Jupyter server, install Claude Code on the server and run
 `claude auth login` from JupyterLab's Terminal or SSH under the same Linux
