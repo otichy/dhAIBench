@@ -5,6 +5,7 @@ import sys
 import tempfile
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any, Dict
 import unittest
 from unittest.mock import Mock, patch
 
@@ -167,7 +168,7 @@ class JevTests(unittest.TestCase):
         )
 
         request = logs[0]["request"]
-        client.post.assert_called_once_with("https://example.test/proxy/v1/systemone", cast_to=dict, body=request)
+        client.post.assert_called_once_with("https://example.test/proxy/v1/systemone", cast_to=Dict[str, Any], body=request)
         client.chat.completions.create.assert_not_called()
         self.assertEqual(set(request), {"model", "state", "questions"})
         self.assertEqual(request["model"], "vllm-sr-d3-flash")
@@ -182,6 +183,54 @@ class JevTests(unittest.TestCase):
         self.assertEqual(logs[0]["parsed_payload"]["decision"], answer)
         self.assertEqual(logs[0]["confidence_source"], "choice_probability")
         self.assertEqual(logs[0]["span_verification"], "unavailable")
+
+    def test_decision_response_parsing_with_real_openai_sdk(self):
+        try:
+            import httpx
+            from openai import OpenAI
+        except ImportError:
+            self.skipTest("OpenAI SDK and httpx are required for response parsing regression test")
+
+        answer = {"type": "choice", "choice": "VERB",
+                  "probabilities": {"NOUN": 0.1, "VERB": 0.9}}
+        for provider, model, path in (
+            ("e-infra", "vllm-sr-d3-flash", "/v1/systemone"),
+            ("openrouter", "typesafe/jev-1.14", "/alpha/decisions"),
+        ):
+            with self.subTest(provider=provider):
+                response = {"model": model, "answers": {"classification": answer},
+                            "usage": {"input_tokens": 120, "output_tokens": 0}}
+                requests = []
+
+                def respond(request):
+                    requests.append(request)
+                    return httpx.Response(200, json=response)
+
+                # Exercise the SDK's HTTP response decoder; mocking post() hides
+                # failures caused by an unparameterized cast_to=dict.
+                with httpx.Client(transport=httpx.MockTransport(respond)) as http_client:
+                    with OpenAI(api_key="test-key", base_url="https://example.test/v1",
+                                http_client=http_client, max_retries=0) as client:
+                        with patch("openai.OpenAI", return_value=client):
+                            connector = ba.OpenAIConnector(
+                                "test-key", "https://example.test/v1", provider=provider)
+                        request = ba.build_system_one_request(model, "run", {"questions": {
+                            "classification": {"type": "choice", "instructions": "Which class?",
+                                               "criteria": CRITERIA}}})
+                        result = connector._complete_system_one(
+                            ba.system_one_endpoint(provider, model, "https://example.test/v1"), request)
+
+                self.assertEqual(len(requests), 1)
+                self.assertEqual(requests[0].method, "POST")
+                self.assertEqual(requests[0].url.path, path)
+                self.assertEqual(json.loads(requests[0].content), request)
+                self.assertEqual(json.loads(result.text), response)
+                parsed = ba.parse_decision_answer(result.text, CRITERIA, ba.decision_model_name(model))
+                self.assertEqual((parsed["label"], parsed["confidence"]), ("VERB", 0.9))
+                self.assertEqual((result.prompt_tokens, result.completion_tokens, result.total_tokens),
+                                 (120, 0, 120))
+                self.assertEqual(result.usage_metadata, {"usage": response["usage"]})
+                self.assertEqual(result.model_observed, model)
 
     def test_einfra_d3_flash_model_details_point_to_default_decision_endpoint(self):
         details = ba.build_run_model_details("e-infra", "Vllm-sr-d3-flash", None, None, None, None)

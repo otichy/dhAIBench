@@ -7036,7 +7036,8 @@ class OpenAIConnector(RequestPacing):
     def _complete_system_one(self, endpoint: str, request: Dict[str, Any]) -> CompletionResult:
         if self.client_type == "legacy":
             raise ValueError(f"Decision requests on {self._provider} require a current OpenAI Python SDK.")
-        response = self._client.post(endpoint, cast_to=dict, body=request)
+        # The SDK's response decoder needs key/value types for dictionaries.
+        response = self._client.post(endpoint, cast_to=Dict[str, Any], body=request)
         if not isinstance(response, dict):
             if self._provider == "openrouter":
                 raise JevAnswerValidationError("Malformed OpenRouter Decisions response.")
