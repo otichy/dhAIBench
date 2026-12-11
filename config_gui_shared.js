@@ -405,7 +405,7 @@
         {
           flags: ["--system_prompt", "--system_prompt_b64", "--decision_criteria_b64"],
           description:
-            "Required task definition and allowed labels; for Jev, enter a choice question. Choice rows are encoded as --decision_criteria_b64. Single-line prompts use --system_prompt; multi-line prompts use --system_prompt_b64.",
+            "Define the classification task and allowed labels. For a decision model, enter a choice question and its choices. Choice rows use --decision_criteria_b64. Single-line prompts use --system_prompt. Multi-line prompts use --system_prompt_b64.",
           modes: ["Run", "Run & Validate"],
         },
         {
@@ -1386,14 +1386,18 @@
   function buildPromptPreview(data, ctx) {
     const config = getPromptEstimateConfig(data);
     const previewRowInfo = getPromptPreviewRow(ctx);
-    if (isJevModel(data.get("model"))) {
+    if (decisionModelName(data.get("model"))) {
+      const requesty = data.get("provider") === "requesty";
+      const questions = {classification: {
+        type: "choice", instructions: data.get("system_prompt"),
+        criteria: Object.fromEntries(JSON.parse(data.get("decision_choices") || "[]")),
+      }};
+      const questionPayload = requesty ? {type: "questions", questions} : questions;
+      const questionField = requesty ? "response_format" : "questions";
       return {
-        systemMessage: "[No system message; question sent in response_format]\n" + JSON.stringify({
-          type: "questions", questions: {classification: {type: "choice",
-            instructions: data.get("system_prompt"),
-            criteria: Object.fromEntries(JSON.parse(data.get("decision_choices") || "[]"))}}
-        }, null, 2),
-        userMessage: (config.fewShotCount > 0 ? "[labeled_examples are selected at runtime and omitted here]\n" : "") +
+        systemMessage: `[Choice question in ${questionField}]\n` + JSON.stringify(questionPayload, null, 2),
+        userMessage: (requesty ? "" : "[State]\n") +
+          (config.fewShotCount > 0 ? "[labeled_examples are selected at runtime]\n" : "") +
           JSON.stringify({target: buildEstimateTargetPayload(config.layout, previewRowInfo.row)}, null, 2),
         sampled: previewRowInfo.sampled, fewShotCount: config.fewShotCount,
       };
@@ -1454,8 +1458,8 @@
     if (!ctx.promptTokenEstimate) {
       return;
     }
-    if (isJevModel(data.get("model"))) {
-      ctx.promptTokenEstimate.textContent = "Jev sends the choice question, criteria, and example together. Token usage is recorded from the API response; the chat cache estimate does not apply.";
+    if (decisionModelName(data.get("model"))) {
+      ctx.promptTokenEstimate.textContent = "The decision request includes the choice question, criteria, and example. Token usage comes from the API response.";
       return;
     }
     const estimate = buildSharedPrefixEstimate(data);
@@ -2406,6 +2410,7 @@
 
   function applyDefaultValuesToForm(ctx) {
     ctx.form.reset();
+    ctx.form.elements.namedItem("decision_choices")?.removeAttribute("data-rendered");
     for (const [name, value] of Object.entries(defaultValues)) {
       const control = ctx.form.elements.namedItem(name);
       if (!control || control.type === "file" || control instanceof RadioNodeList) {
@@ -3202,7 +3207,8 @@
     const command = createCommandAccumulator();
     if (mode === "run" || mode === "validator") {
       requireTaskPrompt(data);
-      if (isJevModel(data.get("model")) && mode === "validator") throw new Error("Use Run mode for Jev; validators are not supported yet.");
+      const decisionModel = decisionModelName(data.get("model"));
+      if (decisionModel && mode === "validator") throw new Error(`Use Run mode for ${decisionModel}.`);
       appendDecisionArguments(command, data);
     }
     const provider = data.get("provider");
@@ -3514,7 +3520,9 @@
     updateSidebarSummary(ctx, commandResult);
   }
 
-  const JEV_UNSUPPORTED = [
+  const EINFRA_D3_FLASH_MODEL = "vllm-sr-d3-flash";
+  const EINFRA_D3_MAX_CHOICES = 255;
+  const DECISION_UNSUPPORTED = [
     "include_explanations", "enable_cot", "logprobs", "prompt_batch_size",
     "temperature", "top_p", "top_k", "reasoning_effort", "thinking_level", "effort",
     "verbosity", "service_tier", "prompt_cache_key", "cache_pad_target_tokens",
@@ -3522,9 +3530,10 @@
     "create_gemini_cache", "requesty_auto_cache",
   ];
 
-  function isJevModel(model) {
+  function decisionModelName(model) {
     const modelId = String(model || "").trim().toLowerCase();
-    return modelId.startsWith("typesafe/jev-") || modelId === "~typesafe/jev-latest";
+    if (modelId.startsWith("typesafe/jev-") || modelId === "~typesafe/jev-latest") return "Jev";
+    return modelId === EINFRA_D3_FLASH_MODEL ? EINFRA_D3_FLASH_MODEL : null;
   }
 
   function readDecisionRows() {
@@ -3577,42 +3586,50 @@
       rows.forEach(([key, value]) => addDecisionRow(key, value));
       storeDecisionRows();
     }
-    const active = isJevModel(ctx.modelInput?.value);
+    const active = Boolean(decisionModelName(ctx.modelInput?.value));
     document.getElementById("decision-editor").hidden = !active;
     document.getElementById("system-prompt-label").textContent = active ? "Choice question" : "System Prompt";
     document.getElementById("system-prompt-hint").textContent = active
       ? "Ask which category applies to the marked node. Define the available answers in Choices below."
       : "Required: define the classification task and allowed labels. Multi-line prompts will emit --system_prompt_b64.";
-    JEV_UNSUPPORTED.forEach(name => {
+    DECISION_UNSUPPORTED.forEach(name => {
       const control = ctx.form.elements.namedItem(name);
       if (!control) return;
       if (active) {
-        if (control.dataset.jevDisabled === undefined) control.dataset.jevDisabled = String(control.disabled);
+        if (control.dataset.decisionDisabled === undefined) control.dataset.decisionDisabled = String(control.disabled);
         control.disabled = true;
-      } else if (!active && control.dataset.jevDisabled !== undefined) {
-        control.disabled = control.dataset.jevDisabled === "true";
-        delete control.dataset.jevDisabled;
+      } else if (control.dataset.decisionDisabled !== undefined) {
+        control.disabled = control.dataset.decisionDisabled === "true";
+        delete control.dataset.decisionDisabled;
       }
     });
   }
 
   function appendDecisionArguments(command, data) {
-    if (!isJevModel(data.get("model"))) return;
+    const decisionModel = decisionModelName(data.get("model"));
+    if (!decisionModel) return;
+    const provider = data.get("provider");
     const criteria = Object.create(null);
     const rows = JSON.parse(data.get("decision_choices") || "[]");
-    if (!["requesty", "openrouter"].includes(data.get("provider"))) {
+    if (decisionModel === "Jev" && !["requesty", "openrouter"].includes(provider)) {
       throw new Error("Select Requesty or OpenRouter for Jev.");
     }
+    if (decisionModel === EINFRA_D3_FLASH_MODEL && provider !== "e-infra") {
+      throw new Error(`Select E-INFRA for ${decisionModel}.`);
+    }
     if (!String(data.get("system_prompt") || "").trim())
-      throw new Error("Enter a choice question for Jev.");
+      throw new Error(`Enter a choice question for ${decisionModel}.`);
     if (rows.length < 2) throw new Error("Add at least two choices.");
+    if (decisionModel === EINFRA_D3_FLASH_MODEL && rows.length > EINFRA_D3_MAX_CHOICES) {
+      throw new Error(`Use at most ${EINFRA_D3_MAX_CHOICES} choices for ${decisionModel}.`);
+    }
     rows.forEach(([key, value]) => {
       key = key.trim(); value = value.trim();
       if (!key || !value) throw new Error("Every choice needs a label and description.");
       if (Object.hasOwn(criteria, key)) throw new Error(`Duplicate choice label: ${key}`);
       criteria[key] = value;
     });
-    JEV_UNSUPPORTED.forEach(name => data.delete(name));
+    DECISION_UNSUPPORTED.forEach(name => data.delete(name));
     command.pushFlag("--decision_criteria_b64", encodeSystemPromptForCli(JSON.stringify(criteria)));
   }
 

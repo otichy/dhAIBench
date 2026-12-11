@@ -33,6 +33,17 @@ class JevGuiTests(unittest.TestCase):
                 page = browser.new_page()
                 errors = []
                 page.on("pageerror", lambda error: errors.append(str(error)))
+                catalog = {
+                    "requesty": {"models": ["typesafe/jev-1.13.0"]},
+                    "openrouter": {"models": ["typesafe/jev-1.14", "~typesafe/jev-latest"]},
+                    "e-infra": {
+                        "models": ["vllm-sr-d3-flash", "qwen3.8-27b"],
+                        "api_key_var": "E-INFRA_API_KEY", "api_base_var": "E-INFRA_BASE_URL",
+                    },
+                }
+                page.route("**/config_models.js*", lambda route: route.fulfill(
+                    content_type="application/javascript", body=f"window.MODEL_CATALOG = {json.dumps(catalog)};",
+                ))
                 page.goto(f"http://127.0.0.1:{server.server_port}/config_gui.html")
                 page.locator("#provider").select_option("requesty")
                 page.locator("#model").fill("typesafe/jev-1.13.0")
@@ -71,22 +82,38 @@ class JevGuiTests(unittest.TestCase):
                     self.assertIn("--decision_criteria_b64", command)
                     self.assertTrue(page.locator("#decision-editor").is_visible())
                     self.assertTrue(page.locator("#enable_cot").is_disabled())
-                page.locator("#model").fill("openai/gpt-4o-mini")
+
+                page.locator("#model").fill("Vllm-sr-d3-flash")
+                self.assertIn("Select E-INFRA", page.locator("#decision-error").inner_text())
+                page.locator("#provider").select_option("e-infra")
+                page.locator("#model").fill("vllm-sr-d3-flash")
+                command = page.locator("#command-output").inner_text()
+                self.assertIn("--provider e-infra", command)
+                self.assertIn("--model vllm-sr-d3-flash", command)
+                self.assertIn("--decision_criteria_b64", command)
+                self.assertIn("--no_explanation", command)
+                self.assertTrue(page.locator("#decision-editor").is_visible())
+                self.assertTrue(page.locator("#temperature").is_disabled())
+                self.assertIn("[Choice question in questions]", page.locator("#prompt-preview-system").text_content())
+
+                page.locator("#model").fill("qwen3.8-27b")
                 self.assertFalse(page.locator("#decision-editor").is_visible())
                 self.assertFalse(page.locator("#enable_cot").is_disabled())
                 self.assertNotIn("--decision_criteria_b64", page.locator("#command-output").inner_text())
                 criteria = {"ADJ": "An adjective", "OTHER": "Something else"}
-                metrics = {"accuracy": 0.8, "run_config": {
-                    "provider": "requesty", "model": "typesafe/jev-1.13.0",
-                    "system_prompt": "Which category?", "input": ["example_input.csv"],
-                    "decision_criteria_b64": base64.b64encode(json.dumps(criteria).encode()).decode()}}
-                page.locator("#load-metrics-file").set_input_files({
-                    "name": "run__metrics.json", "mimeType": "application/json",
-                    "buffer": json.dumps(metrics).encode()})
-                page.wait_for_function("document.getElementById('system_prompt').value === 'Which category?'")
-                self.assertEqual(labels.nth(0).input_value(), "ADJ")
-                self.assertEqual(descriptions.nth(1).input_value(), "Something else")
-                self.assertIn("--decision_criteria_b64", page.locator("#command-output").inner_text())
+                for provider, model in (("requesty", "typesafe/jev-1.13.0"), ("e-infra", "vllm-sr-d3-flash")):
+                    with self.subTest(provider=provider):
+                        metrics = {"accuracy": 0.8, "run_config": {
+                            "provider": provider, "model": model,
+                            "system_prompt": "Which category?", "input": ["example_input.csv"],
+                            "decision_criteria_b64": base64.b64encode(json.dumps(criteria).encode()).decode()}}
+                        page.locator("#load-metrics-file").set_input_files({
+                            "name": "run__metrics.json", "mimeType": "application/json",
+                            "buffer": json.dumps(metrics).encode()})
+                        page.wait_for_function("model => document.getElementById('model').value === model", arg=model)
+                        self.assertEqual(labels.nth(0).input_value(), "ADJ")
+                        self.assertEqual(descriptions.nth(1).input_value(), "Something else")
+                        self.assertIn("--decision_criteria_b64", page.locator("#command-output").inner_text())
                 self.assertFalse(errors, errors)
                 browser.close()
         finally:

@@ -141,6 +141,55 @@ class JevTests(unittest.TestCase):
         self.assertEqual(logs[0]["parsed_payload"]["decision"], answer)
         self.assertEqual(logs[0]["response"]["usage_metadata"]["usage"], response["usage"])
 
+    def test_einfra_d3_flash_wire_request_and_usage(self):
+        answer = {
+            "type": "choice", "choice": "VERB", "confidence": 0.9,
+            "probabilities": {"NOUN": 0.1, "VERB": 0.9},
+        }
+        client = Mock()
+        client.post.return_value = {
+            "object": "structured_decision",
+            "model": "vllm-sr-d3-flash",
+            "answers": {"classification": answer},
+            "usage": {"input_tokens": 120, "output_tokens": 0},
+        }
+        with patch.dict(sys.modules, {"openai": SimpleNamespace(OpenAI=Mock(return_value=client))}):
+            connector = ba.OpenAIConnector("test-key", "https://example.test/proxy/v1/", provider="e-infra")
+        connector.decision_criteria = CRITERIA
+        prediction, logs = ba.classify_example(
+            connector=connector, example=ba.Example("1", "they", "run", "daily", truth="SECRET_TRUTH"),
+            model="Vllm-sr-d3-flash", temperature=None, top_p=None, top_k=None,
+            verbosity=None, service_tier=None, include_logprobs=False,
+            reasoning_effort=None, thinking_level=None, effort=None,
+            system_prompt="Which class?", enable_cot=False, include_explanation=False,
+            prompt_layout="standard", few_shot_context=None,
+            max_retries=1, retry_delay=0, prompt_log_detail="full",
+        )
+
+        request = logs[0]["request"]
+        client.post.assert_called_once_with("https://example.test/proxy/v1/systemone", cast_to=dict, body=request)
+        client.chat.completions.create.assert_not_called()
+        self.assertEqual(set(request), {"model", "state", "questions"})
+        self.assertEqual(request["model"], "vllm-sr-d3-flash")
+        self.assertEqual(request["questions"], {"classification": {
+            "type": "choice", "instructions": "Which class?", "criteria": CRITERIA,
+        }})
+        self.assertNotIn("SECRET_TRUTH", request["state"])
+        self.assertEqual((prediction.label, prediction.confidence), ("VERB", 0.9))
+        self.assertEqual(
+            (prediction.prompt_tokens, prediction.completion_tokens, prediction.total_tokens), (120, 0, 120)
+        )
+        self.assertEqual(logs[0]["parsed_payload"]["decision"], answer)
+        self.assertEqual(logs[0]["confidence_source"], "choice_probability")
+        self.assertEqual(logs[0]["span_verification"], "unavailable")
+
+    def test_einfra_d3_flash_model_details_point_to_default_decision_endpoint(self):
+        details = ba.build_run_model_details("e-infra", "Vllm-sr-d3-flash", None, None, None, None)
+        self.assertEqual(details["model_for_requests"], "vllm-sr-d3-flash")
+        self.assertEqual(details["decisions_endpoint"], "https://llm.ai.e-infra.cz/v1/systemone")
+        self.assertNotIn("chat_completions_endpoint", details)
+        self.assertEqual(ba.einfra_d3_api_base("https://chat.ai.e-infra.cz/api"), "https://llm.ai.e-infra.cz/v1")
+
     def test_bad_probability_is_rejected(self):
         for probs in ({"NOUN": 2, "VERB": -1}, {"NOUN": 0.4},
                       {"NOUN": 0.1, "VERB": 0.2}, {"NOUN": True, "VERB": 0},
@@ -202,14 +251,18 @@ class JevTests(unittest.TestCase):
                         self.assertEqual(prediction.validator_status, "accepted_after_parse_error")
                         self.assertTrue(prediction.validator_reason)
 
-    def test_load_params_restores_jev_settings_before_execution(self):
+    def test_load_params_restores_decision_settings_before_execution(self):
         config = {"system_prompt": "Which class?", "decision_criteria_b64": encoded(CRITERIA),
                   "input": ["example_input.csv"]}
         class StopBeforeExecution(Exception):
             pass
         with tempfile.TemporaryDirectory() as directory:
             source = Path(directory) / "metrics.json"
-            for provider, model in (("requesty", "typesafe/jev-1.13.0"), ("openrouter", "~typesafe/jev-latest")):
+            for provider, model in (
+                ("requesty", "typesafe/jev-1.13.0"),
+                ("openrouter", "~typesafe/jev-latest"),
+                ("e-infra", "vllm-sr-d3-flash"),
+            ):
                 with self.subTest(provider=provider):
                     source.write_text(json.dumps({
                         "run_config": dict(config, provider=provider, model=model),
@@ -223,6 +276,7 @@ class JevTests(unittest.TestCase):
                         self.assertEqual(args.model, model)
                         self.assertEqual(ba.decode_decision_criteria(args.decision_criteria_b64), CRITERIA)
                         self.assertEqual(args.system_prompt, "Which class?")
+                        self.assertEqual(args._run_config_snapshot["confidence_source"], "choice_probability")
 
     def test_config_recovers_criteria_and_confidence_source(self):
         args = argparse.Namespace(model="typesafe/jev-1.13.0", system_prompt="Which class?",

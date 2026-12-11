@@ -166,7 +166,7 @@ options:
                         ensure cross-platform commands).
   --decision_criteria_b64 DECISION_CRITERIA_B64
                         Base64-encoded JSON mapping of choice labels to
-                        descriptions for Jev.
+                        descriptions for Jev or e-INFRA's vllm-sr-d3-flash.
   --few_shot_examples FEW_SHOT_EXAMPLES
                         Number of labeled examples to prepend as few-shot
                         demonstrations.

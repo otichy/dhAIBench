@@ -1944,7 +1944,7 @@ def build_run_config_snapshot(args: argparse.Namespace) -> Dict[str, Any]:
     else:
         snapshot["system_prompt"] = system_prompt_for_snapshot
     snapshot["system_prompt_b64"] = None
-    if is_jev_model(getattr(args, "model", None)):
+    if decision_model_name(getattr(args, "model", None)):
         snapshot["confidence_source"] = "choice_probability"
         snapshot["span_verification"] = "unavailable"
     return snapshot
@@ -2493,6 +2493,22 @@ def openrouter_decisions_endpoint(api_base: Optional[str]) -> str:
     base = (api_base or PROVIDER_BASE_FALLBACKS["openrouter"]).rstrip("/")
     api_root = re.sub(r"/v\d+(?:beta\d*)?$", "", base, flags=re.IGNORECASE)
     return f"{api_root}/alpha/decisions"
+
+
+def einfra_d3_api_base(api_base: Optional[str]) -> str:
+    base = normalize_api_base("e-infra", api_base)
+    if not base or base == "https://chat.ai.e-infra.cz/api/v1":
+        return "https://llm.ai.e-infra.cz/v1"
+    return base
+
+
+def system_one_endpoint(provider: str, model: Optional[str], api_base: Optional[str]) -> Optional[str]:
+    """Find the direct endpoint for providers that accept a System One request body."""
+    if provider == "openrouter" and is_jev_model(model):
+        return openrouter_decisions_endpoint(api_base)
+    if provider == "e-infra" and is_einfra_d3_model(model):
+        return f"{einfra_d3_api_base(api_base)}/systemone"
+    return None
 
 
 OPENROUTER_JEV_MODELS_QUERY = {"output_modalities": "decisions", "model_authors": "typesafe"}
@@ -3212,6 +3228,8 @@ def normalize_model_for_provider(provider: str, model: str) -> str:
     if not normalized:
         return normalized
     provider_slug = (provider or "").strip().lower()
+    if provider_slug == "e-infra" and is_einfra_d3_model(normalized):
+        return EINFRA_D3_FLASH_MODEL
     if provider_slug != "vertex":
         return normalized
 
@@ -3380,10 +3398,9 @@ def ensure_metrics_metadata_fields(metrics: Dict[str, Any], metrics_output_path:
     api_base_url = api_base_url_value.strip() if isinstance(api_base_url_value, str) else ""
     endpoint_value = model_details.get("chat_completions_endpoint")
     chat_completions_endpoint = endpoint_value.strip() if isinstance(endpoint_value, str) else ""
-    if provider_value.lower() == "openrouter" and is_jev_model(model_requested_value):
-        model_details["decisions_endpoint"] = model_details.get(
-            "decisions_endpoint"
-        ) or openrouter_decisions_endpoint(api_base_url)
+    decision_endpoint = system_one_endpoint(provider_value.lower(), model_requested_value, api_base_url)
+    if decision_endpoint:
+        model_details["decisions_endpoint"] = model_details.get("decisions_endpoint") or decision_endpoint
         chat_completions_endpoint = ""
     elif not chat_completions_endpoint and api_base_url:
         chat_completions_endpoint = f"{api_base_url.rstrip('/')}/chat/completions"
@@ -3418,8 +3435,9 @@ def build_run_model_details(
         details["transport"] = "codex-app-server" if provider_slug == CODEX_PROVIDER else provider_slug
         details["authentication"] = "subscription"
         return details
-    if provider_slug == "openrouter" and is_jev_model(requested_model):
-        details["decisions_endpoint"] = openrouter_decisions_endpoint(api_base_url)
+    decision_endpoint = system_one_endpoint(provider_slug, requested_model, api_base_url)
+    if decision_endpoint:
+        details["decisions_endpoint"] = decision_endpoint
     else:
         details["chat_completions_endpoint"] = (
             f"{api_base_url.rstrip('/')}/chat/completions" if api_base_url else ""
@@ -6614,6 +6632,8 @@ def _strip_openrouter_cache_controls(messages: Any) -> bool:
 
 
 JEV_PROVIDERS = frozenset({"requesty", "openrouter"})
+EINFRA_D3_FLASH_MODEL = "vllm-sr-d3-flash"
+EINFRA_D3_MAX_CHOICES = 255
 
 
 def is_jev_model(model: Optional[str]) -> bool:
@@ -6621,8 +6641,32 @@ def is_jev_model(model: Optional[str]) -> bool:
     return model_id.startswith("typesafe/jev-") or model_id == "~typesafe/jev-latest"
 
 
+def is_einfra_d3_model(model: Optional[str]) -> bool:
+    return str(model or "").strip().lower() == EINFRA_D3_FLASH_MODEL
+
+
+def decision_model_name(model: Optional[str]) -> Optional[str]:
+    if is_jev_model(model):
+        return "Jev"
+    if is_einfra_d3_model(model):
+        return EINFRA_D3_FLASH_MODEL
+    return None
+
+
+def validate_decision_provider(model_name: Optional[str], provider: str) -> None:
+    if model_name is None:
+        raise ValueError("Choice questions require a supported decision model.")
+    if model_name == "Jev" and provider not in JEV_PROVIDERS:
+        raise ValueError("Jev requires --provider requesty or --provider openrouter.")
+    if model_name == EINFRA_D3_FLASH_MODEL and provider != "e-infra":
+        raise ValueError(f"{model_name} requires --provider e-infra.")
+
+
 def decode_decision_criteria(encoded: str) -> Dict[str, str]:
     """Decode an explicit choice inventory without consulting evaluation labels."""
+    if not encoded:
+        raise ValueError("Supply --decision_criteria_b64 with at least two choices.")
+
     def unique_pairs(pairs: List[Tuple[str, Any]]) -> Dict[str, Any]:
         result: Dict[str, Any] = {}
         for key, value in pairs:
@@ -6645,37 +6689,46 @@ def decode_decision_criteria(encoded: str) -> Dict[str, str]:
     return {key: value.strip() for key, value in criteria.items()}
 
 
-class JevAnswerValidationError(ValueError):
+class DecisionAnswerValidationError(ValueError):
+    """An invalid answer to a configured choice question."""
+
+
+class JevAnswerValidationError(DecisionAnswerValidationError):
     """A Jev response does not satisfy the configured choice contract."""
 
 
-def parse_jev_answer(raw: str, criteria: Dict[str, str]) -> Dict[str, Any]:
+def parse_decision_answer(raw: str, criteria: Dict[str, str], model_name: str) -> Dict[str, Any]:
+    error_type = JevAnswerValidationError if model_name == "Jev" else DecisionAnswerValidationError
     response = extract_json_object(raw)
     answers = response.get("answers", response)
     answer = answers.get("classification") if isinstance(answers, dict) else None
     if not isinstance(answer, dict) or answer.get("type") != "choice":
-        raise JevAnswerValidationError("Malformed Jev classification answer.")
+        raise error_type(f"Malformed {model_name} classification answer.")
     label = answer.get("choice")
     probabilities = answer.get("probabilities")
     if not isinstance(label, str) or label not in criteria or not isinstance(probabilities, dict):
-        raise JevAnswerValidationError("Jev returned an unknown choice or missing probabilities.")
+        raise error_type(f"{model_name} returned an unknown choice or missing probabilities.")
     if set(probabilities) != set(criteria) or any(
         isinstance(value, bool) or not isinstance(value, (int, float))
         or not math.isfinite(value) or not 0 <= value <= 1
         for value in probabilities.values()
     ):
-        raise JevAnswerValidationError("Jev returned an invalid probability distribution.")
+        raise error_type(f"{model_name} returned an invalid probability distribution.")
     total = math.fsum(probabilities.values())
     # Include the 0.99/1.01 boundaries despite binary floating-point rounding.
     if not math.isclose(total, 1.0, rel_tol=0.0, abs_tol=0.01 + 1e-12):
-        raise JevAnswerValidationError(
-            f"Jev returned an invalid probability distribution (sum={total:.12g}; expected 1 +/- 0.01)."
+        raise error_type(
+            f"{model_name} returned an invalid probability distribution (sum={total:.12g}; expected 1 +/- 0.01)."
         )
     return {"label": label, "confidence": probabilities[label], "explanation": "",
             "decision": answer}
 
 
-def build_openrouter_jev_request(
+def parse_jev_answer(raw: str, criteria: Dict[str, str]) -> Dict[str, Any]:
+    return parse_decision_answer(raw, criteria, "Jev")
+
+
+def build_system_one_request(
     model: str, state: str, decision_format: Dict[str, Any]
 ) -> Dict[str, Any]:
     return {"model": model.strip(), "state": state, "questions": decision_format["questions"]}
@@ -6980,18 +7033,19 @@ class OpenAIConnector(RequestPacing):
         """Normalize provider-specific model aliases into API-accepted identifiers."""
         return normalize_model_for_provider(self._provider, model)
 
-    def _complete_openrouter_jev(self, request: Dict[str, Any]) -> CompletionResult:
+    def _complete_system_one(self, endpoint: str, request: Dict[str, Any]) -> CompletionResult:
         if self.client_type == "legacy":
-            raise ValueError("OpenRouter Jev requires a current OpenAI Python SDK.")
-        response = self._client.post(
-            openrouter_decisions_endpoint(self._api_base), cast_to=dict, body=request
-        )
+            raise ValueError(f"Decision requests on {self._provider} require a current OpenAI Python SDK.")
+        response = self._client.post(endpoint, cast_to=dict, body=request)
         if not isinstance(response, dict):
-            raise JevAnswerValidationError("Malformed OpenRouter Decisions response.")
+            if self._provider == "openrouter":
+                raise JevAnswerValidationError("Malformed OpenRouter Decisions response.")
+            raise DecisionAnswerValidationError("Malformed e-INFRA System One response.")
         usage = response.get("usage")
         usage = usage if isinstance(usage, dict) else {}
         input_tokens = parse_optional_int(usage.get("input_tokens"))
         output_tokens = parse_optional_int(usage.get("output_tokens"))
+        observed_model = response.get("model")
         return CompletionResult(
             text=json.dumps(response, ensure_ascii=False),
             prompt_tokens=input_tokens,
@@ -7001,6 +7055,7 @@ class OpenAIConnector(RequestPacing):
                 if input_tokens is not None and output_tokens is not None else None
             ),
             usage_metadata={"usage": usage} if usage else None,
+            model_observed=observed_model if isinstance(observed_model, str) else None,
         )
 
     def complete(
@@ -7025,16 +7080,17 @@ class OpenAIConnector(RequestPacing):
     ) -> CompletionResult:
         """Dispatch a completion or decision request and return the result."""
         if decision_format is not None:
-            if self._provider not in JEV_PROVIDERS or not is_jev_model(model):
-                raise ValueError("Decision questions require a Jev model on Requesty or OpenRouter.")
+            validate_decision_provider(decision_model_name(model), self._provider)
             if self._provider == "requesty" and self.client_type != "chat_v1":
                 raise ValueError("Jev requires a current SDK with Chat Completions support.")
             self._refresh_access_token_if_needed()
             self._throttle_request_if_needed()
-            if self._provider == "openrouter":
-                return self._complete_openrouter_jev(
-                    build_openrouter_jev_request(model, messages[0]["content"], decision_format)
+            endpoint = system_one_endpoint(self._provider, model, getattr(self, "_api_base", None))
+            if endpoint:
+                request = build_system_one_request(
+                    self._normalize_model_for_provider(model), messages[0]["content"], decision_format
                 )
+                return self._complete_system_one(endpoint, request)
             request = {"model": model, "messages": messages, "response_format": decision_format}
             if self._request_timeout_seconds is not None:
                 request["timeout"] = self._request_timeout_seconds
@@ -9471,11 +9527,12 @@ def classify_example(
     )
     decision_format = None
     criteria = getattr(connector, "decision_criteria", None)
-    if is_jev_model(model):
+    decision_model = decision_model_name(model)
+    if decision_model:
         if not criteria:
-            raise ValueError("Jev requires decision criteria.")
+            raise ValueError(f"{decision_model} requires decision criteria.")
         if validator_client is not None:
-            raise ValueError("Jev does not yet support external validators.")
+            raise ValueError(f"{decision_model} does not yet support external validators.")
         include_explanation = False
         state = {}
         if few_shot_context:
@@ -9534,7 +9591,10 @@ def classify_example(
 
     detail_mode = normalize_prompt_log_detail(prompt_log_detail)
     include_full_prompt_log = detail_mode == PROMPT_LOG_DETAIL_FULL
-    uses_openrouter_decisions = decision_format is not None and getattr(connector, "_provider", None) == "openrouter"
+    provider = getattr(connector, "_provider", "")
+    direct_decision = decision_format is not None and system_one_endpoint(
+        provider, model, getattr(connector, "_api_base", None)
+    ) is not None
 
     attempt = 0
     while True:
@@ -9569,14 +9629,14 @@ def classify_example(
             },
         }
         if include_full_prompt_log:
-            if uses_openrouter_decisions:
-                log_entry["request"] = build_openrouter_jev_request(
-                    model, messages[0]["content"], decision_format
+            if direct_decision:
+                log_entry["request"] = build_system_one_request(
+                    normalize_model_for_provider(provider, model), messages[0]["content"], decision_format
                 )
             else:
                 log_entry["request"] = copy.deepcopy(messages)
         if decision_format is not None:
-            if not uses_openrouter_decisions:
+            if not direct_decision:
                 log_entry["response_format"] = decision_format
             log_entry["confidence_source"] = "choice_probability"
             log_entry["span_verification"] = "unavailable"
@@ -9655,7 +9715,10 @@ def classify_example(
             if include_full_prompt_log:
                 response_log["text"] = raw
             log_entry["response"] = response_log
-            payload = parse_jev_answer(raw, criteria) if decision_format is not None else extract_json_object(raw)
+            if decision_model:
+                payload = parse_decision_answer(raw, criteria, decision_model)
+            else:
+                payload = extract_json_object(raw)
             label = str(payload.get("label", "")).strip()
             if include_explanation:
                 explanation = str(payload.get("explanation", "")).strip()
@@ -12665,7 +12728,7 @@ def _run_cli(argv: Optional[List[str]]) -> int:
     )
     parser.add_argument(
         "--decision_criteria_b64",
-        help="Base64-encoded JSON mapping of choice labels to descriptions for Jev.",
+        help="Base64-encoded JSON mapping of labels to descriptions for Jev or e-INFRA's vllm-sr-d3-flash.",
     )
     parser.add_argument(
         "--few_shot_examples",
@@ -13155,15 +13218,17 @@ def _run_cli(argv: Optional[List[str]]) -> int:
             "prompt is not a task definition. No API requests have been sent."
         )
     decision_criteria = None
-    if is_jev_model(args.model) and not args.metrics_only:
-        if str(args.provider).strip().lower() not in JEV_PROVIDERS:
-            parser.error("Jev requires --provider requesty or --provider openrouter.")
+    decision_model = decision_model_name(args.model)
+    if model_run and decision_model:
         try:
+            validate_decision_provider(decision_model, str(args.provider).strip().lower())
             decision_criteria = decode_decision_criteria(args.decision_criteria_b64 or "")
         except ValueError as exc:
             parser.error(str(exc))
+        if decision_model == EINFRA_D3_FLASH_MODEL and len(decision_criteria) > EINFRA_D3_MAX_CHOICES:
+            parser.error(f"{decision_model} accepts up to {EINFRA_D3_MAX_CHOICES} choices per question.")
         if args.prompt_batch_size >= 2 or args.validator_cmd or args.timeout_probe:
-            parser.error("Jev does not yet support prompt batching, validators, or timeout probes.")
+            parser.error(f"{decision_model} does not yet support prompt batching, validators, or timeout probes.")
         incompatible = [name for name in (
             "enable_cot", "logprobs", "reasoning_effort",
             "thinking_level", "effort", "verbosity", "prompt_cache_key", "cache_pad_target_tokens",
@@ -13176,10 +13241,10 @@ def _run_cli(argv: Optional[List[str]]) -> int:
         if args.service_tier not in (None, "standard"):
             incompatible.append("service_tier")
         if incompatible:
-            parser.error("Unsupported Jev controls: " + ", ".join(incompatible))
+            parser.error(f"Unsupported {decision_model} controls: " + ", ".join(incompatible))
         args.no_explanation = True
-    elif args.decision_criteria_b64 and not args.metrics_only:
-        parser.error("--decision_criteria_b64 requires a Jev model.")
+    elif model_run and args.decision_criteria_b64:
+        parser.error("--decision_criteria_b64 requires a supported decision model.")
     if model_run:
         selected_provider = str(args.provider or "").strip().lower()
         if args.effort == "none" and selected_provider != ANTIGRAVITY_PROVIDER:
@@ -13493,12 +13558,16 @@ def _run_cli(argv: Optional[List[str]]) -> int:
             return 1
 
         raw_api_base = resolve_env_value(args.api_base_var, env_map) if args.api_base_var else None
-        api_base_url = normalize_api_base(provider, raw_api_base)
+        if provider == "e-infra" and decision_model == EINFRA_D3_FLASH_MODEL:
+            api_base_url = einfra_d3_api_base(raw_api_base)
+        else:
+            api_base_url = normalize_api_base(provider, raw_api_base)
         if api_base_url:
-            logging.info("Using API base URL from %s: %s", args.api_base_var, api_base_url)
+            logging.info("Using API base URL: %s", api_base_url)
 
-        if provider == "openrouter" and decision_criteria is not None:
-            logging.info("Using OpenRouter Decisions endpoint: %s", openrouter_decisions_endpoint(api_base_url))
+        decision_endpoint = system_one_endpoint(provider, args.model, api_base_url)
+        if decision_endpoint:
+            logging.info("Using decision endpoint: %s", decision_endpoint)
         elif provider != "openai":
             logging.info(
                 "Provider '%s' selected. Ensure the endpoint at %s is OpenAI-compatible.",
