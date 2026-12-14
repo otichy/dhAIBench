@@ -32,6 +32,7 @@ if sys.argv[1:] == ["--version"]:
 
 assert sys.argv[1:4] == ["app-server", "--listen", "stdio://"]
 assert "features.shell_tool=false" in sys.argv
+assert "features.code_mode_host=false" in sys.argv
 assert "mcp_servers={}" in sys.argv
 trace = Path(os.environ["DHAI_TEST_CODEX_TRACE"])
 
@@ -91,6 +92,10 @@ for line in sys.stdin:
         continue
     if mode == "rerouted":
         notify("model/rerouted", **event, fromModel=model, toModel="gpt-5.6-luna")
+    if mode == "tool-once" and len(trace.read_text(encoding="utf-8").splitlines()) == 1:
+        notify("item/started", **event, item={"type": "dynamicToolCall"})
+    if (mode == "tool-always" and "kůň" in text) or (mode == "tool-batch" and "results" in schema):
+        notify("item/completed", **event, item={"type": "commandExecution"})
     def prediction(node, fields):
         prediction = {"label": "noun", "confidence": 0.9, "node_echo": node, "span_source": "node"}
         if "explanation" in fields:
@@ -197,6 +202,10 @@ class CodexBenchmarkTests(unittest.TestCase):
         path, = (self.root / "data" / "metrics").glob("predictions__metrics.json")
         return json.loads(path.read_text(encoding="utf-8"))
 
+    def prompt_log(self):
+        path = self.root / "data" / "logs" / "predictions.log"
+        return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+
     def test_batch_uses_structured_output_and_retains_usage(self):
         result = self.run_fresh("--prompt-batch-size", "2")
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -234,6 +243,41 @@ class CodexBenchmarkTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual([row["ID"] for row in self.rows()], ["1", "2"])
         self.assertEqual(len(self.trace.read_text(encoding="utf-8").splitlines()), 3)
+
+    def test_tool_activity_retries_the_affected_example(self):
+        result = self.run_fresh("--max_retries", "2", "--retry_delay", "0", DHAI_TEST_CODEX_MODE="tool-once")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual([row["prediction"] for row in self.rows()], ["noun", "noun"])
+        first, second = [record["attempts"] for record in self.prompt_log() if record["record_type"] == "example_result"]
+        self.assertEqual([attempt["status"] for attempt in first], ["error", "success"])
+        self.assertEqual(first[0]["error_category"], "codex_tool_activity")
+        self.assertIn("dynamicToolCall", first[0]["error"])
+        self.assertEqual([attempt["status"] for attempt in second], ["success"])
+
+    def test_exhausted_tool_activity_leaves_one_unclassified_row(self):
+        result = self.run_fresh(
+            "--threads", "2", "--max_retries", "2", "--retry_delay", "0",
+            DHAI_TEST_CODEX_MODE="tool-always",
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        first, second = self.rows()
+        self.assertEqual((first["ID"], first["prediction"], first["confidence"]), ("1", "unclassified", ""))
+        self.assertEqual(first["validatorStatus"], "codex_tool_activity")
+        self.assertEqual((second["ID"], second["prediction"]), ("2", "noun"))
+        self.assertIsNone(self.metrics()["stop_reason"])
+        first_log = next(record for record in self.prompt_log() if record.get("example_id") == "1")
+        self.assertEqual([attempt["error_category"] for attempt in first_log["attempts"]], ["codex_tool_activity"] * 2)
+
+    def test_exhausted_batch_tool_activity_falls_back_to_individual_rows(self):
+        result = self.run_fresh(
+            "--prompt-batch-size", "2", "--max_retries", "2", "--retry_delay", "0",
+            DHAI_TEST_CODEX_MODE="tool-batch",
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual([row["prediction"] for row in self.rows()], ["noun", "noun"])
+        batch, = [record for record in self.prompt_log() if record["record_type"] == "batch_result"]
+        self.assertEqual([attempt["error_category"] for attempt in batch["attempts"]], ["codex_tool_activity"] * 2)
+        self.assertEqual(set(batch["individual_fallbacks"]), {"1", "2"})
 
     def test_api_login_and_active_sampling_controls_are_rejected(self):
         result = self.run_fresh(DHAI_TEST_CODEX_API_LOGIN="1")

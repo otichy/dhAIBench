@@ -211,6 +211,12 @@
         height: 1rem;
         margin: 0;
       }
+      .inline.with-hint {
+        margin-bottom: 0;
+      }
+      .checkbox-hint {
+        margin: 0 0 0.95rem 1.5rem;
+      }
       .label-heading {
         display: flex;
         align-items: center;
@@ -533,7 +539,10 @@
             <legend><span data-current-mode-label>Run</span> Setup</legend>
             <p class="mode-note" data-mode-visible="run">Standard benchmark run with provider, model, prompt, execution, and evaluation controls.</p>
             <p class="mode-note" data-mode-visible="validator">Run &amp; Validate uses the normal benchmark flow, but keeps validator controls in the main path.</p>
-            <p class="mode-note" data-mode-visible="resume">Resume is triggered explicitly with <code>--resume</code>. The command recovers the previous run configuration from the output&apos;s prompt log and metrics artifacts when available; use <code>--unclassified</code> only when you want to re-prompt rows already labeled <code>unclassified</code>.</p>
+            <p class="mode-note" data-mode-visible="resume">
+              The first pass processes any input rows missing from the output CSV.
+              The command recovers the previous run configuration from the output&apos;s prompt log and metrics artifacts when available.
+            </p>
             <p class="mode-note" data-mode-visible="metrics">Metrics only recomputes artifacts from existing output CSV files and does not emit <code>--model</code>.</p>
             <div class="dataset-grid">
               <section class="dataset-input" data-mode-visible="run validator metrics">
@@ -559,14 +568,22 @@
                 <div data-mode-visible="resume">
                   <label class="inline">
                     <input type="checkbox" id="reprompt_unclassified" name="reprompt_unclassified" />
-                    <span>Resume mode: re-prompt only <code>unclassified</code> rows</span>
+                    <span>Also retry saved <code>unclassified</code> predictions on the first pass</span>
                   </label>
                 </div>
                 <div data-mode-visible="run resume">
-                  <label class="inline">
-                    <input type="checkbox" id="repeat_unclassified" name="repeat_unclassified" />
-                    <span>Auto-repeat remaining <code>unclassified</code> rows until resolved or stable</span>
+                  <label class="inline with-hint">
+                    <input type="checkbox" id="repeat_unclassified" name="repeat_unclassified"
+                      aria-describedby="repeat-unclassified-hint" />
+                    <span>Automatically retry remaining <code>unclassified</code> predictions after each pass</span>
                   </label>
+                  <div class="hint checkbox-hint" id="repeat-unclassified-hint">
+                    Stops when none remain, the same rows are still <code>unclassified</code> after two consecutive passes,
+                    or all remaining rows have <code>unclassified</code> as their ground-truth label.
+                    <div data-mode-visible="resume">
+                      If this box is unchecked, Resume uses the saved auto-repeat setting when available.
+                    </div>
+                  </div>
                 </div>
                 <div data-mode-visible="run validator resume">
                   <label class="inline">

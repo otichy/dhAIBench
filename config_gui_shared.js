@@ -316,9 +316,9 @@
     output_path:
       "Optional output CSV file path, or output directory when running multiple inputs. Resume mode requires an existing output CSV here.",
     reprompt_unclassified:
-      "When checked, emits --unclassified so --resume re-prompts only rows currently labeled unclassified.",
+      "Adds --unclassified so the first Resume pass retries saved unclassified predictions as well as processing input rows missing from the output CSV.",
     repeat_unclassified:
-      "When checked, emits --repeat_unclassified so the run keeps retrying remaining unclassified rows until they are resolved, stabilize across two passes, or all match truth='unclassified'.",
+      "Adds --repeat_unclassified to retry remaining unclassified predictions after each pass. Stops when none remain, the same row IDs remain unclassified after two consecutive passes, or all remaining rows have unclassified as their ground-truth label.",
     api_key_var: "Environment variable that stores the API key or access token used for this run.",
     api_base_var: "Environment variable containing the provider base URL.",
     calibration: "Generate a calibration plot from model confidence scores.",

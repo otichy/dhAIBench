@@ -62,6 +62,7 @@ from codex_provider import (
     CodexInstallation,
     CodexRunStopped,
     CodexSetupError,
+    CodexToolActivityError,
     fetch_codex_model_catalog,
     is_codex_model_id,
     prepare_codex,
@@ -9989,7 +9990,9 @@ def classify_example(
             if "status" not in log_entry:
                 log_entry["status"] = "error"
             log_entry["error_type"] = exc.__class__.__name__
-            if permanent_billing_error:
+            if isinstance(exc, CodexToolActivityError):
+                log_entry["error_category"] = "codex_tool_activity"
+            elif permanent_billing_error:
                 log_entry["error_category"] = "provider_billing"
             elif resource_exhausted_error:
                 log_entry["error_category"] = "resource_exhausted"
@@ -10202,11 +10205,18 @@ def classify_example(
             shared_prefix_tokens_estimate=prompt_artifacts.shared_prefix_tokens_estimate,
             variable_prompt_tokens_estimate=prompt_artifacts.variable_payload_tokens_estimate,
         ), interaction_logs
-    if is_malformed_model_response_error(last_error):
+    codex_tool_activity = isinstance(last_error, CodexToolActivityError)
+    if codex_tool_activity or is_malformed_model_response_error(last_error):
         detail = str(last_error).strip() or last_error.__class__.__name__
+        problem = (
+            "No tool-free Codex response"
+            if codex_tool_activity
+            else "Provider returned malformed completion payload"
+        )
         logging.error(
-            "Provider returned malformed completion payload for example %s after %d attempt(s); "
-            "continuing with fallback label='unclassified' and blank confidence. Detail: %s",
+            "%s for example %s after %d attempt(s). "
+            "Continuing with fallback label='unclassified' and blank confidence. %s",
+            problem,
             example.example_id,
             max_retries,
             detail,
@@ -10223,7 +10233,9 @@ def classify_example(
             label_probability=None,
             node_echo=None,
             span_source=None,
-            validator_status="accepted_after_provider_response_error",
+            validator_status=(
+                "codex_tool_activity" if codex_tool_activity else "accepted_after_provider_response_error"
+            ),
             validator_reason=detail,
             shared_prefix_tokens_estimate=prompt_artifacts.shared_prefix_tokens_estimate,
             variable_prompt_tokens_estimate=prompt_artifacts.variable_payload_tokens_estimate,
@@ -10591,7 +10603,9 @@ def classify_examples_batch(
             permanent_billing_error = is_permanent_provider_billing_error(exc)
             resource_exhausted_error = is_retryable_resource_exhausted_error(exc)
             empty_response_error = is_empty_model_response_error(exc)
-            if permanent_billing_error:
+            if isinstance(exc, CodexToolActivityError):
+                log_entry["error_category"] = "codex_tool_activity"
+            elif permanent_billing_error:
                 log_entry["error_category"] = "provider_billing"
             elif resource_exhausted_error:
                 log_entry["error_category"] = "resource_exhausted"

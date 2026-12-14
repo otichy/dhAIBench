@@ -40,6 +40,8 @@ APP_SERVER_CONFIG = {
     "developer_instructions": '""',
     "features.shell_tool": "false",
     "features.shell_snapshot": "false",
+    # A model can select Code Mode independently of the shell tool setting.
+    "features.code_mode_host": "false",
     "features.apps": "false",
     "features.hooks": "false",
     "features.plugins": "false",
@@ -59,6 +61,10 @@ class CodexRunStopped(RuntimeError):
     def __init__(self, reason: str, message: str) -> None:
         super().__init__(message)
         self.reason = reason
+
+
+class CodexToolActivityError(RuntimeError):
+    """A turn with tool activity that can be retried in a fresh thread."""
 
 
 @dataclass(frozen=True)
@@ -421,7 +427,9 @@ def _read_turn(
                 "commandExecution", "fileChange", "mcpToolCall", "dynamicToolCall",
                 "webSearch", "collabAgentToolCall", "imageGeneration",
             }:
-                raise CodexRunStopped("codex_tool_activity", "Codex attempted to use a tool in a benchmark thread.")
+                raise CodexToolActivityError(
+                    f"Codex reported tool activity in a benchmark turn ({method}, {item_type})."
+                )
             if method == "item/completed" and item_type == "agentMessage" and item.get("phase") != "commentary":
                 final_text = item.get("text") or ""
         if method == "error" and not params.get("willRetry"):
