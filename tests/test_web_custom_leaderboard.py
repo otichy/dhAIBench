@@ -60,9 +60,9 @@ class CustomLeaderboardTests(unittest.TestCase):
         self.assertEqual(row["score"], 90)
         self.assertEqual(calculate([], weights={"A": 0, "B": 0})["tasks"], [])
 
-    def test_disabling_task_retains_its_weight(self):
-        value = run_js('api.normalizeSettings({weights: {A: {weight: 3, enabled: false}}})')
-        self.assertEqual(value["weights"]["A"], {"weight": 3, "enabled": False})
+    def test_saved_disabled_task_is_restored_with_zero_weight(self):
+        value = run_js('api.normalizeSettings({weights: {A: {weight: 3, enabled: false}, B: {weight: 2, enabled: true}}})')
+        self.assertEqual(value["weights"], {"A": {"weight": 0}, "B": {"weight": 2}})
 
     def test_extreme_weights_are_normalized_without_overflow(self):
         result = calculate([record("A", 90), record("B", 70)], weights={"A": 1e308, "B": 1e308})

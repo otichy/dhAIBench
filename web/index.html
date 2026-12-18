@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="./styles.css?v=20261209-model-list-scroll">
+  <link rel="stylesheet" href="./styles.css?v=20261215-picker-coverage">
 </head>
 <body>
   <div class="app-shell">
@@ -112,7 +112,17 @@
               <span id="taskPickerAction" class="filter-picker-action" aria-hidden="true">Show tasks</span>
             </button>
             <div id="taskPickerBody" class="filter-picker-body" hidden>
-              <button id="clearTaskSelection" class="filter-clear-btn" type="button" disabled>All Tasks</button>
+              <div class="filter-picker-tools">
+                <button id="clearTaskSelection" class="filter-clear-btn" type="button" disabled>All Tasks</button>
+                <button id="taskCoverageSortToggle" class="filter-sort-toggle" type="button" data-sort-key="coverageCount" aria-label="Sort tasks by model count" aria-pressed="false" aria-controls="taskChoices">
+                  <span>Models</span>
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h11M3 12h8M3 18h5M19 5v14m-3-3 3 3 3-3"></path></svg>
+                </button>
+                <button id="taskSortToggle" class="filter-sort-toggle" type="button" data-sort-key="runCount" aria-label="Sort tasks by run count" aria-pressed="false" aria-controls="taskChoices">
+                  <span>Runs</span>
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h11M3 12h8M3 18h5M19 5v14m-3-3 3 3 3-3"></path></svg>
+                </button>
+              </div>
               <div id="taskChoices" class="filter-choices" role="group" aria-label="Available tasks"></div>
               <p id="noTaskChoices" class="filter-empty" hidden>No tasks match your search.</p>
             </div>
@@ -148,7 +158,17 @@
             </div>
             <div id="activeModelFilters" class="chips active-model-filters" role="group" aria-label="Active model filters" hidden></div>
             <div id="modelPickerBody" class="filter-picker-body" hidden>
-              <button id="clearModelSelection" class="filter-clear-btn" type="button" disabled>All Models</button>
+              <div class="filter-picker-tools">
+                <button id="clearModelSelection" class="filter-clear-btn" type="button" disabled>All Models</button>
+                <button id="modelCoverageSortToggle" class="filter-sort-toggle" type="button" data-sort-key="coverageCount" aria-label="Sort models by task count" aria-pressed="false" aria-controls="modelChoices">
+                  <span>Tasks</span>
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h11M3 12h8M3 18h5M19 5v14m-3-3 3 3 3-3"></path></svg>
+                </button>
+                <button id="modelSortToggle" class="filter-sort-toggle" type="button" data-sort-key="runCount" aria-label="Sort models by run count" aria-pressed="false" aria-controls="modelChoices">
+                  <span>Runs</span>
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h11M3 12h8M3 18h5M19 5v14m-3-3 3 3 3-3"></path></svg>
+                </button>
+              </div>
               <div id="modelChoices" class="filter-choices" role="group" aria-label="Available models"></div>
               <p id="noModelChoices" class="filter-empty" hidden>No models match your search and filters.</p>
             </div>
@@ -259,25 +279,6 @@
             </div>
           </div>
         </div>
-      </section>
-
-      <section class="kpis">
-        <article class="kpi">
-          <h3>Total Runs</h3>
-          <p id="kpiRuns">-</p>
-        </article>
-        <article class="kpi">
-          <h3>Total Tasks</h3>
-          <p id="kpiTasks">-</p>
-        </article>
-        <article class="kpi">
-          <h3>Best Accuracy</h3>
-          <p id="kpiBestAccuracy">-</p>
-        </article>
-        <article class="kpi">
-          <h3>Total Requests</h3>
-          <p id="kpiRequests">-</p>
-        </article>
       </section>
 
       <section class="grid">
@@ -406,9 +407,9 @@
   <script src="./pricing.js?v=20261210-antigravity"></script>
   <script src="./model_metadata.js?v=20261209-model-filters"></script>
   <script src="./metrics_aggregation.js?v=20261103-temperature"></script>
-  <script src="./custom_leaderboard.js?v=20260910-3"></script>
-  <script src="./custom_leaderboard_view.js?v=20260910-3"></script>
+  <script src="./custom_leaderboard.js?v=20261215-custom-coverage"></script>
+  <script src="./custom_leaderboard_view.js?v=20261215-filter-counts"></script>
   <script src="./analytics.local.js"></script>
-  <script src="./app.js?v=20261210-antigravity"></script>
+  <script src="./app.js?v=20261215-picker-coverage"></script>
 </body>
 </html>

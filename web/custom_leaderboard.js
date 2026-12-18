@@ -9,7 +9,8 @@
     const weights = Object.create(null);
     Object.entries(source.weights || {}).forEach(([task, setting]) => {
       if (setting && finite(setting.weight) && setting.weight >= 0) {
-        weights[task] = { weight: setting.weight, enabled: setting.enabled !== false };
+        // Saved views used to exclude tasks with a separate checkbox.
+        weights[task] = { weight: setting.enabled === false ? 0 : setting.weight };
       }
     });
     return { metric: source.metric === "macro_f1" ? "macro_f1" : "accuracy", weights,
@@ -17,7 +18,7 @@
   }
 
   function taskSetting(settings, task) {
-    return settings.weights[task] || { weight: 1, enabled: true };
+    return settings.weights[task] || { weight: 1 };
   }
 
   function modelIdentity(run) {
@@ -42,7 +43,7 @@
   function calculate(records, taskNames, rawSettings) {
     const settings = normalizeSettings(rawSettings);
     const tasks = [...new Set(taskNames)].map((task) => ({ task, ...taskSetting(settings, task) }))
-      .filter((item) => item.enabled && item.weight > 0);
+      .filter((item) => item.weight > 0);
     const maxWeight = Math.max(0, ...tasks.map((task) => task.weight));
     const scaledTotal = tasks.reduce((sum, task) => sum + task.weight / maxWeight, 0);
     tasks.forEach((task) => { task.share = (task.weight / maxWeight) / scaledTotal; });

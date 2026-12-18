@@ -53,6 +53,8 @@ const state = {
   modelFilters: { producers: [], providers: [], openWeightsOnly: false },
   selectedTags: [],
   filterSearchQuery: "",
+  taskPickerSort: "name",
+  modelPickerSort: "name",
   timeRanges: [{ from: "", to: "" }],
   selectedRunPath: null,
   sortBy: "accuracy",
@@ -122,12 +124,14 @@ const els = {
   taskPickerCount: document.querySelector("#taskPickerCount"),
   taskPickerBody: document.querySelector("#taskPickerBody"),
   taskChoices: document.querySelector("#taskChoices"),
+  taskSortToggles: document.querySelectorAll("#taskPickerBody .filter-sort-toggle"),
   noTaskChoices: document.querySelector("#noTaskChoices"),
   clearTaskSelection: document.querySelector("#clearTaskSelection"),
   modelPickerToggle: document.querySelector("#modelPickerToggle"),
   modelPickerCount: document.querySelector("#modelPickerCount"),
   modelPickerBody: document.querySelector("#modelPickerBody"),
   modelChoices: document.querySelector("#modelChoices"),
+  modelSortToggles: document.querySelectorAll("#modelPickerBody .filter-sort-toggle"),
   noModelChoices: document.querySelector("#noModelChoices"),
   clearModelSelection: document.querySelector("#clearModelSelection"),
   modelFiltersToggle: document.querySelector("#modelFiltersToggle"),
@@ -161,10 +165,6 @@ const els = {
   shareUrlBtn: document.querySelector("#shareUrlBtn"),
   sourceStatus: document.querySelector("#sourceStatus"),
   sourceWarnings: document.querySelector("#sourceWarnings"),
-  kpiRuns: document.querySelector("#kpiRuns"),
-  kpiTasks: document.querySelector("#kpiTasks"),
-  kpiBestAccuracy: document.querySelector("#kpiBestAccuracy"),
-  kpiRequests: document.querySelector("#kpiRequests"),
   leaderboardTabs: document.querySelector("#leaderboardTabs"),
   leaderboardGroupSwitch: document.querySelector("#leaderboardGroupSwitch"),
   leaderboardChartToggle: document.querySelector("#leaderboardChartToggle"),
@@ -1928,6 +1928,8 @@ function persistUiState() {
     modelFilters: state.modelFilters,
     selectedTags: state.selectedTags,
     filterSearchQuery: state.filterSearchQuery,
+    taskPickerSort: state.taskPickerSort,
+    modelPickerSort: state.modelPickerSort,
     timeRanges: normalizeTimeRanges(state.timeRanges),
     desktopSidebarCollapsed: state.desktopSidebarCollapsed,
     sortBy: state.sortBy,
@@ -1987,6 +1989,8 @@ function restoreUiState() {
       if (typeof payload.filterSearchQuery === "string") {
         state.filterSearchQuery = asTrimmedString(payload.filterSearchQuery);
       }
+      state.taskPickerSort = normalizePickerSort(payload.taskPickerSort, payload.sortTasksByRunCount);
+      state.modelPickerSort = normalizePickerSort(payload.modelPickerSort, payload.sortModelsByRunCount);
       if (Array.isArray(payload.timeRanges)) {
         state.timeRanges = normalizeTimeRanges(payload.timeRanges);
       }
@@ -3031,11 +3035,11 @@ function setFilterChoiceAvailability(input, available, title = "") {
   row.title = available ? title : "No runs match this choice with the current filters.";
 }
 
-function renderFilterChoices(container, choices, selectedValues) {
+function renderFilterChoices(container, choices, selectedValues, coverageUnit) {
   const selected = new Set(selectedValues);
   const previous = [...container.children];
   const existing = new Map(previous.map((row) => [row.firstElementChild.value, row]));
-  const rows = choices.map(({ value, label = value, details = "", title = "", available = true }) => {
+  const rows = choices.map(({ value, label = value, details = "", title = "", runCount, coverageCount, available = runCount !== 0 }) => {
     let row = existing.get(value);
     if (!row) {
       row = document.createElement("label");
@@ -3048,13 +3052,31 @@ function renderFilterChoices(container, choices, selectedValues) {
       detail.className = "filter-choice-details";
       copy.append(document.createElement("span"), detail);
       row.append(box, copy);
+      if (runCount !== undefined) {
+        const coverage = document.createElement("span");
+        coverage.className = "filter-choice-coverage-count";
+        coverage.setAttribute("aria-hidden", "true");
+        const runs = document.createElement("span");
+        runs.className = "filter-choice-run-count";
+        runs.setAttribute("aria-hidden", "true");
+        row.append(coverage, runs);
+      }
     }
-    const [box, copy] = row.children;
+    const [box, copy, coverage, runs] = row.children;
     box.checked = selected.has(value);
     setFilterChoiceAvailability(box, available, title);
     copy.firstElementChild.textContent = label;
     copy.lastElementChild.textContent = details;
     copy.lastElementChild.hidden = !details;
+    if (runs) {
+      const formattedCoverage = formatNum(coverageCount, 0);
+      const formattedRuns = formatNum(runCount, 0);
+      const coveredLabel = coverageCount === 1 ? coverageUnit : `${coverageUnit}s`;
+      const runsLabel = runCount === 1 ? "run" : "runs";
+      coverage.textContent = formattedCoverage;
+      runs.textContent = formattedRuns;
+      box.setAttribute("aria-description", `${formattedCoverage} ${coveredLabel}, ${formattedRuns} ${runsLabel}`);
+    }
     return row;
   });
   if (rows.length !== previous.length || rows.some((row, index) => row !== previous[index])) {
@@ -3063,6 +3085,33 @@ function renderFilterChoices(container, choices, selectedValues) {
     if (focused && container.contains(focused)) {
       focused.focus({ preventScroll: true });
     }
+  }
+}
+
+function normalizePickerSort(sortKey, previouslySortedByRunCount) {
+  if (["name", "runCount", "coverageCount"].includes(sortKey)) {
+    return sortKey;
+  }
+  return previouslySortedByRunCount === true ? "runCount" : "name";
+}
+
+function setupFilterChoiceSort(toggles, stateKey, renderChoices) {
+  const updateToggles = () => {
+    for (const toggle of toggles) {
+      const active = toggle.dataset.sortKey === state[stateKey];
+      toggle.setAttribute("aria-pressed", String(active));
+      toggle.title = active ? "Sort alphabetically (A–Z)" : `${toggle.getAttribute("aria-label")} (most first)`;
+    }
+  };
+  updateToggles();
+  for (const toggle of toggles) {
+    toggle.addEventListener("click", () => {
+      const sortKey = toggle.dataset.sortKey;
+      state[stateKey] = state[stateKey] === sortKey ? "name" : sortKey;
+      updateToggles();
+      persistUiState();
+      renderChoices();
+    });
   }
 }
 
@@ -3233,6 +3282,8 @@ function renderTimeRangeControls() {
 function setupFilters() {
   setupFilterChecklist(els.taskChoices, els.clearTaskSelection, () => state.selectedTasks, setSelectedTasks);
   setupFilterChecklist(els.modelChoices, els.clearModelSelection, () => state.selectedModels, setSelectedModels);
+  setupFilterChoiceSort(els.taskSortToggles, "taskPickerSort", renderTaskControls);
+  setupFilterChoiceSort(els.modelSortToggles, "modelPickerSort", renderModelControls);
   els.taskPickerToggle.addEventListener("click", () => setTaskPickerExpanded(els.taskPickerBody.hidden));
   els.modelPickerToggle.addEventListener("click", () => setModelPickerExpanded(els.modelPickerBody.hidden));
   for (const { toggle, panel } of sidebarFilterPanels) {
@@ -3713,6 +3764,18 @@ function getAvailableFilterRuns(options) {
   return getMatchingRuns({ ...options, includeTemperatureOverrides: true });
 }
 
+function getFilterRunCounts(key, coverageKey, options) {
+  const counts = new Map();
+  for (const run of getAvailableFilterRuns(options)) {
+    const value = run[key];
+    if (!counts.has(value)) counts.set(value, { runCount: 0, coveredValues: new Set() });
+    const count = counts.get(value);
+    count.runCount += 1;
+    count.coveredValues.add(run[coverageKey]);
+  }
+  return counts;
+}
+
 function formatNum(value, digits = 2) {
   if (value === null || value === undefined || Number.isNaN(value)) return "N/A";
   return Number(value).toLocaleString(undefined, {
@@ -3903,13 +3966,20 @@ async function runWithLoadingNotice(message, loader) {
   }
 }
 
+function sortFilterChoices(choices, sortKey) {
+  return choices.sort((a, b) => {
+    const countOrder = sortKey === "name" ? 0 : b[sortKey] - a[sortKey];
+    return countOrder || a.value.localeCompare(b.value);
+  });
+}
+
 function renderTaskControls() {
   state.selectedTasks = uniqueNonEmptyStrings(state.selectedTasks.map(normalizeDashboardTaskName));
   const allowedTasks = state.leaderboardTab === "custom"
     ? uniqueNonEmptyStrings([...state.tasks, ...state.selectedTasks]) : state.tasks;
   state.selectedTasks = sanitizeSelections(state.selectedTasks, allowedTasks);
   const matches = getFilterSearchMatches(allowedTasks);
-  const available = new Set(getAvailableFilterRuns({ ignoreTasks: true }).map((run) => run.task));
+  const runCounts = getFilterRunCounts("task", "model", { ignoreTasks: true });
   const selected = new Set(state.selectedTasks);
   const visibleTasks = allowedTasks.filter((task) => matches.has(task) || selected.has(task));
   const descriptions = new Map();
@@ -3919,12 +3989,17 @@ function renderTaskControls() {
       descriptions.set(run.task, description);
     }
   });
-  renderFilterChoices(els.taskChoices, visibleTasks.map((task) => ({
-    value: task,
-    title: descriptions.get(task),
-    available: available.has(task),
-  })), state.selectedTasks);
-  const availableCount = [...matches].filter((task) => available.has(task)).length;
+  const choices = visibleTasks.map((task) => {
+    const counts = runCounts.get(task);
+    return {
+      value: task,
+      title: descriptions.get(task),
+      runCount: counts?.runCount ?? 0,
+      coverageCount: counts?.coveredValues.size ?? 0,
+    };
+  });
+  renderFilterChoices(els.taskChoices, sortFilterChoices(choices, state.taskPickerSort), state.selectedTasks, "model");
+  const availableCount = [...matches].filter((task) => runCounts.has(task)).length;
   renderPickerSummary(els.taskPickerCount, availableCount, allowedTasks.length, selected.size);
   els.clearTaskSelection.disabled = selected.size === 0;
   els.noTaskChoices.hidden = visibleTasks.length > 0;
@@ -3934,15 +4009,20 @@ function renderTaskControls() {
 function renderModelControls() {
   state.selectedModels = sanitizeSelections(state.selectedModels, state.models);
   const selected = new Set(state.selectedModels);
-  const available = new Set(getAvailableFilterRuns({ ignoreModels: true }).map((run) => run.model));
+  const runCounts = getFilterRunCounts("model", "task", { ignoreModels: true });
   const matches = getFilterSearchMatches(state.models, (model) => `${model} ${state.modelProducers.get(model) || ""}`);
   const visibleModels = state.models.filter((model) => matches.has(model) || selected.has(model));
-  renderFilterChoices(els.modelChoices, visibleModels.map((model) => ({
-    value: model,
-    details: state.modelProducers.get(model) || "Unknown producer",
-    available: available.has(model),
-  })), state.selectedModels);
-  const availableCount = [...matches].filter((model) => available.has(model)).length;
+  const choices = visibleModels.map((model) => {
+    const counts = runCounts.get(model);
+    return {
+      value: model,
+      details: state.modelProducers.get(model) || "Unknown producer",
+      runCount: counts?.runCount ?? 0,
+      coverageCount: counts?.coveredValues.size ?? 0,
+    };
+  });
+  renderFilterChoices(els.modelChoices, sortFilterChoices(choices, state.modelPickerSort), state.selectedModels, "task");
+  const availableCount = [...matches].filter((model) => runCounts.has(model)).length;
   renderPickerSummary(els.modelPickerCount, availableCount, state.models.length, selected.size);
   els.clearModelSelection.disabled = selected.size === 0;
   els.noModelChoices.hidden = visibleModels.length > 0;
@@ -4041,21 +4121,7 @@ function renderTagControls() {
   });
 }
 
-function renderKpis(runs) {
-  const uniqueTasks = new Set(runs.map((run) => run.task)).size;
-  const bestAccuracy = runs.reduce(
-    (max, run) => (run.accuracy !== null ? Math.max(max, run.accuracy) : max),
-    -Infinity
-  );
-  const totalRequests = runs.reduce((sum, run) => sum + (run.requestsTotal || 0), 0);
-
-  els.kpiRuns.textContent = formatNum(runs.length, 0);
-  els.kpiTasks.textContent = formatNum(uniqueTasks, 0);
-  els.kpiBestAccuracy.textContent = Number.isFinite(bestAccuracy)
-    ? `${formatNum(bestAccuracy, 2)}%`
-    : "N/A";
-  els.kpiRequests.textContent = formatNum(totalRequests, 0);
-
+function renderComparisonSummary(runs) {
   const selectedTaskCount = state.selectedTasks.length;
   els.heroTitle.textContent = selectedTaskCount === 0 ? "All Tasks" : `${selectedTaskCount} Task(s) Selected`;
   const usingModelFacets = hasModelFilters();
@@ -9285,7 +9351,7 @@ function render() {
   renderRunFilterControls(inspectableRuns.length);
   updateMobileFilterSummary();
   updateResetFiltersButton();
-  renderKpis(state.filtered);
+  renderComparisonSummary(state.filtered);
   renderLeaderboard(state.filtered);
   renderTokenSignals(state.filtered);
   renderTable(inspectableRuns);

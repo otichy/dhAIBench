@@ -16,7 +16,6 @@ The dashboard loads metrics files and derives a run catalogue with:
 The main screen includes:
 
 - a filter sidebar for task, model, producer, API provider, open weights, tags, time range, and missing accuracy
-- KPI cards for total runs, total tasks, best accuracy, and total requests
 - a leaderboard area with multiple views
 - an agreement area for repeated-run and cross-model alpha
 - a prompt token profile panel
@@ -85,14 +84,14 @@ Warnings are also summarized below the status line so you can spot malformed or 
 
 ## Navigating The Dashboard
 
-The dashboard is built around a simple loop: narrow the run set in the sidebar, inspect the summary cards, compare runs in the leaderboard, and open individual runs for deeper details.
+Narrow the run set in the sidebar, compare runs in the leaderboard, and open individual runs for deeper details.
 
 By default, general comparisons exclude all runs with an explicitly configured temperature,
 including 0 and 1. Detection checks run configuration, control telemetry, legacy
 top-level temperature fields and temperature tags. Unset temperatures use provider
 defaults; missing historical values remain unknown. This applies to leaderboard
-charts/tables, custom rankings and shared-task selection, radar, price/time
-scatterplots, agreement views, token charts and comparison KPIs. Precomputed
+charts and tables, custom rankings and coverage matching, radar, price/time
+scatterplots, agreement views, token charts and the comparison run count. Precomputed
 agreement values are shown only when all contributing runs are loaded and eligible
 for the current temperature selection.
 
@@ -109,7 +108,8 @@ all contributing runs to be loaded.
 
 The left sidebar controls the active subset of runs:
 
-- `Tasks` and `Models`: expandable checklists that show available and selected counts
+- Each task shows its run count and the number of distinct models with runs on that task. Each model shows its run count and the number of distinct tasks it ran on. Both counts reflect the other active filters.
+- Click a count column to sort highest first, with alphabetical order for ties. Click the active column again to return to A–Z.
 - The Models filter icon opens producer, API provider, and open-weights options. Active choices appear as removable chips.
 - The Runs filter icon opens the date ranges and `Hide runs without accuracy` option.
 - `Tags`: clickable chips derived from semicolon-delimited run tags
@@ -133,17 +133,6 @@ restore fully when the recipient loads the same published server metrics. For
 locally selected folders or files, the recipient must load the same local metrics
 source first because browsers cannot reopen local files from a URL.
 
-## KPIs
-
-The KPI strip gives a fast summary of the current filtered view:
-
-- `Total Runs`
-- `Total Tasks`
-- `Best Accuracy`
-- `Total Requests`
-
-These values update immediately when filters change.
-
 ## Leaderboard
 
 The leaderboard is the main analysis area. `Main Metric` changes the ranking basis for the views below:
@@ -165,20 +154,24 @@ Available tabs:
 
 ### Custom Leaderboard Tab
 
-Choose tasks from within the sidebar task filter using the tab's checkboxes, then
-enter relative weights (for example, 3 and 1 become 75% and 25%). Deselected tasks
-retain their weights. `Clear` disables all tasks; `Equal weights` sets weights to
-1 without changing the checkboxes. The tab has its own Accuracy/Macro F1 selector.
-Model, tag and time filters restrict eligible runs, but cannot silently remove a
-required task from the calculation.
+Choose tasks and models in the sidebar. Enter relative task weights in the tab.
+Weights of 3 and 1 give tasks shares of 75% and 25%, respectively. A zero weight
+excludes a task from scoring. Tasks retain their weights when filtered out, and
+`Equal weights` sets each displayed weight to 1. The tab has its own Accuracy and
+Macro F1 selector.
 
-`Select shared tasks` finds tasks for which every currently filtered model has an
-eligible result for the selected scoring metric. It honors model, tag, date and
-missing-accuracy filters while ignoring the current task filter, so it can broaden
-an existing task selection. It updates both the task-weight checkboxes and the
-sidebar task filter, preserves positive weights, and changes a selected zero weight
-to 1. The button is disabled when the filtered models have no eligible task in
-common; its tooltip reports the number of shared tasks and models.
+Open `Match coverage` next to `Equal weights` to find eligible results for the
+current scoring metric. The control is highlighted when either action has matches.
+Each action shows its match count and updates its corresponding sidebar filter.
+
+- `Tasks ran on selected models` selects tasks with a score for every filtered
+  model. It searches across all tasks and sets any matched zero weight to 1.
+- `Models benchmarked on selected tasks` selects models with a score for every
+  selected task. It searches across the model list under the active producer, API
+  provider, and open-weights filters. With the task filter cleared, it requires
+  coverage of all displayed tasks.
+
+Both actions honor the tag, date, and missing-accuracy filters.
 
 Scores are averaged within each model and task first, then combined
 as `sum(weight * task_score) / sum(weight)`. Repeat counts and dataset sizes do not
@@ -191,7 +184,7 @@ native API rates, with OpenRouter and Requesty as fallbacks for the same
 model. It uses saved token totals and prices reported cache writes at the rate
 in the selected rate card.
 
-Only models with a score on every enabled, positively weighted task
+Only models with a score on every positively weighted task in the sidebar selection
 receive a rank. Incomplete models appear below them with task-count and
 weighted coverage. Expand a model row to inspect task scores, contributions,
 evaluated sample counts and individual runs. Known stopped/partial runs are

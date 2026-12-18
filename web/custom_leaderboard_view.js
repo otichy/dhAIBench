@@ -10,7 +10,7 @@ function renderCustomLeaderboard(container, runs) {
   let addedTask = false;
   taskNames.forEach((task) => {
     if (!Object.hasOwn(settings.weights, task)) {
-      settings.weights[task] = { weight: 1, enabled: true };
+      settings.weights[task] = { weight: 1 };
       addedTask = true;
     }
   });
@@ -43,10 +43,8 @@ function renderCustomLeaderboard(container, runs) {
       path: run.filePath, run };
   };
   container.classList.add("custom-leaderboard");
-  container.append(element("h3", "Rank models using your task priorities"));
-  container.append(element("p", "Select tasks and assign relative weights. Sidebar filters apply to this comparison.", "muted"));
   const controls = element("div", null, "custom-controls");
-  const metricLabel = element("label", "Scoring metric ", "field");
+  const metricLabel = element("label", null, "field");
   const metricSelect = element("select");
   metricSelect.id = "customMetric";
   [["accuracy", "Accuracy"], ["macro_f1", "Macro F1"]].forEach(([value, label]) => {
@@ -55,98 +53,114 @@ function renderCustomLeaderboard(container, runs) {
     metricSelect.append(option);
   });
   metricSelect.value = settings.metric;
-  metricLabel.append(metricSelect);
+  metricLabel.append(element("span", "Metric"), metricSelect);
   controls.append(metricLabel);
-  const setAll = (enabled, equal = false) => {
-    taskNames.forEach((task) => {
-      const current = api.taskSetting(settings, task);
-      settings.weights[task] = { weight: equal ? 1 : current.weight, enabled: enabled ?? current.enabled };
-    });
-    persistUiState();
-    renderLeaderboard(state.filtered);
-  };
-  const comparisonRuns = getFilteredRuns({ ignoreTasks: true });
-  const comparisonRecords = comparisonRuns.map(toRecord);
-  const filteredModels = state.selectedModels.length
-    ? [...state.selectedModels]
-    : uniqueNonEmptyStrings(comparisonRuns.map((run) => run.model));
-  const allTaskSettings = {
-    metric: settings.metric,
-    weights: Object.fromEntries(state.tasks.map((task) => [task, { weight: 1, enabled: true }])),
-  };
-  const availability = api.calculate(comparisonRecords, state.tasks, allTaskSettings);
-  const sharedTasks = api.findSharedTasks(availability.rows, state.tasks, filteredModels);
-  const selectShared = button("Select shared tasks", () => {
-    state.tasks.forEach((task) => {
-      const current = api.taskSetting(settings, task);
-      settings.weights[task] = {
-        weight: sharedTasks.includes(task) && current.weight <= 0 ? 1 : current.weight,
-        enabled: sharedTasks.includes(task),
-      };
-    });
-    // Reflect the result in the sidebar and remove any previous task restriction.
-    state.selectedTasks = [...sharedTasks];
-    persistUiState();
-    render();
-  });
-  selectShared.disabled = sharedTasks.length === 0;
-  const modelCount = filteredModels.length;
-  selectShared.title = sharedTasks.length
-    ? `Select ${sharedTasks.length} task${sharedTasks.length === 1 ? "" : "s"} shared by ${modelCount} filtered model${modelCount === 1 ? "" : "s"}.`
-    : modelCount
-      ? `No eligible ${METRIC_LABELS[settings.metric].toLowerCase()} tasks are shared by all ${modelCount} filtered models.`
-      : "No models remain in the current model, tag, and date filters.";
-  selectShared.setAttribute("aria-label", `${selectShared.textContent}. ${selectShared.title}`);
-  controls.append(button("Select all", () => setAll(true)), selectShared, button("Clear", () => setAll(false)), button("Equal weights", () => setAll(null, true)));
   container.append(controls);
+
+  const coverage = element("div", null, "custom-coverage");
+  const coverageActions = element("div", null, "custom-coverage-actions");
+  coverageActions.id = "customCoverageActions";
+  const setCoverageExpanded = (expanded) => {
+    coverageActions.hidden = !expanded;
+    coverageToggle.setAttribute("aria-expanded", String(expanded));
+  };
+  const coverageToggle = button("Match coverage", () => setCoverageExpanded(coverageActions.hidden));
+  coverageToggle.classList.add("custom-coverage-toggle");
+  coverageToggle.id = "customCoverage";
+  coverageToggle.setAttribute("aria-controls", coverageActions.id);
+  setCoverageExpanded(false);
+  const coverageAction = (label, matches, title, apply) => {
+    const option = button(null, () => {
+      apply(matches);
+      document.getElementById("customCoverage")?.focus({ preventScroll: true });
+    });
+    option.append(element("span", label), element("small", `${matches.length} ${matches.length === 1 ? "match" : "matches"}`));
+    option.disabled = matches.length === 0;
+    option.title = title;
+    return option;
+  };
+  const coverageSettings = { metric: settings.metric };
+  const taskCandidates = getMatchingRuns({ ignoreTasks: true });
+  const filteredModels = state.selectedModels.length
+    ? state.selectedModels
+    : uniqueNonEmptyStrings(taskCandidates.map((run) => run.model));
+  const taskCoverage = api.calculate(taskCandidates.map(toRecord), state.tasks, coverageSettings);
+  const sharedTasks = api.findSharedTasks(taskCoverage.rows, state.tasks, filteredModels);
+  const modelCandidates = getMatchingRuns({ ignoreModels: true });
+  const modelCoverage = api.calculate(modelCandidates.map(toRecord), taskNames, coverageSettings);
+  const matchingModels = modelCoverage.rows.filter((row) => row.complete).map((row) => row.key);
+  coverageToggle.disabled = sharedTasks.length === 0 && matchingModels.length === 0;
+  if (coverageToggle.disabled) coverageToggle.title = "No complete coverage for the current selection.";
+  const metric = METRIC_LABELS[settings.metric];
+  coverageActions.append(
+    coverageAction("Tasks ran on selected models", sharedTasks, `Select tasks with an eligible ${metric} score for every filtered model.`, (tasks) => {
+      tasks.forEach((task) => {
+        if (api.taskSetting(settings, task).weight === 0) settings.weights[task] = { weight: 1 };
+      });
+      setSelectedTasks(tasks);
+    }),
+    coverageAction("Models benchmarked on selected tasks", matchingModels, `Select models with an eligible ${metric} score for every selected task.`, setSelectedModels)
+  );
+  coverage.append(coverageToggle, coverageActions);
+  coverage.addEventListener("focusout", (event) => {
+    if (!coverage.contains(event.relatedTarget)) setCoverageExpanded(false);
+  });
+  coverage.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && !coverageActions.hidden) {
+      event.stopPropagation();
+      setCoverageExpanded(false);
+      coverageToggle.focus({ preventScroll: true });
+    }
+  });
 
   const records = runs.map(toRecord);
   const weights = element("div", null, "custom-weights");
   weights.setAttribute("role", "group");
-  weights.setAttribute("aria-label", "Task weights");
-  const shares = new Map();
-  const fields = [];
+  weights.setAttribute("aria-labelledby", "customWeightsHeading");
+  const weightsHeading = element("h3", "Task weights");
+  weightsHeading.id = "customWeightsHeading";
+  const fields = new Map();
+  const resetWeights = button("Equal weights", () => {
+    fields.forEach(({ input }, task) => {
+      settings.weights[task] = { weight: 1 };
+      input.value = 1;
+      input.removeAttribute("aria-invalid");
+    });
+    persistUiState();
+    refresh();
+  });
+  resetWeights.disabled = taskNames.length === 0;
+  const weightsHeader = element("div", null, "custom-weights-header");
+  const weightActions = element("div", null, "custom-weights-actions");
+  weightActions.append(coverage, resetWeights);
+  weightsHeader.append(weightsHeading, weightActions);
   taskNames.forEach((task, index) => {
-    const setting = api.taskSetting(settings, task);
     const row = element("div", null, "custom-weight-row");
-    const label = element("label", null, "custom-task-label");
-    const checkbox = element("input");
-    checkbox.type = "checkbox";
-    checkbox.checked = setting.enabled;
-    checkbox.id = `customTask${index}`;
-    label.append(checkbox, element("span", task));
+    const label = element("label", task, "custom-task-label");
     const input = element("input");
     input.type = "number";
     input.min = "0";
     input.step = "any";
-    input.value = setting.weight;
-    input.disabled = !setting.enabled;
+    input.value = api.taskSetting(settings, task).weight;
     input.setAttribute("aria-label", `Weight for ${task}`);
     input.id = `customWeight${index}`;
-    fields.push(input);
+    label.htmlFor = input.id;
     const share = element("span", "0%", "custom-task-share");
-    shares.set(task, share);
+    fields.set(task, { input, share });
     row.append(label, input, share);
     weights.append(row);
-    checkbox.addEventListener("change", () => {
-      settings.weights[task] = { ...api.taskSetting(settings, task), enabled: checkbox.checked };
-      input.disabled = !checkbox.checked;
-      if (checkbox.checked) input.value = settings.weights[task].weight;
-      refresh();
-      persistUiState();
-    });
     input.addEventListener("input", () => {
       const weight = input.valueAsNumber;
       const valid = Number.isFinite(weight) && weight >= 0;
       input.setAttribute("aria-invalid", String(!valid));
       if (valid) {
-        settings.weights[task] = { weight, enabled: checkbox.checked };
+        settings.weights[task] = { weight };
         persistUiState();
       }
       refresh();
     });
   });
-  container.append(weights);
+  container.append(weightsHeader, weights);
   const results = element("div", null, "custom-results");
   container.append(results);
   metricSelect.addEventListener("change", () => {
@@ -158,17 +172,18 @@ function renderCustomLeaderboard(container, runs) {
 
   function refresh() {
     results.replaceChildren();
-    if (fields.some((field) => !field.disabled && (!Number.isFinite(field.valueAsNumber) || field.valueAsNumber < 0))) {
-      const error = element("p", "Enter a non-negative number for each enabled task weight.", "warn");
+    if (weights.querySelector('[aria-invalid="true"]')) {
+      const error = element("p", "Enter a non-negative number for each task weight.", "warn");
       error.setAttribute("role", "status");
       results.append(error);
-      shares.forEach((share) => { share.textContent = "—"; });
+      fields.forEach(({ share }) => { share.textContent = "—"; });
       return;
     }
     const result = api.calculate(records, taskNames, settings);
-    shares.forEach((share, task) => { share.textContent = `${formatNum((result.tasks.find((item) => item.task === task)?.share || 0) * 100, 1)}%`; });
+    const shares = new Map(result.tasks.map((task) => [task.task, task.share]));
+    fields.forEach(({ share }, task) => { share.textContent = `${formatNum((shares.get(task) ?? 0) * 100, 1)}%`; });
     if (!result.tasks.length) {
-      results.append(element("p", "Select at least one task with a positive weight to create a leaderboard.", "muted"));
+      results.append(element("p", "Give at least one task a positive weight to create a leaderboard.", "muted"));
       return;
     }
     const complete = result.rows.filter((row) => row.complete);
@@ -182,7 +197,7 @@ function renderCustomLeaderboard(container, runs) {
     methodology.append(element("summary", "How scores and costs are calculated"));
     methodology.append(element("p", "Runs with the same model name are grouped across providers and settings, as in the Chart tab. Scores are averaged across eligible runs within each task, then combined using the task weights. Cost is the mean of run costs per 1,000 predictions within each task, then the weighted mean across tasks. Unknown prices or prediction counts are never treated as zero.", "muted"));
     methodology.append(element("p", `Estimates use catalogue pricing updated ${pricingDate}. Shared links require the same metrics source; results can change when data or prices change.`, "muted"));
-    methodology.append(element("p", "Only models with all selected task scores are ranked. Known partial/stopped runs are excluded. Distinct known input filenames or system prompts within one model's eligible task runs require narrower filters. Dataset differences in other models do not remove coverage. Older artifacts may lack dataset, prompt or completion metadata; task names alone cannot establish full comparability.", "muted"));
+    methodology.append(element("p", "Ranking requires a score on each positively weighted task. Known partial/stopped runs are excluded. Distinct known input filenames or system prompts within one model's eligible task runs require narrower filters. Dataset differences in other models do not remove coverage. Older artifacts may lack dataset, prompt or completion metadata; task names alone cannot establish full comparability.", "muted"));
     results.append(methodology);
     const exportButton = button("Export CSV", () => {
       const blob = new Blob(["\uFEFF", api.csv(result, pricingDate, buildShareUrl())], { type: "text/csv;charset=utf-8" });
