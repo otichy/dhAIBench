@@ -66,6 +66,7 @@ const state = {
   leaderboardChartGroupBy: "model",
   leaderboardScatterGroupBy: "none",
   leaderboardChartBestByTask: false,
+  leaderboardChartTaskAdjusted: true,
   leaderboardScatterXAxis: "price",
   agreementRepresentativePolicy: "latest",
   scatterShowCi: true,
@@ -1941,6 +1942,7 @@ function persistUiState() {
     leaderboardChartGroupBy: state.leaderboardChartGroupBy,
     leaderboardScatterGroupBy: state.leaderboardScatterGroupBy,
     leaderboardChartBestByTask: state.leaderboardChartBestByTask,
+    leaderboardChartTaskAdjusted: state.leaderboardChartTaskAdjusted,
     leaderboardScatterXAxis: state.leaderboardScatterXAxis,
     agreementRepresentativePolicy: state.agreementRepresentativePolicy,
     scatterShowCi: state.scatterShowCi,
@@ -2046,6 +2048,9 @@ function restoreUiState() {
       }
       if (typeof payload.leaderboardChartBestByTask === "boolean") {
         state.leaderboardChartBestByTask = payload.leaderboardChartBestByTask;
+      }
+      if (typeof payload.leaderboardChartTaskAdjusted === "boolean") {
+        state.leaderboardChartTaskAdjusted = payload.leaderboardChartTaskAdjusted;
       }
       if (
         typeof payload.leaderboardScatterXAxis === "string" &&
@@ -2284,6 +2289,9 @@ function buildShareSearchParams() {
   if (state.leaderboardChartBestByTask) {
     params.set("bestTask", "1");
   }
+  if (!state.leaderboardChartTaskAdjusted) {
+    params.set("taskAdjusted", "0");
+  }
   if (state.leaderboardScatterXAxis !== "price") {
     params.set("scatterX", state.leaderboardScatterXAxis);
   }
@@ -2379,6 +2387,7 @@ function applyShareStateFromUrl() {
     "chartGroup",
     "scatterGroup",
     "bestTask",
+    "taskAdjusted",
     "scatterX",
     "scatterCi",
     "tsLabels",
@@ -2418,6 +2427,7 @@ function applyShareStateFromUrl() {
   state.leaderboardChartGroupBy = "model";
   state.leaderboardScatterGroupBy = "none";
   state.leaderboardChartBestByTask = false;
+  state.leaderboardChartTaskAdjusted = parseBoolParam(params, "taskAdjusted", true);
   state.leaderboardScatterXAxis = "price";
   state.agreementRepresentativePolicy = "latest";
   state.scatterShowCi = true;
@@ -2944,6 +2954,13 @@ function setLeaderboardChartBestByTask(nextValue) {
   }
   persistUiState();
   renderLeaderboard(state.filtered);
+}
+
+function setLeaderboardChartTaskAdjusted(nextValue) {
+  state.leaderboardChartTaskAdjusted = Boolean(nextValue);
+  persistUiState();
+  renderLeaderboard(state.filtered);
+  els.leaderboardChart.querySelector(".task-adjusted-toggle")?.focus({ preventScroll: true });
 }
 
 function setLeaderboardScatterXAxis(nextAxis) {
@@ -4584,6 +4601,65 @@ function renderLeaderboardTabControls() {
   }
 }
 
+function renderTaskAdjustedOrderNotes(container, comparison, entries, metricKey) {
+  const taskCount = comparison.tasks.length;
+  const rankedCount = entries.filter((entry) => entry.adjustment?.ranked).length;
+  const heading = document.createElement("p");
+  heading.className = "task-adjusted-heading";
+  const title = document.createElement("strong");
+  title.textContent = `Task-adjusted ${METRIC_LABELS[metricKey]} order`;
+  heading.appendChild(title);
+  heading.append(` · ${taskCount} equally weighted ${taskCount === 1 ? "task" : "tasks"} · ${rankedCount} ranked · ${entries.length - rankedCount} unranked`);
+  container.appendChild(heading);
+
+  const note = document.createElement("p");
+  note.className = "leaderboard-ci-note muted";
+  note.textContent = `Bars and first values show observed scores. Ranked rows use adjusted scores (${isLowerBetterMetric(metricKey) ? "lowest first" : "highest first"}).`;
+  if (taskCount > 1) {
+    note.textContent += ` Ranking requires at least ${comparison.minimumObservedTasks} of ${taskCount} eligible tasks.`;
+  }
+  container.appendChild(note);
+
+  const methodology = document.createElement("details");
+  methodology.className = "task-adjusted-method";
+  const methodSummary = document.createElement("summary");
+  methodSummary.textContent = "Ranking method and included tasks";
+  methodology.appendChild(methodSummary);
+  const method = document.createElement("p");
+  method.textContent = `The ranking averages repeated eligible runs within each model and task. Two-way least-squares regression with model and task effects estimates missing scores on ${metricKey === "accuracy" ? "the logit scale (accuracy is clipped to 0.1–99.9% for fitting)" : "the original metric scale"}. Measured task means and estimates are averaged equally. Task labels are assumed to identify comparable benchmark variants.`;
+  const uncertainty = document.createElement("p");
+  uncertainty.textContent = "Prediction ranges for adjusted scores are the central 95% of joint predictive draws while holding measured scores fixed. Expand a model group to see its range. Estimates require at least two observed tasks, connected task coverage and residual degrees of freedom. Ranking requires at least half the included tasks (a minimum of two for a multi-task comparison).";
+  const reference = document.createElement("p");
+  reference.textContent = "The regression follows task, tag, date and model-facet filters and includes models outside the model-name selection. Known partial runs are excluded from the regression and remain in the observed chart. With no task selection, tasks with eligible scores define the comparison. TOP identifies the best individual run.";
+  const taskList = document.createElement("p");
+  taskList.textContent = `Included tasks (${taskCount}) · ${comparison.tasks.join(" · ")}`;
+  methodology.append(method, uncertainty, reference, taskList);
+  container.appendChild(methodology);
+}
+
+function appendTaskAdjustedScore(bar, adjustment, taskCount, metricKey, rank) {
+  const coverage = taskCount ? `${adjustment?.observedTaskCount ?? 0}/${taskCount} eligible` : "No eligible tasks";
+  const score = adjustment?.score;
+  const estimatedScore = Number.isFinite(score) ? `Adjusted ${formatMetric(metricKey, score)}` : "";
+  const annotation = document.createElement("span");
+  annotation.className = `task-adjusted-score${rank === null ? "" : " is-ranked"}`;
+  annotation.textContent = [rank === null ? "" : `#${rank}`, estimatedScore, coverage, rank === null ? "unranked" : ""].filter(Boolean).join(" · ");
+
+  const details = [];
+  if (adjustment?.predictionRange) {
+    const { low, high } = adjustment.predictionRange;
+    details.push(`95% prediction range ${formatMetric(metricKey, low)}–${formatMetric(metricKey, high)}`);
+  }
+  if (adjustment?.reason) {
+    details.push(adjustment.reason);
+  } else if (!adjustment) {
+    details.push("No eligible completed scores for the regression");
+  }
+  annotation.title = [annotation.textContent, ...details].join(". ");
+  bar.querySelector(".bar-value").appendChild(annotation);
+  return details.length ? details.join(". ") : "";
+}
+
 function renderLeaderboardChart(container, runs) {
   const metricKey = state.sortBy;
   const metricLabel = METRIC_LABELS[metricKey] || metricKey;
@@ -4650,6 +4726,17 @@ function renderLeaderboardChart(container, runs) {
     return;
   }
 
+  // Fit the task-adjusted order separately from the observed chart data. The
+  // model-name selection changes which rows are visible, keeping the task basis.
+  const taskAdjustment = groupBy === "model" && state.leaderboardChartTaskAdjusted && metricsAggregationApi?.buildTaskAdjustedComparison
+    ? metricsAggregationApi.buildTaskAdjustedComparison(getMatchingRuns({ ignoreModels: true }), {
+        metricKey,
+        taskNames: state.selectedTasks,
+        getMetricValue: (run) => getMetricValueForRun(run, metricKey),
+      })
+    : null;
+  const adjustmentsByModel = new Map((taskAdjustment?.rows ?? []).map((row) => [row.model, row]));
+
   if (showApproximateCi) {
     const ciNote = document.createElement("p");
     ciNote.className = "leaderboard-ci-note muted";
@@ -4672,6 +4759,7 @@ function renderLeaderboardChart(container, runs) {
   });
 
   const entries = Array.from(groups.entries()).map(([groupValue, groupRuns]) => {
+    const adjustment = adjustmentsByModel.get(groupValue) ?? null;
     const runsSorted = [...groupRuns].sort((a, b) => {
       const diff = compareMetricNumbers(getMetricValueForRun(a, metricKey), getMetricValueForRun(b, metricKey), metricKey);
       if (diff !== 0) {
@@ -4688,6 +4776,7 @@ function renderLeaderboardChart(container, runs) {
         label: grouping.getSingleRowLabel(run),
         metricValue: typeof metricValue === "number" && Number.isFinite(metricValue) ? metricValue : 0,
         ci: showApproximateCi ? getRunMetricConfidence(run, metricKey) : null,
+        adjustment,
         run,
       };
     }
@@ -4707,16 +4796,22 @@ function renderLeaderboardChart(container, runs) {
       ci: showApproximateCi ? balancedAggregate.ci : null,
       distributionValues: balancedAggregate.units.map((unit) => unit.metricValue),
       unitCount: balancedAggregate.unitCount,
+      adjustment,
       runs: runsSorted,
     };
   });
 
   entries.sort((a, b) => {
-    const diff = compareMetricNumbers(a.metricValue, b.metricValue, metricKey);
-    if (diff !== 0) {
-      return diff;
+    if (taskAdjustment) {
+      const aRanked = Boolean(a.adjustment?.ranked);
+      const bRanked = Boolean(b.adjustment?.ranked);
+      if (aRanked !== bRanked) return Number(bRanked) - Number(aRanked);
+      const diff = aRanked
+        ? compareMetricNumbers(a.adjustment.score, b.adjustment.score, metricKey)
+        : (b.adjustment?.observedTaskCount ?? 0) - (a.adjustment?.observedTaskCount ?? 0);
+      return diff || a.label.localeCompare(b.label);
     }
-    return a.label.localeCompare(b.label);
+    return compareMetricNumbers(a.metricValue, b.metricValue, metricKey) || a.label.localeCompare(b.label);
   });
 
   const groupedEntries = entries.filter((entry) => entry.type === "group");
@@ -4741,11 +4836,32 @@ function renderLeaderboardChart(container, runs) {
     container.appendChild(groupedSummary);
   }
 
+  if (taskAdjustment) {
+    renderTaskAdjustedOrderNotes(container, taskAdjustment, entries, metricKey);
+  }
+
   const maxScore = resolveLeaderboardBarMax(metricKey, [
     ...entries.map((entry) => entry.metricValue),
     ...source.map((run) => getMetricValueForRun(run, metricKey)),
   ]);
-  entries.forEach((entry) => {
+  let adjustedRank = 0;
+  let lastRankedScore = null;
+  entries.forEach((entry, index) => {
+    let rank = null;
+    if (taskAdjustment) {
+      if (entry.adjustment?.ranked) {
+        if (entry.adjustment.score !== lastRankedScore) {
+          adjustedRank = index + 1;
+          lastRankedScore = entry.adjustment.score;
+        }
+        rank = adjustedRank;
+      } else if (index === 0 || entries[index - 1].adjustment?.ranked) {
+        const divider = document.createElement("p");
+        divider.className = "task-adjusted-rank-divider";
+        divider.textContent = "Unranked models · most eligible tasks first";
+        container.appendChild(divider);
+      }
+    }
     if (entry.type === "run") {
       const isTopRun = topRunPath && entry.run.filePath === topRunPath;
       const badges = [];
@@ -4757,19 +4873,21 @@ function renderLeaderboardChart(container, runs) {
       if (isTopRun) {
         rowClass = "bar-row-top";
       }
-      container.appendChild(
-        createBarRow(
-          entry.label,
-          entry.metricValue,
-          maxScore,
-          (value, ci) => `${formatMetric(metricKey, value)}${formatCiRange(ci)}`,
-          null,
-          () => openRunModal(entry.run),
-          entry.ci,
-          groupBy === "task" ? getTaskGroupedTopRunLabel([entry.run], metricKey) : grouping.getSingleRowContextLabel(entry.run),
-          { badges, rowClass, trackBadges, trackBadgeColorMap: selectedTagColorMap, metricKey }
-        )
+      const bar = createBarRow(
+        entry.label,
+        entry.metricValue,
+        maxScore,
+        (value, ci) => `${formatMetric(metricKey, value)}${formatCiRange(ci)}`,
+        null,
+        () => openRunModal(entry.run),
+        entry.ci,
+        groupBy === "task" ? getTaskGroupedTopRunLabel([entry.run], metricKey) : grouping.getSingleRowContextLabel(entry.run),
+        { badges, rowClass, trackBadges, trackBadgeColorMap: selectedTagColorMap, metricKey }
       );
+      if (taskAdjustment) {
+        appendTaskAdjustedScore(bar, entry.adjustment, taskAdjustment.tasks.length, metricKey, rank);
+      }
+      container.appendChild(bar);
       return;
     }
 
@@ -4798,38 +4916,44 @@ function renderLeaderboardChart(container, runs) {
       rowClass = "bar-row-top";
     }
     const distributionValues = Array.isArray(entry.distributionValues) ? entry.distributionValues : [];
-    summary.appendChild(
-      createBarRow(
-        entry.label,
-        entry.avgMetric || 0,
-        maxScore,
-        (value, ci) => `${formatMetric(metricKey, value)} avg${formatCiRange(ci)}`,
-        null,
-        null,
-        entry.ci,
-        groupBy === "task" ? getTaskGroupedTopRunLabel(entry.runs, metricKey) : grouping.getGroupContextLabel(entry.runs),
-        {
-          badges: suppressTopMarkers ? [] : badges,
-          rowClass: suppressTopMarkers ? "" : rowClass,
-          trackBadges: groupTrackBadges,
-          trackBadgeColorMap: selectedTagColorMap,
-          metricKey,
-          labelSuffix: ` (${formatGroupedAggregateCount(
-            entry.runs.length,
-            entry.unitCount,
-            grouping.aggregationUnitSingular,
-            grouping.aggregationUnitPlural
-          )})`,
-          distribution: distributionValues.length
-            ? { values: distributionValues, itemLabel: grouping.distributionItemLabel }
-            : null,
-        }
-      )
+    const bar = createBarRow(
+      entry.label,
+      entry.avgMetric || 0,
+      maxScore,
+      (value, ci) => `${formatMetric(metricKey, value)} avg${formatCiRange(ci)}`,
+      null,
+      null,
+      entry.ci,
+      groupBy === "task" ? getTaskGroupedTopRunLabel(entry.runs, metricKey) : grouping.getGroupContextLabel(entry.runs),
+      {
+        badges: suppressTopMarkers ? [] : badges,
+        rowClass: suppressTopMarkers ? "" : rowClass,
+        trackBadges: groupTrackBadges,
+        trackBadgeColorMap: selectedTagColorMap,
+        metricKey,
+        labelSuffix: ` (${formatGroupedAggregateCount(
+          entry.runs.length,
+          entry.unitCount,
+          grouping.aggregationUnitSingular,
+          grouping.aggregationUnitPlural
+        )})`,
+        distribution: distributionValues.length
+          ? { values: distributionValues, itemLabel: grouping.distributionItemLabel }
+          : null,
+      }
     );
+    const adjustmentDetail = taskAdjustment ? appendTaskAdjustedScore(bar, entry.adjustment, taskAdjustment.tasks.length, metricKey, rank) : "";
+    summary.appendChild(bar);
     details.appendChild(summary);
 
     const runsWrap = document.createElement("div");
     runsWrap.className = "leaderboard-group-runs";
+    if (adjustmentDetail) {
+      const note = document.createElement("p");
+      note.className = "leaderboard-ci-note muted";
+      note.textContent = adjustmentDetail;
+      runsWrap.appendChild(note);
+    }
     entry.runs.forEach((run) => {
       const runCi = getRunMetricConfidence(run, metricKey);
       const showTopOnRun = Boolean(topRunPath && run.filePath === topRunPath);
@@ -5545,6 +5669,14 @@ function renderChartTabControls(container) {
 
   const group = document.createElement("div");
   group.className = "chart-tab-controls-group";
+  if (state.leaderboardChartGroupBy === "model" && !state.leaderboardChartBestByTask && metricsAggregationApi?.buildTaskAdjustedComparison) {
+    const toggle = createTimeSeriesToggleControl("Task-adjusted", state.leaderboardChartTaskAdjusted, () =>
+      setLeaderboardChartTaskAdjusted(!state.leaderboardChartTaskAdjusted)
+    );
+    toggle.classList.add("task-adjusted-toggle");
+    toggle.title = "Order model rows by their task-adjusted scores. Turn off to order by observed task means.";
+    group.appendChild(toggle);
+  }
   group.appendChild(
     createTimeSeriesToggleControl("Best run per task", state.leaderboardChartBestByTask, () =>
       setLeaderboardChartBestByTask(!state.leaderboardChartBestByTask)

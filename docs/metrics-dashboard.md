@@ -235,17 +235,58 @@ not displayed because repeated runs may evaluate the same examples.
 
 ### Chart Tab
 
-The chart tab shows ranked runs or grouped summaries.
+The chart tab defaults to **Task-adjusted** model ordering, based on the two-way
+regression used for the paper's task-adjusted family comparison. The chart bars
+show the observed run scores and grouped observed means, including the task
+labels, distributions, confidence intervals and every individual run with the
+selected metric. Task adjustment determines the order of the model rows.
+
+- Repeated completed runs are averaged within each model and task. A
+  least-squares regression with model and task effects is fit to these observed
+  means, using the logit scale for Accuracy (clipped to 0.1–99.9% for fitting)
+  and the original scale for all other main metrics.
+- The regression estimates missing model/task scores within the metric's valid
+  range. Every observed task mean is retained, and all tasks in the comparison
+  receive equal weight in the final score.
+- The reference set follows the task, tag, date, missing-accuracy and model-facet
+  filters, including the default exclusion of explicit-temperature runs. It
+  includes models outside the model-name filter so selecting a model does not
+  change its comparison basis. With no explicit task selection, tasks with
+  eligible scores define the comparison. Explicitly selected tasks remain
+  required even when their scores are unavailable.
+- A multi-task rank requires eligible measured results on at least half of the included
+  tasks, with a minimum of two distinct tasks. Missing scores can be estimated
+  with two observed tasks when the observed model/task combinations connect all
+  target tasks and provide residual degrees of freedom. Ranked models have
+  numbered positions ordered by adjusted performance. Unranked models follow
+  below a divider in descending order of eligible task coverage, with alphabetical
+  order for ties.
+  Known partial runs are excluded from the regression and remain in the observed
+  chart.
+- Each model row displays its adjusted score when available, eligible task
+  coverage and whether it is unranked. Expand the model group or hover over its
+  adjusted score to see the central 95% prediction range for missing-task
+  estimates, calculated from 4,096 deterministic joint predictive draws. The
+  range accounts for coefficient and residual uncertainty while holding observed
+  task means fixed. The expanded groups retain all original run rows and links
+  to the run-detail modal.
+
+The adjustment assumes that task names identify comparable benchmark variants
+and additive model and task effects describe their performance. Switch
+`Task-adjusted` off to sort by the observed means. The setting is saved
+with the view and included in shared URLs.
 
 - `Group By` supports `None`, `Model`, and `Task`
-- grouped rows show averages; when grouped by model or task, repeated runs are averaged within each task/model first so each task/model contributes once to the grouped summary
+- observed-means grouped rows average repeated runs within each task/model first so each task/model contributes once to the grouped summary
 - a `TOP` badge marks the best individual run for the current metric when that distinction is relevant
 - `Best run per task` switches to a compact task-leader view
-- clicking a row opens the run-detail modal
+- clicking an individual run row opens the run-detail modal
 
 For metrics where lower is better, such as calibration error, the dashboard labels that explicitly.
 
-For accuracy-like metrics, it can also draw approximate 95% confidence intervals derived from the evaluated sample size.
+For accuracy-like metrics, the observed-means chart and individual-run rows can
+also draw approximate 95% confidence intervals derived from the evaluated sample
+size.
 
 ### Scatter Tab
 

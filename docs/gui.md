@@ -42,7 +42,11 @@ That keeps generated commands portable across shells.
 
 ## Model Suggestions
 
-The model datalist is populated from `config_models.js`.
+Model suggestions are populated from `config_models.js`. Type into **Model
+Name** to filter the cached models, or select **Browse** to see all cached
+models for the current provider. Use the arrow keys and Enter to choose a model,
+or enter a model ID manually. Cached pricing summaries appear alongside the
+model IDs when available.
 
 Refresh it when provider offerings change:
 

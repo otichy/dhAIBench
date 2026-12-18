@@ -315,8 +315,75 @@
       .clear-model-button {
         width: var(--control-height);
         height: var(--control-height);
+        flex: 0 0 var(--control-height);
         border-radius: 10px;
         padding: 0;
+      }
+      .model-picker-wrap {
+        position: relative;
+        min-width: 0;
+      }
+      .model-picker-wrap > label {
+        margin-bottom: 0;
+      }
+      .model-picker-wrap .input-with-action input {
+        flex: 1 1 0;
+        min-width: 0;
+        width: auto;
+      }
+      .model-picker-button {
+        flex: 0 0 auto;
+        border-radius: 10px;
+        padding-inline: 0.7rem;
+      }
+      .model-picker-panel {
+        position: absolute;
+        z-index: 20;
+        top: 100%;
+        left: 0;
+        right: 0;
+        margin-top: 0.3rem;
+        padding: 0.35rem;
+        border: 1px solid var(--line);
+        border-radius: 12px;
+        background: var(--card);
+        box-shadow: 0 10px 24px rgba(22, 37, 58, 0.15);
+      }
+      .model-picker-panel.opens-up {
+        top: auto;
+        bottom: 100%;
+        margin-top: 0;
+        margin-bottom: 0.3rem;
+      }
+      .model-picker-status {
+        margin: 0;
+        padding: 0.4rem 0.55rem;
+        font-size: 0.82rem;
+        color: var(--muted);
+      }
+      .model-suggestions {
+        max-height: min(320px, 42vh);
+        overflow-y: auto;
+      }
+      .model-suggestion {
+        display: grid;
+        gap: 0.15rem;
+        padding: 0.5rem 0.55rem;
+        border-radius: 8px;
+        cursor: pointer;
+        overflow-wrap: anywhere;
+      }
+      .model-suggestion:hover,
+      .model-suggestion[aria-selected="true"] {
+        background: var(--accent-soft);
+      }
+      .model-suggestion-name {
+        font-size: 0.92rem;
+        font-weight: 600;
+      }
+      .model-suggestion-price {
+        font-size: 0.78rem;
+        color: var(--muted);
       }
       details.optional-group,
       details.inspect-panel {
@@ -616,13 +683,20 @@
                     <option value="requesty">Requesty (OpenAI proxy)</option>
                   </select>
                 </label>
-                <label>
-                  <span class="label-heading">Model Name <span class="field-tags"><span class="field-tag">Required</span></span></span>
-                  <div class="input-with-action">
-                    <input type="text" id="model" name="model" placeholder="gpt-4o-mini" list="model-options" required />
-                    <button type="button" id="model-clear-button" class="clear-model-button">x</button>
+                <div class="model-picker-wrap" id="model-picker-wrap">
+                  <label>
+                    <span class="label-heading">Model Name <span class="field-tags"><span class="field-tag">Required</span></span></span>
+                    <div class="input-with-action">
+                      <input type="text" id="model" name="model" placeholder="gpt-4o-mini" list="model-options" required />
+                      <button type="button" id="model-picker-button" class="model-picker-button" aria-label="Browse cached models" aria-controls="model-suggestions" aria-expanded="false">Browse</button>
+                      <button type="button" id="model-clear-button" class="clear-model-button" aria-label="Clear model name">x</button>
+                    </div>
+                  </label>
+                  <div id="model-picker-panel" class="model-picker-panel" hidden>
+                    <p id="model-picker-status" class="model-picker-status" role="status"></p>
+                    <div id="model-suggestions" class="model-suggestions" role="listbox" aria-label="Available models"></div>
                   </div>
-                </label>
+                </div>
                 <datalist id="model-options"></datalist>
               </section>
               <section class="model-provider-refresh">
@@ -854,8 +928,8 @@
       </details>
     </section>
 
-    <script src="config_models.js"></script>
-    <script src="config_prices.js"></script>
-    <script src="config_gui_shared.js?v=20261210-antigravity"></script>
+    <script src="config_models.js?v=20261218-model-picker"></script>
+    <script src="config_prices.js?v=20261218-model-picker"></script>
+    <script src="config_gui_shared.js?v=20261218-model-picker"></script>
   </body>
 </html>

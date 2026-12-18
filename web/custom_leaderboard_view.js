@@ -37,7 +37,7 @@ function renderCustomLeaderboard(container, runs) {
       // Never substitute labelled/evaluated examples for an unknown prediction count.
       predictions: run.predictionCount,
       samples: raw.evaluated_example_count ?? run.totalExamples,
-      partial: Boolean(raw.stop_reason) || (Number.isFinite(raw.truth_label_count) && Number.isFinite(raw.evaluated_example_count) && raw.evaluated_example_count < raw.truth_label_count),
+      partial: metricsAggregationApi.isKnownPartialRun(run),
       dataset: source ? normalizeSlashes(source).split("/").pop() : "",
       protocol: run.runConfig?.system_prompt || "",
       path: run.filePath, run };

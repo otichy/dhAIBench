@@ -62,7 +62,7 @@ html[data-theme="light"] {
 }
 
 .leaderboard-panel.custom-leaderboard { min-width: 0; max-height: none; overflow: visible; }
-.card:has(.custom-leaderboard) { min-width: 0; }
+.card:has(#leaderboardChart) { min-width: 0; }
 .custom-controls { margin-bottom: 0.7rem; }
 .custom-controls .field { display: flex; flex-wrap: wrap; align-items: center; gap: 0.45rem; margin: 0; }
 .custom-controls select,
@@ -1567,6 +1567,42 @@ select option {
   font-size: 0.73rem;
 }
 
+.task-adjusted-heading {
+  margin: 0.45rem 0;
+  font-size: 0.79rem;
+  color: var(--muted);
+}
+
+.task-adjusted-heading strong {
+  color: var(--ink);
+}
+
+.task-adjusted-method {
+  margin: 0 0 0.65rem;
+  color: var(--muted);
+  font-size: 0.73rem;
+}
+
+.task-adjusted-method summary {
+  width: fit-content;
+  cursor: pointer;
+  color: var(--ink);
+}
+
+.task-adjusted-method p {
+  margin: 0.4rem 0;
+  line-height: 1.45;
+}
+
+.task-adjusted-rank-divider {
+  margin: 0.8rem 0 0.45rem;
+  padding-top: 0.55rem;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
 .leaderboard-metrics-summary {
   margin: 0 0 0.45rem;
   font-size: 0.74rem;
@@ -2621,6 +2657,19 @@ html[data-theme="light"] .bar-track-label {
   z-index: 4;
 }
 
+.task-adjusted-score {
+  display: block;
+  font-size: 0.65rem;
+  color: var(--muted);
+  font-weight: 400;
+  white-space: normal;
+}
+
+.task-adjusted-score.is-ranked {
+  color: var(--ink);
+  font-weight: 600;
+}
+
 .bar-value {
   text-align: right;
   font-family: "IBM Plex Mono", monospace;
@@ -3511,6 +3560,17 @@ tbody tr.selected-row {
 
   .bar-value {
     grid-area: value;
+  }
+
+  .leaderboard-panel .bar-row {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr);
+  }
+
+  .leaderboard-panel .bar-label,
+  .leaderboard-panel .bar-label-text,
+  .leaderboard-panel .bar-value {
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
 
   .bar-label-badges {

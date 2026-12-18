@@ -699,7 +699,7 @@
   let fieldHelpIdCounter = 0;
 
   function getWindowModelCatalog() {
-    return window.MODEL_CATALOG && typeof window.MODEL_CATALOG === "object"
+    return window.MODEL_CATALOG && typeof window.MODEL_CATALOG === "object" && !Array.isArray(window.MODEL_CATALOG)
       ? window.MODEL_CATALOG
       : {};
   }
@@ -936,43 +936,41 @@
       return;
     }
     const entry = ctx.modelCatalog && typeof ctx.modelCatalog === "object" ? ctx.modelCatalog[provider] : null;
+    if (!models.length) {
+      const command = SUBSCRIPTION_PROVIDERS.has(provider)
+        ? `python benchmark_agent.py --update-models --models-providers ${provider}`
+        : "python benchmark_agent.py --update-models";
+      ctx.modelCatalogMeta.textContent = `No cached models for "${provider}". Run ${command} and refresh here.`;
+      return;
+    }
     if (provider === CLAUDE_CODE_PROVIDER) {
-      let note = models.length
-        ? `Loaded ${models.length} Claude Code model ID${models.length === 1 ? "" : "s"}.`
-        : "";
-      if (note && entry?.source === "public_docs") {
+      let note = `Loaded ${models.length} Claude Code model ID${models.length === 1 ? "" : "s"}.`;
+      if (entry?.source === "public_docs") {
         note += " These are public suggestions. Access depends on your Claude plan.";
-      } else if (note && entry?.claude_code_version) {
+      } else if (entry?.claude_code_version) {
         note += ` From Claude Code ${entry.claude_code_version}.`;
       }
       ctx.modelCatalogMeta.textContent = note;
       return;
     }
     if (provider === CODEX_PROVIDER) {
-      ctx.modelCatalogMeta.textContent = models.length
-        ? `Loaded ${models.length} Codex model IDs from ${entry?.codex_version ? `Codex ${entry.codex_version}` : "the local picker"}. Access depends on your ChatGPT plan.`
-        : "";
+      ctx.modelCatalogMeta.textContent = `Loaded ${models.length} Codex model IDs from ${entry?.codex_version ? `Codex ${entry.codex_version}` : "the local picker"}. Access depends on your ChatGPT plan.`;
       return;
     }
     if (provider === ANTIGRAVITY_PROVIDER) {
       ctx.modelCatalogMeta.textContent = entry?.source === "antigravity_public_docs"
         ? "Model IDs from Google’s documentation. Sign in and update to check availability for your account."
-        : models.length ? `Loaded ${models.length} Antigravity CLI model IDs.` : "";
+        : `Loaded ${models.length} Antigravity CLI model IDs.`;
       return;
     }
-    let note = "";
-    if (models.length) {
-      note = `Loaded ${models.length} cached model${models.length === 1 ? "" : "s"} for "${provider}".`;
-      if (entry && typeof entry.timestamp === "string") {
-        note += ` Updated ${entry.timestamp}.`;
-      }
-      if (entry && entry.error) {
-        note += ` Last fetch issue: ${entry.error}.`;
-      }
-      note += ` Prices shown for ${getSelectedServiceTier(ctx)} tier when available.`;
-    } else {
-      note = `No cached models for "${provider}". Run python benchmark_agent.py --update-models to refresh.`;
+    let note = `Loaded ${models.length} cached model${models.length === 1 ? "" : "s"} for "${provider}".`;
+    if (entry && typeof entry.timestamp === "string") {
+      note += ` Updated ${entry.timestamp}.`;
     }
+    if (entry && entry.error) {
+      note += ` Last fetch issue: ${entry.error}.`;
+    }
+    note += ` Prices shown for ${getSelectedServiceTier(ctx)} tier when available.`;
 
     const selectedModel = ctx.modelInput && typeof ctx.modelInput.value === "string" ? ctx.modelInput.value.trim() : "";
     if (selectedModel) {
@@ -1740,6 +1738,7 @@
     if (!ctx.modelList) {
       return;
     }
+    closeModelPicker(ctx);
     ctx.modelList.innerHTML = "";
     const models = getProviderCatalogModels(ctx, provider);
     if (models.length) {
@@ -1748,6 +1747,7 @@
         option.value = modelId;
         const pricingSummary = summarizeModelPricing(ctx, provider, modelId);
         if (pricingSummary) {
+          option.dataset.pricingSummary = pricingSummary;
           option.label = `${modelId} | ${pricingSummary}`;
           option.textContent = option.label;
         }
@@ -1755,6 +1755,143 @@
       });
     }
     updateModelCatalogMeta(ctx, provider, models);
+  }
+
+  function closeModelPicker(ctx) {
+    if (!ctx.modelPickerPanel || ctx.modelPickerPanel.hidden) return;
+    ctx.modelPickerPanel.hidden = true;
+    ctx.modelInput?.setAttribute("aria-expanded", "false");
+    ctx.modelInput?.removeAttribute("aria-activedescendant");
+    ctx.modelPickerButton?.setAttribute("aria-expanded", "false");
+  }
+
+  function positionModelPicker(ctx) {
+    if (ctx.modelPickerPanel.hidden) return;
+    const bounds = ctx.modelPickerWrap.getBoundingClientRect();
+    const spaceBelow = window.innerHeight - bounds.bottom;
+    const opensUp = spaceBelow < 340 && bounds.top > spaceBelow;
+    const availableSpace = opensUp ? bounds.top : spaceBelow;
+    ctx.modelPickerPanel.classList.toggle("opens-up", opensUp);
+    ctx.modelSuggestions.style.maxHeight = `${Math.max(80, Math.min(320, availableSpace - ctx.modelPickerStatus.offsetHeight - 24))}px`;
+  }
+
+  function renderModelPicker(ctx, query) {
+    const filter = query.trim().toLowerCase();
+    const options = Array.from(ctx.modelList?.options || []);
+    const matches = options.filter((option) => option.value.toLowerCase().includes(filter));
+    const fragment = document.createDocumentFragment();
+    matches.forEach((source, index) => {
+      const option = document.createElement("div");
+      option.id = `model-suggestion-${index}`;
+      option.className = "model-suggestion";
+      option.dataset.modelId = source.value;
+      option.setAttribute("role", "option");
+      option.setAttribute("aria-selected", "false");
+      const name = document.createElement("span");
+      name.className = "model-suggestion-name";
+      name.textContent = source.value;
+      option.appendChild(name);
+      if (source.dataset.pricingSummary) {
+        const price = document.createElement("span");
+        price.className = "model-suggestion-price";
+        price.textContent = source.dataset.pricingSummary;
+        option.appendChild(price);
+      }
+      fragment.appendChild(option);
+    });
+    ctx.modelInput.removeAttribute("aria-activedescendant");
+    ctx.modelSuggestions.replaceChildren(fragment);
+    if (!options.length) {
+      ctx.modelPickerStatus.textContent = "No cached models for this provider. You can enter a model ID manually.";
+    } else if (!matches.length) {
+      ctx.modelPickerStatus.textContent = "No matching cached models. You can enter a model ID manually.";
+    } else {
+      ctx.modelPickerStatus.textContent = filter ? `${matches.length} of ${options.length} models` : `${options.length} cached models`;
+    }
+    ctx.modelPickerQuery = filter;
+    ctx.modelPickerPanel.hidden = false;
+    ctx.modelInput.setAttribute("aria-expanded", "true");
+    ctx.modelPickerButton.setAttribute("aria-expanded", "true");
+    positionModelPicker(ctx);
+  }
+
+  function moveModelPickerSelection(ctx, direction) {
+    const options = Array.from(ctx.modelSuggestions.children);
+    if (!options.length) return;
+    const currentIndex = options.findIndex((option) => option.getAttribute("aria-selected") === "true");
+    const nextIndex = currentIndex < 0
+      ? (direction > 0 ? 0 : options.length - 1)
+      : Math.max(0, Math.min(options.length - 1, currentIndex + direction));
+    options[currentIndex]?.setAttribute("aria-selected", "false");
+    const selected = options[nextIndex];
+    selected.setAttribute("aria-selected", "true");
+    ctx.modelInput.setAttribute("aria-activedescendant", selected.id);
+    selected.scrollIntoView({ block: "nearest" });
+  }
+
+  function selectModelSuggestion(ctx, option) {
+    ctx.modelInput.value = option.dataset.modelId;
+    ctx.modelInput.focus({ preventScroll: true });
+    ctx.modelInput.dispatchEvent(new Event("input", { bubbles: true }));
+    closeModelPicker(ctx);
+  }
+
+  function bindModelPicker(ctx) {
+    if (!ctx.modelInput || !ctx.modelPickerWrap || !ctx.modelPickerButton ||
+        !ctx.modelPickerPanel || !ctx.modelSuggestions || !ctx.modelPickerStatus) return;
+
+    // Keep the datalist as the catalogue source, without depending on the
+    // browser's native suggestion popup to make cached model IDs accessible.
+    ctx.modelInput.removeAttribute("list");
+    ctx.modelInput.setAttribute("autocomplete", "off");
+    ctx.modelInput.setAttribute("role", "combobox");
+    ctx.modelInput.setAttribute("aria-autocomplete", "list");
+    ctx.modelInput.setAttribute("aria-controls", ctx.modelSuggestions.id);
+    ctx.modelInput.setAttribute("aria-expanded", "false");
+
+    const openForInput = () => renderModelPicker(ctx, ctx.modelInput.value);
+    ctx.modelInput.addEventListener("focus", openForInput);
+    ctx.modelInput.addEventListener("click", () => {
+      if (ctx.modelPickerPanel.hidden) openForInput();
+    });
+    ctx.modelInput.addEventListener("input", openForInput);
+    ctx.modelPickerButton.addEventListener("click", () => {
+      const close = !ctx.modelPickerPanel.hidden && ctx.modelPickerQuery === "";
+      ctx.modelInput.focus({ preventScroll: true });
+      if (close) closeModelPicker(ctx);
+      else renderModelPicker(ctx, "");
+    });
+    ctx.modelInput.addEventListener("keydown", (event) => {
+      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        event.preventDefault();
+        if (ctx.modelPickerPanel.hidden) openForInput();
+        moveModelPickerSelection(ctx, event.key === "ArrowDown" ? 1 : -1);
+      } else if (event.key === "Enter" && !ctx.modelPickerPanel.hidden) {
+        event.preventDefault();
+        const selected = ctx.modelSuggestions.querySelector('[aria-selected="true"]');
+        if (selected) selectModelSuggestion(ctx, selected);
+        else closeModelPicker(ctx);
+      } else if (event.key === "Escape" && !ctx.modelPickerPanel.hidden) {
+        event.preventDefault();
+        closeModelPicker(ctx);
+      } else if (event.key === "Tab") {
+        closeModelPicker(ctx);
+      }
+    });
+    ctx.modelSuggestions.addEventListener("mousedown", (event) => {
+      if (event.target.closest(".model-suggestion")) event.preventDefault();
+    });
+    ctx.modelSuggestions.addEventListener("click", (event) => {
+      const option = event.target.closest(".model-suggestion");
+      if (option) selectModelSuggestion(ctx, option);
+    });
+    ctx.modelPickerWrap.addEventListener("focusout", (event) => {
+      if (!ctx.modelPickerWrap.contains(event.relatedTarget)) closeModelPicker(ctx);
+    });
+    document.addEventListener("pointerdown", (event) => {
+      if (!ctx.modelPickerWrap.contains(event.target)) closeModelPicker(ctx);
+    });
+    window.addEventListener("resize", () => positionModelPicker(ctx));
   }
 
   function syncProvidersFromCatalog(ctx) {
@@ -1810,13 +1947,20 @@
 
   function loadModelCatalogScript() {
     const cacheBustedSrc = `config_models.js?ts=${Date.now()}`;
+    const previousCatalog = window.MODEL_CATALOG;
     return new Promise((resolve, reject) => {
       const script = document.createElement("script");
       script.src = cacheBustedSrc;
       script.async = true;
       script.onload = () => {
         script.remove();
-        resolve();
+        const catalog = window.MODEL_CATALOG;
+        if (!catalog || typeof catalog !== "object" || Array.isArray(catalog) || catalog === previousCatalog) {
+          window.MODEL_CATALOG = previousCatalog;
+          reject(new Error(`${cacheBustedSrc} did not load a model catalogue`));
+        } else {
+          resolve();
+        }
       };
       script.onerror = () => {
         script.remove();
@@ -3737,6 +3881,7 @@
       document.querySelector("#decision-rows > div:last-child input")?.focus();
     });
     ctx.form.addEventListener("input", () => handleFormChange(ctx));
+    bindModelPicker(ctx);
     if (ctx.copyButton) {
       ctx.copyButton.addEventListener("click", () => copyCommand(ctx));
     }
@@ -3784,9 +3929,8 @@
         if (ctx.modelInput) {
           ctx.modelInput.value = "";
           ctx.modelInput.focus();
+          ctx.modelInput.dispatchEvent(new Event("input", { bubbles: true }));
         }
-        updateContextualVisibility(ctx);
-        handleFormChange(ctx);
       });
     }
     if (ctx.modelInput) {
@@ -3808,6 +3952,7 @@
     if (normalizedNextMode === ctx.activeMode) {
       return;
     }
+    closeModelPicker(ctx);
     snapshotModePathFields(ctx, ctx.activeMode);
     ctx.activeMode = normalizedNextMode;
     restoreModePathFields(ctx, ctx.activeMode);
@@ -3872,6 +4017,12 @@
       modelInput: document.getElementById("model"),
       modelClearButton: document.getElementById("model-clear-button"),
       modelList: document.getElementById("model-options"),
+      modelPickerWrap: document.getElementById("model-picker-wrap"),
+      modelPickerButton: document.getElementById("model-picker-button"),
+      modelPickerPanel: document.getElementById("model-picker-panel"),
+      modelPickerStatus: document.getElementById("model-picker-status"),
+      modelSuggestions: document.getElementById("model-suggestions"),
+      modelPickerQuery: "",
       modelCatalogMeta: document.getElementById("model-catalog-meta"),
       createGeminiCacheCheckbox: document.getElementById("create_gemini_cache"),
       logprobsInput: document.getElementById("logprobs"),
