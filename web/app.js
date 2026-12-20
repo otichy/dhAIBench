@@ -8,9 +8,12 @@ const DESKTOP_LAYOUT_BREAKPOINT = 1100;
 const MOBILE_LAYOUT_BREAKPOINT = 900;
 const DESKTOP_SIDEBAR_EXPANDED_WIDTH = 420;
 const DESKTOP_SIDEBAR_COLLAPSED_WIDTH = 78;
-const TOKEN_SIGNAL_PAGE_SIZE = 60;
+const MODEL_LEADERBOARD_SPLIT_MIN_WIDTH = 860;
 const BEST_BY_TASK_PAGE_SIZE = 16;
 const RADAR_MODEL_PAGE_SIZE = 8;
+const DEFAULT_RADAR_AXIS = "task";
+const DEFAULT_AGREEMENT_VIEW_MODE = "cross_model";
+const VIEW_SETTINGS_VERSION = 2;
 const mobileLayoutQuery =
   typeof window.matchMedia === "function"
     ? window.matchMedia(`(max-width: ${MOBILE_LAYOUT_BREAKPOINT}px)`)
@@ -60,13 +63,19 @@ const state = {
   sortBy: "accuracy",
   leaderboardTableSortKey: null,
   leaderboardTableSortDirection: null,
+  leaderboardTableColumns: null,
   leaderboardTab: "chart",
   customLeaderboard: window.DHAIBenchCustomLeaderboard.normalizeSettings(),
-  agreementViewMode: "same_model",
+  customWeightsExpanded: false,
+  agreementViewMode: DEFAULT_AGREEMENT_VIEW_MODE,
   leaderboardChartGroupBy: "model",
   leaderboardScatterGroupBy: "none",
   leaderboardChartBestByTask: false,
   leaderboardChartTaskAdjusted: true,
+  leaderboardModelLayout: "auto",
+  leaderboardModelFilter: "all",
+  leaderboardModelSort: "rank",
+  leaderboardOtherModelSort: "observed",
   leaderboardScatterXAxis: "price",
   agreementRepresentativePolicy: "latest",
   scatterShowCi: true,
@@ -76,9 +85,8 @@ const state = {
   priceScatterCostMode: "total",
   timeScatterMode: "date",
   speedScatterViewport: null,
-  radarAxis: "tag",
+  radarAxis: DEFAULT_RADAR_AXIS,
   radarScale: "contrast",
-  tokenSignalsVisibleCount: TOKEN_SIGNAL_PAGE_SIZE,
   bestByTaskVisibleCount: BEST_BY_TASK_PAGE_SIZE,
   radarVisibleSeriesCount: RADAR_MODEL_PAGE_SIZE,
   hideNoAccuracy: false,
@@ -153,6 +161,8 @@ const els = {
   tagChips: document.querySelector("#tagChips"),
   heroTitle: document.querySelector("#heroTitle"),
   heroSubtitle: document.querySelector("#heroSubtitle"),
+  sourceMenu: document.querySelector("#sourceMenu"),
+  sourceBadge: document.querySelector("#sourceBadge"),
   loadingNotice: document.querySelector("#loadingNotice"),
   loadingNoticeMessage: document.querySelector("#loadingNoticeMessage"),
   loadingProgress: document.querySelector("#loadingProgress"),
@@ -160,19 +170,20 @@ const els = {
   loadingProgressPercent: document.querySelector("#loadingProgressPercent"),
   loadingProgressTrack: document.querySelector("#loadingProgressTrack"),
   loadingProgressFill: document.querySelector("#loadingProgressFill"),
-  btnAutoServer: document.querySelector("#btnAutoServer"),
   btnOpenFolder: document.querySelector("#btnOpenFolder"),
   reloadBtn: document.querySelector("#reloadBtn"),
   shareUrlBtn: document.querySelector("#shareUrlBtn"),
+  shareButtonLabel: document.querySelector("#shareButtonLabel"),
   sourceStatus: document.querySelector("#sourceStatus"),
   sourceWarnings: document.querySelector("#sourceWarnings"),
   leaderboardTabs: document.querySelector("#leaderboardTabs"),
   leaderboardGroupSwitch: document.querySelector("#leaderboardGroupSwitch"),
   leaderboardChartToggle: document.querySelector("#leaderboardChartToggle"),
+  customLeaderboardToggle: document.querySelector("#customLeaderboardToggle"),
+  customLeaderboardControls: document.querySelector("#customLeaderboardControls"),
+  runTableColumns: document.querySelector("#runTableColumns"),
+  leaderboardMethod: document.querySelector("#leaderboardMethod"),
   leaderboardChart: document.querySelector("#leaderboardChart"),
-  tokenChart: document.querySelector("#tokenChart"),
-  runsTableBody: document.querySelector("#runsTableBody"),
-  tableMeta: document.querySelector("#tableMeta"),
   runModal: document.querySelector("#runModal"),
   runModalTitle: document.querySelector("#runModalTitle"),
   runModalMeta: document.querySelector("#runModalMeta"),
@@ -206,6 +217,9 @@ const RADAR_SCALE_KEYS = new Set(["linear", "contrast"]);
 const LEADERBOARD_TAB_KEYS = new Set(["chart", "scatter", "table", "radar", "agreement", "custom"]);
 const AGREEMENT_VIEW_MODE_KEYS = new Set(["same_model", "cross_model"]);
 const LEADERBOARD_CHART_GROUP_BY_KEYS = new Set(["none", "model", "task"]);
+const MODEL_LEADERBOARD_LAYOUT_KEYS = new Set(["auto", "table", "chart"]);
+const MODEL_LEADERBOARD_FILTER_KEYS = new Set(["all", "ranked", "other", "missing"]);
+const MODEL_LEADERBOARD_SORT_KEYS = new Set(["rank", "observed", "coverage"]);
 const LEADERBOARD_SCATTER_X_AXIS_KEYS = new Set(["price", "time"]);
 const PRICE_SCATTER_COST_MODE_KEYS = new Set(["total", "per_prompt"]);
 const AGREEMENT_REPRESENTATIVE_POLICY_KEYS = new Set(["latest", "best_accuracy"]);
@@ -219,9 +233,10 @@ const LEADERBOARD_TABLE_METRICS = [
   "macro_recall",
   "calibration_ece",
 ];
-const LEADERBOARD_TABLE_SORTABLE_KEYS = new Set(["run", "timestamp", ...LEADERBOARD_TABLE_METRICS]);
+const DEFAULT_LEADERBOARD_TABLE_COLUMNS = ["run", "timestamp", ...LEADERBOARD_TABLE_METRICS];
 const SORT_DIRECTIONS = new Set(["asc", "desc"]);
 let leaderboardMetricsScrollCleanup = null;
+let modelLeaderboardResizeObserver = null;
 let urlStateSyncEnabled = false;
 let shareButtonResetTimer = null;
 
@@ -235,6 +250,36 @@ const METRIC_LABELS = {
   macro_recall: "Macro Recall",
   calibration_ece: "Calibration ECE",
 };
+
+const LEADERBOARD_TABLE_COLUMNS = [
+  { key: "run", label: "Run", type: "text", value: getLeaderboardMetricsTableRunLabel },
+  { key: "task", label: "Task", type: "text", value: (run) => run.task },
+  { key: "model", label: "Model", type: "text", value: getRunModelDisplayName },
+  { key: "provider", label: "Provider", type: "text", value: (run) => providerLabel(run.apiProvider) },
+  { key: "tags", label: "Tags", type: "text", value: (run) => run.tagsDisplay },
+  { key: "timestamp", label: "Date", value: (run) => parseTimestampToMs(run.timestamp), format: (_, run) => formatDateOnly(run.timestamp) },
+  { key: "timestamp_full", label: "Timestamp", value: (run) => parseTimestampToMs(run.timestamp), format: (_, run) => formatTs(run.timestamp) },
+  ...LEADERBOARD_TABLE_METRICS.map((key) => ({
+    key, label: METRIC_LABELS[key], type: "metric",
+    value: (run) => getMetricValueForRun(run, key),
+    format: (value) => formatMetric(key, value),
+  })),
+  { key: "predictions", label: "Predictions", value: (run) => run.predictionCount },
+  { key: "evaluated_examples", label: "Evaluated Examples", value: (run) => run.totalExamples },
+  { key: "requests", label: "Requests", value: (run) => run.requestsTotal },
+  { key: "input_tokens", label: "Input Tokens", value: (run) => run.inputTokensTotal },
+  { key: "cached_input_tokens", label: "Cached Input Tokens", value: (run) => run.cachedInputTokensTotal ?? run.cachedTokens },
+  { key: "output_tokens", label: "Output Tokens", value: (run) => run.outputTokensTotal },
+  { key: "thinking_tokens", label: "Thinking Tokens", value: (run) => run.thinkingTokensTotal },
+  { key: "mean_request_duration", label: "Mean Request Duration", value: (run) => run.meanRequestDurationSeconds,
+    format: (value) => value == null ? "N/A" : `${formatNum(value, 3)} s`, direction: "asc" },
+  { key: "runtime", label: "Runtime", value: (run) => run.overallTimeSeconds,
+    format: (value, run) => (run.overallTimeHuman || Number.isFinite(value)) ? formatRunRuntime(run) : "N/A" },
+  { key: "run_status", label: "Run Status", type: "text", value: (run) => run.rawMetrics?.stop_reason || "No recorded stop reason" },
+  { key: "file", label: "File", type: "text", value: (run) => run.fileName },
+];
+const LEADERBOARD_TABLE_COLUMN_BY_KEY = new Map(LEADERBOARD_TABLE_COLUMNS.map((column) => [column.key, column]));
+const LEADERBOARD_TABLE_SORTABLE_KEYS = new Set(LEADERBOARD_TABLE_COLUMN_BY_KEY.keys());
 
 const AGREEMENT_REPRESENTATIVE_POLICY_LABELS = {
   latest: "Latest",
@@ -861,9 +906,22 @@ function buildPriceScatterPointLabelText(entry, groupBy, priceLabelText) {
   return priceLabelText;
 }
 
+function normalizeLeaderboardTableColumns(selection) {
+  if (!Array.isArray(selection)) return [...DEFAULT_LEADERBOARD_TABLE_COLUMNS];
+  const selected = new Set(selection);
+  const keys = LEADERBOARD_TABLE_COLUMNS.filter((column) => selected.has(column.key)).map((column) => column.key);
+  return keys.length ? keys : [...DEFAULT_LEADERBOARD_TABLE_COLUMNS];
+}
+
+function getDefaultTableSortDirection(key) {
+  const column = LEADERBOARD_TABLE_COLUMN_BY_KEY.get(key);
+  return column.direction || (column.type === "text" ? "asc" : getDefaultSortDirectionForMetric(key));
+}
+
 function resolveLeaderboardMetricsTableSortSpec() {
+  const visible = normalizeLeaderboardTableColumns(state.leaderboardTableColumns);
   const isExplicitSort =
-    LEADERBOARD_TABLE_SORTABLE_KEYS.has(state.leaderboardTableSortKey) &&
+    visible.includes(state.leaderboardTableSortKey) &&
     SORT_DIRECTIONS.has(state.leaderboardTableSortDirection);
   if (isExplicitSort) {
     return {
@@ -871,44 +929,36 @@ function resolveLeaderboardMetricsTableSortSpec() {
       direction: state.leaderboardTableSortDirection,
     };
   }
+  const key = visible.includes("accuracy") ? "accuracy" : visible[0];
   return {
-    key: state.sortBy,
-    direction: getDefaultSortDirectionForMetric(state.sortBy),
+    key,
+    direction: getDefaultTableSortDirection(key),
   };
 }
 
 function compareLeaderboardMetricsTableRows(runA, runB, sortSpec) {
-  const key = sortSpec && sortSpec.key ? sortSpec.key : state.sortBy;
+  const key = sortSpec?.key || "accuracy";
   const direction = sortSpec && sortSpec.direction === "asc" ? "asc" : "desc";
-  let diff = 0;
-
-  if (key === "run") {
-    diff = getLeaderboardMetricsTableRunLabel(runA).localeCompare(
-      getLeaderboardMetricsTableRunLabel(runB)
-    );
-  } else if (key === "timestamp") {
-    const tsA = parseTimestampToMs(runA && runA.timestamp);
-    const tsB = parseTimestampToMs(runB && runB.timestamp);
-    diff = compareNullableNumbers(Number.isFinite(tsA) ? tsA : null, Number.isFinite(tsB) ? tsB : null);
-  } else {
-    diff = compareNullableNumbers(getMetricValueForRun(runA, key), getMetricValueForRun(runB, key));
+  const column = LEADERBOARD_TABLE_COLUMN_BY_KEY.get(key);
+  const valueA = column.value(runA);
+  const valueB = column.value(runB);
+  const valid = column.type === "text" ? (value) => Boolean(asTrimmedString(value)) : Number.isFinite;
+  const aValid = valid(valueA);
+  const bValid = valid(valueB);
+  // Unknown values stay at the end in both sort directions.
+  if (aValid !== bValid) return aValid ? -1 : 1;
+  if (aValid) {
+    const diff = column.type === "text" ? valueA.localeCompare(valueB) : valueA - valueB;
+    if (diff) return direction === "desc" ? -diff : diff;
   }
-
-  if (direction === "desc") {
-    diff *= -1;
-  }
-  if (diff !== 0) {
-    return diff;
-  }
-  const tsCmp = parseRunTimestampMs(runB) - parseRunTimestampMs(runA);
-  if (tsCmp !== 0) {
-    return tsCmp;
-  }
+  const tsA = parseRunTimestampMs(runA);
+  const tsB = parseRunTimestampMs(runB);
+  if (tsA !== tsB) return tsB > tsA ? 1 : -1;
   return runA.fileName.localeCompare(runB.fileName);
 }
 
 function setLeaderboardMetricsTableSort(nextKey) {
-  if (!LEADERBOARD_TABLE_SORTABLE_KEYS.has(nextKey)) {
+  if (!normalizeLeaderboardTableColumns(state.leaderboardTableColumns).includes(nextKey)) {
     return;
   }
   const current = resolveLeaderboardMetricsTableSortSpec();
@@ -917,11 +967,64 @@ function setLeaderboardMetricsTableSort(nextKey) {
     state.leaderboardTableSortDirection = current.direction === "asc" ? "desc" : "asc";
   } else {
     state.leaderboardTableSortKey = nextKey;
-    state.leaderboardTableSortDirection =
-      nextKey === "run" ? "asc" : getDefaultSortDirectionForMetric(nextKey);
+    state.leaderboardTableSortDirection = getDefaultTableSortDirection(nextKey);
   }
   persistUiState();
-  render();
+  renderLeaderboard(state.filtered);
+  els.leaderboardChart.querySelector(`[data-sort-key="${nextKey}"]`)?.focus({ preventScroll: true });
+}
+
+function setLeaderboardTableColumns(selection, focusSelector) {
+  state.leaderboardTableColumns = normalizeLeaderboardTableColumns(selection);
+  if (!state.leaderboardTableColumns.includes(state.leaderboardTableSortKey)) {
+    state.leaderboardTableSortKey = null;
+    state.leaderboardTableSortDirection = null;
+  }
+  persistUiState();
+  renderLeaderboard(state.filtered);
+  els.runTableColumns.querySelector(focusSelector)?.focus({ preventScroll: true });
+}
+
+function renderRunTableColumnPicker(container, open = false) {
+  const selected = new Set(normalizeLeaderboardTableColumns(state.leaderboardTableColumns));
+  const options = document.createElement("details");
+  options.className = "dashboard-popover run-table-column-picker";
+  options.open = open;
+  const summary = document.createElement("summary");
+  summary.className = "compact-control";
+  summary.textContent = `Columns (${selected.size})`;
+  const body = document.createElement("div");
+  body.className = "dashboard-popover-body run-table-column-menu";
+  const choices = document.createElement("div");
+  choices.className = "run-table-column-choices";
+  choices.setAttribute("role", "group");
+  choices.setAttribute("aria-label", "Visible run table columns");
+  LEADERBOARD_TABLE_COLUMNS.forEach((column) => {
+    const label = document.createElement("label");
+    label.className = "run-table-column-choice checkbox";
+    const input = document.createElement("input");
+    input.type = "checkbox";
+    input.value = column.key;
+    input.checked = selected.has(column.key);
+    input.disabled = input.checked && selected.size === 1;
+    const text = document.createElement("span");
+    text.textContent = column.label;
+    label.append(input, text);
+    input.addEventListener("change", () => {
+      if (input.checked) selected.add(column.key);
+      else selected.delete(column.key);
+      setLeaderboardTableColumns([...selected], `input[value="${column.key}"]`);
+    });
+    choices.appendChild(label);
+  });
+  const reset = document.createElement("button");
+  reset.type = "button";
+  reset.className = "btn run-table-columns-reset";
+  reset.textContent = "Reset columns";
+  reset.addEventListener("click", () => setLeaderboardTableColumns(DEFAULT_LEADERBOARD_TABLE_COLUMNS, ".run-table-columns-reset"));
+  body.append(choices, reset);
+  options.append(summary, body);
+  container.appendChild(options);
 }
 
 function getConfiguredControl(run, key) {
@@ -952,6 +1055,14 @@ function getRunEffortSuffix(run) {
 function normalizeDashboardTaskName(task) {
   const name = asTrimmedString(task);
   return name === "like-inter" ? "*like* discourse/pragm" : name;
+}
+
+function normalizeDashboardModelName(model) {
+  const name = asTrimmedString(model);
+  if (name === "gpt-oss-120b:free" || name === "openai/gpt-oss-120b:free") {
+    return "gpt-oss-120b";
+  }
+  return name;
 }
 
 function getRunModelDisplayName(run) {
@@ -1086,6 +1197,8 @@ function normalizeRun(filePath, payload) {
   normalizedRun.pricing = pricing;
   normalizedRun.estimatedCostUsd = pricing && safeNum(pricing.estimatedCostUsd) !== null ? pricing.estimatedCostUsd : null;
   normalizedRun.pricingStatus = pricing ? pricing.statusLabel : "catalog unavailable";
+  // Resolve prices using the original API identifier before grouping model variants.
+  normalizedRun.model = normalizeDashboardModelName(normalizedRun.model);
 
   return normalizedRun;
 }
@@ -1119,7 +1232,7 @@ function normalizeAgreementRepresentative(rawRepresentative) {
   }
   return {
     provider: asTrimmedString(rawRepresentative.provider),
-    model: asTrimmedString(rawRepresentative.model),
+    model: normalizeDashboardModelName(rawRepresentative.model),
     runStem: asTrimmedString(rawRepresentative.run_stem),
     metricsFile: asTrimmedString(rawRepresentative.metrics_file),
     timestamp: asTrimmedString(rawRepresentative.timestamp),
@@ -1145,7 +1258,7 @@ function normalizeAgreementGroupEntry(rawEntry, policy = "") {
     taskNamesSeen: uniqueNonEmptyStrings((rawEntry.task_names_seen || []).map(normalizeDashboardTaskName)),
     tagsDisplay: asTrimmedString(rawEntry.tags_display),
     provider: asTrimmedString(rawEntry.provider),
-    model: asTrimmedString(rawEntry.model),
+    model: normalizeDashboardModelName(rawEntry.model),
     runCount: safeNum(rawEntry.run_count),
     modelCount: safeNum(rawEntry.model_count),
     alphaNominal: safeNum(rawEntry.alpha_nominal),
@@ -1243,7 +1356,7 @@ function normalizeAgreementClusterEntry(rawEntry, policy = "", scope = "") {
     taskNamesSeen: uniqueNonEmptyStrings((rawEntry.task_names_seen || []).map(normalizeDashboardTaskName)),
     tagsDisplay: asTrimmedString(rawEntry.tags_display),
     provider: asTrimmedString(rawEntry.provider),
-    model: asTrimmedString(rawEntry.model),
+    model: normalizeDashboardModelName(rawEntry.model),
     runCount: safeNum(rawEntry.run_count),
     modelCount: safeNum(rawEntry.model_count),
     distanceMetric: asTrimmedString(rawEntry.distance_metric),
@@ -1918,12 +2031,20 @@ function warningSummary(warnings, maxItems = 3) {
 function updateSourceStatus() {
   els.sourceStatus.textContent = `Mode: ${state.sourceMode} | Files: ${state.sourceFileCount} | Warnings: ${state.warnings.length}`;
 
+  const fileLabel = `${formatNum(state.sourceFileCount, 0)} ${state.sourceFileCount === 1 ? "file" : "files"}`;
+  els.sourceBadge.textContent = state.sourceMode === "none" ? "Choose source" : fileLabel;
+  if (state.warnings.length) {
+    els.sourceBadge.append(` · ${state.warnings.length} ${state.warnings.length === 1 ? "warning" : "warnings"}`);
+  }
+  els.sourceBadge.classList.toggle("has-warnings", state.warnings.length > 0);
+
   const summary = warningSummary(state.warnings);
   els.sourceWarnings.textContent = summary ? `Warnings: ${summary}` : "";
 }
 
 function persistUiState() {
   const payload = {
+    viewSettingsVersion: VIEW_SETTINGS_VERSION,
     selectedTasks: state.selectedTasks,
     selectedModels: state.selectedModels,
     modelFilters: state.modelFilters,
@@ -1936,6 +2057,7 @@ function persistUiState() {
     sortBy: state.sortBy,
     leaderboardTableSortKey: state.leaderboardTableSortKey,
     leaderboardTableSortDirection: state.leaderboardTableSortDirection,
+    leaderboardTableColumns: state.leaderboardTableColumns,
     leaderboardTab: state.leaderboardTab,
     customLeaderboard: state.customLeaderboard,
     agreementViewMode: state.agreementViewMode,
@@ -1943,6 +2065,10 @@ function persistUiState() {
     leaderboardScatterGroupBy: state.leaderboardScatterGroupBy,
     leaderboardChartBestByTask: state.leaderboardChartBestByTask,
     leaderboardChartTaskAdjusted: state.leaderboardChartTaskAdjusted,
+    leaderboardModelLayout: state.leaderboardModelLayout,
+    leaderboardModelFilter: state.leaderboardModelFilter,
+    leaderboardModelSort: state.leaderboardModelSort,
+    leaderboardOtherModelSort: state.leaderboardOtherModelSort,
     leaderboardScatterXAxis: state.leaderboardScatterXAxis,
     agreementRepresentativePolicy: state.agreementRepresentativePolicy,
     scatterShowCi: state.scatterShowCi,
@@ -1973,6 +2099,7 @@ function restoreUiState() {
     }
     const payload = JSON.parse(raw);
     if (payload && typeof payload === "object") {
+      const currentViewDefaults = payload.viewSettingsVersion === VIEW_SETTINGS_VERSION;
       state.customLeaderboard = window.DHAIBenchCustomLeaderboard.normalizeSettings(payload.customLeaderboard);
       if (Array.isArray(payload.selectedTasks)) {
         state.selectedTasks = uniqueNonEmptyStrings(payload.selectedTasks);
@@ -2014,6 +2141,9 @@ function restoreUiState() {
       ) {
         state.leaderboardTableSortDirection = payload.leaderboardTableSortDirection;
       }
+      if (Array.isArray(payload.leaderboardTableColumns)) {
+        state.leaderboardTableColumns = normalizeLeaderboardTableColumns(payload.leaderboardTableColumns);
+      }
       if (typeof payload.leaderboardTab === "string") {
         if (LEADERBOARD_TAB_KEYS.has(payload.leaderboardTab)) {
           state.leaderboardTab = payload.leaderboardTab;
@@ -2030,7 +2160,8 @@ function restoreUiState() {
       }
       if (
         typeof payload.agreementViewMode === "string" &&
-        AGREEMENT_VIEW_MODE_KEYS.has(payload.agreementViewMode)
+        AGREEMENT_VIEW_MODE_KEYS.has(payload.agreementViewMode) &&
+        (currentViewDefaults || payload.agreementViewMode !== "same_model")
       ) {
         state.agreementViewMode = payload.agreementViewMode;
       }
@@ -2051,6 +2182,18 @@ function restoreUiState() {
       }
       if (typeof payload.leaderboardChartTaskAdjusted === "boolean") {
         state.leaderboardChartTaskAdjusted = payload.leaderboardChartTaskAdjusted;
+      }
+      if (MODEL_LEADERBOARD_LAYOUT_KEYS.has(payload.leaderboardModelLayout)) {
+        state.leaderboardModelLayout = payload.leaderboardModelLayout;
+      }
+      if (MODEL_LEADERBOARD_FILTER_KEYS.has(payload.leaderboardModelFilter)) {
+        state.leaderboardModelFilter = payload.leaderboardModelFilter;
+      }
+      if (MODEL_LEADERBOARD_SORT_KEYS.has(payload.leaderboardModelSort)) {
+        state.leaderboardModelSort = payload.leaderboardModelSort;
+      }
+      if (["observed", "coverage"].includes(payload.leaderboardOtherModelSort)) {
+        state.leaderboardOtherModelSort = payload.leaderboardOtherModelSort;
       }
       if (
         typeof payload.leaderboardScatterXAxis === "string" &&
@@ -2086,7 +2229,7 @@ function restoreUiState() {
       ) {
         state.priceScatterCostMode = payload.priceScatterCostMode;
       }
-      if (typeof payload.radarAxis === "string" && RADAR_AXIS_KEYS.has(payload.radarAxis)) {
+      if (RADAR_AXIS_KEYS.has(payload.radarAxis) && (currentViewDefaults || payload.radarAxis !== "tag")) {
         state.radarAxis = payload.radarAxis;
       }
       if (typeof payload.radarScale === "string") {
@@ -2274,7 +2417,11 @@ function buildShareSearchParams() {
   if (state.leaderboardTableSortKey && state.leaderboardTableSortDirection) {
     params.set("tableSort", `${state.leaderboardTableSortKey}:${state.leaderboardTableSortDirection}`);
   }
-  if (state.agreementViewMode !== "same_model") {
+  const tableColumns = normalizeLeaderboardTableColumns(state.leaderboardTableColumns);
+  if (tableColumns.join(",") !== DEFAULT_LEADERBOARD_TABLE_COLUMNS.join(",")) {
+    params.set("tableColumns", tableColumns.join(","));
+  }
+  if (state.agreementViewMode !== DEFAULT_AGREEMENT_VIEW_MODE) {
     params.set("agreement", state.agreementViewMode);
   }
   if (state.agreementRepresentativePolicy !== "latest") {
@@ -2291,6 +2438,18 @@ function buildShareSearchParams() {
   }
   if (!state.leaderboardChartTaskAdjusted) {
     params.set("taskAdjusted", "0");
+  }
+  if (state.leaderboardModelLayout !== "auto") {
+    params.set("modelLayout", state.leaderboardModelLayout);
+  }
+  if (state.leaderboardModelFilter !== "all") {
+    params.set("modelFilter", state.leaderboardModelFilter);
+  }
+  if (state.leaderboardModelSort !== "rank") {
+    params.set("modelSort", state.leaderboardModelSort);
+  }
+  if (state.leaderboardOtherModelSort !== "observed") {
+    params.set("otherSort", state.leaderboardOtherModelSort);
   }
   if (state.leaderboardScatterXAxis !== "price") {
     params.set("scatterX", state.leaderboardScatterXAxis);
@@ -2309,7 +2468,7 @@ function buildShareSearchParams() {
   if (state.priceScatterCostMode !== "total") {
     params.set("priceMode", state.priceScatterCostMode);
   }
-  if (state.radarAxis !== "tag") {
+  if (state.radarAxis !== DEFAULT_RADAR_AXIS) {
     params.set("radarAxis", state.radarAxis);
   }
   if (state.radarScale !== "contrast") {
@@ -2337,7 +2496,7 @@ function buildShareSearchParams() {
   }
 
   if ([...params.keys()].length) {
-    params.set("v", "1");
+    params.set("v", String(VIEW_SETTINGS_VERSION));
   }
   return params;
 }
@@ -2382,12 +2541,17 @@ function applyShareStateFromUrl() {
     "tab",
     "custom",
     "tableSort",
+    "tableColumns",
     "agreement",
     "rep",
     "chartGroup",
     "scatterGroup",
     "bestTask",
     "taskAdjusted",
+    "modelLayout",
+    "modelFilter",
+    "modelSort",
+    "otherSort",
     "scatterX",
     "scatterCi",
     "tsLabels",
@@ -2404,6 +2568,8 @@ function applyShareStateFromUrl() {
   if (!shareKeys.some((key) => params.has(key))) {
     return false;
   }
+  const legacyViewLink = params.get("v") === "1";
+  const tab = asTrimmedString(params.get("tab"));
 
   state.selectedTasks = [];
   state.selectedModels = [];
@@ -2414,6 +2580,7 @@ function applyShareStateFromUrl() {
   state.sortBy = "accuracy";
   state.leaderboardTableSortKey = null;
   state.leaderboardTableSortDirection = null;
+  state.leaderboardTableColumns = null;
   state.leaderboardTab = "chart";
   state.customLeaderboard = window.DHAIBenchCustomLeaderboard.normalizeSettings();
   if (params.has("custom")) {
@@ -2423,11 +2590,29 @@ function applyShareStateFromUrl() {
       // Invalid shared settings fall back to equal weights and accuracy.
     }
   }
-  state.agreementViewMode = "same_model";
+  // Keep the original display mode for old links to an Agreement view or tree.
+  state.agreementViewMode = legacyViewLink && (tab === "agreement" || params.has("cluster"))
+    ? "same_model" : DEFAULT_AGREEMENT_VIEW_MODE;
   state.leaderboardChartGroupBy = "model";
   state.leaderboardScatterGroupBy = "none";
   state.leaderboardChartBestByTask = false;
   state.leaderboardChartTaskAdjusted = parseBoolParam(params, "taskAdjusted", true);
+  state.leaderboardModelLayout = "auto";
+  state.leaderboardModelFilter = "all";
+  state.leaderboardModelSort = "rank";
+  state.leaderboardOtherModelSort = "observed";
+  if (MODEL_LEADERBOARD_LAYOUT_KEYS.has(params.get("modelLayout"))) {
+    state.leaderboardModelLayout = params.get("modelLayout");
+  }
+  if (MODEL_LEADERBOARD_FILTER_KEYS.has(params.get("modelFilter"))) {
+    state.leaderboardModelFilter = params.get("modelFilter");
+  }
+  if (MODEL_LEADERBOARD_SORT_KEYS.has(params.get("modelSort"))) {
+    state.leaderboardModelSort = params.get("modelSort");
+  }
+  if (["observed", "coverage"].includes(params.get("otherSort"))) {
+    state.leaderboardOtherModelSort = params.get("otherSort");
+  }
   state.leaderboardScatterXAxis = "price";
   state.agreementRepresentativePolicy = "latest";
   state.scatterShowCi = true;
@@ -2437,7 +2622,7 @@ function applyShareStateFromUrl() {
   state.priceScatterCostMode = "total";
   state.timeScatterMode = "date";
   state.speedScatterViewport = null;
-  state.radarAxis = "tag";
+  state.radarAxis = legacyViewLink && tab === "radar" ? "tag" : DEFAULT_RADAR_AXIS;
   state.radarScale = "contrast";
   state.selectedRunPath = null;
   state.pendingSharedRunPath = null;
@@ -2465,7 +2650,6 @@ function applyShareStateFromUrl() {
   if (METRIC_KEYS.has(metric)) {
     state.sortBy = metric;
   }
-  const tab = asTrimmedString(params.get("tab"));
   if (LEADERBOARD_TAB_KEYS.has(tab)) {
     state.leaderboardTab = tab;
   }
@@ -2476,6 +2660,9 @@ function applyShareStateFromUrl() {
       state.leaderboardTableSortKey = key;
       state.leaderboardTableSortDirection = direction;
     }
+  }
+  if (params.has("tableColumns")) {
+    state.leaderboardTableColumns = normalizeLeaderboardTableColumns(params.get("tableColumns").split(","));
   }
   const agreementMode = asTrimmedString(params.get("agreement"));
   if (AGREEMENT_VIEW_MODE_KEYS.has(agreementMode)) {
@@ -2592,9 +2779,11 @@ function setShareButtonStatus(message) {
   window.clearTimeout(shareButtonResetTimer);
   els.shareUrlBtn.title = message;
   els.shareUrlBtn.setAttribute("aria-label", message);
+  els.shareButtonLabel.textContent = message;
   shareButtonResetTimer = window.setTimeout(() => {
     els.shareUrlBtn.title = "Copy Share Link";
     els.shareUrlBtn.setAttribute("aria-label", "Copy Share Link");
+    els.shareButtonLabel.textContent = "Share";
   }, 1600);
 }
 
@@ -2938,6 +3127,7 @@ function setLeaderboardTab(tab) {
   if (!LEADERBOARD_TAB_KEYS.has(tab) || state.leaderboardTab === tab) {
     return;
   }
+  if (tab === "custom") state.customWeightsExpanded = false;
   state.leaderboardTab = tab;
   persistUiState();
   renderLeaderboard(state.filtered);
@@ -2954,13 +3144,14 @@ function setLeaderboardChartBestByTask(nextValue) {
   }
   persistUiState();
   renderLeaderboard(state.filtered);
+  els.leaderboardChartToggle.querySelector(".best-run-per-task-toggle")?.focus({ preventScroll: true });
 }
 
 function setLeaderboardChartTaskAdjusted(nextValue) {
   state.leaderboardChartTaskAdjusted = Boolean(nextValue);
   persistUiState();
   renderLeaderboard(state.filtered);
-  els.leaderboardChart.querySelector(".task-adjusted-toggle")?.focus({ preventScroll: true });
+  els.leaderboardChartToggle.querySelector(".task-adjusted-toggle")?.focus({ preventScroll: true });
 }
 
 function setLeaderboardScatterXAxis(nextAxis) {
@@ -3117,7 +3308,9 @@ function setupFilterChoiceSort(toggles, stateKey, renderChoices) {
     for (const toggle of toggles) {
       const active = toggle.dataset.sortKey === state[stateKey];
       toggle.setAttribute("aria-pressed", String(active));
-      toggle.title = active ? "Sort alphabetically (A–Z)" : `${toggle.getAttribute("aria-label")} (most first)`;
+      toggle.title = toggle.dataset.sortKey === "name" || active
+        ? "Sort alphabetically (A–Z)"
+        : `${toggle.getAttribute("aria-label")} (most first)`;
     }
   };
   updateToggles();
@@ -3422,6 +3615,13 @@ function setupResponsiveShell() {
     if (event.key !== "Escape" || event.defaultPrevented) {
       return;
     }
+    const popover = document.activeElement?.closest(".dashboard-popover[open]")
+      || document.querySelector(".dashboard-popover[open]");
+    if (popover) {
+      popover.open = false;
+      popover.querySelector("summary")?.focus({ preventScroll: true });
+      return;
+    }
     const open = sidebarFilterPanels.find(({ panel }) => !panel.hidden);
     if (open) {
       setPickerExpanded(open.toggle, open.panel, false);
@@ -3431,22 +3631,29 @@ function setupResponsiveShell() {
     }
   });
 
+  document.addEventListener("pointerdown", (event) => {
+    document.querySelectorAll(".dashboard-popover[open]").forEach((popover) => {
+      if (!popover.contains(event.target)) popover.open = false;
+    });
+  });
+
   handleViewportChange();
   updateMobileFilterSummary();
   updateSidebarScrollAffordances();
 }
 
 function setupSourceControls() {
-  els.btnAutoServer.addEventListener("click", () => {
-    activateServerSource();
-  });
-
+  function closeSourceMenu() {
+    els.sourceMenu.open = false;
+    els.sourceMenu.querySelector("summary").focus({ preventScroll: true });
+  }
   els.btnOpenFolder.addEventListener("click", async () => {
     if (!supportsDirectoryPicker()) {
       renderError("Open Metrics Folder is not supported by this browser.", true);
       return;
     }
     try {
+      closeSourceMenu();
       const handle = await window.showDirectoryPicker({ mode: "read" });
       state.activeDirectoryHandle = handle;
       state.activeFiles = [];
@@ -3460,6 +3667,7 @@ function setupSourceControls() {
   });
 
   els.reloadBtn.addEventListener("click", async () => {
+    closeSourceMenu();
     if (state.sourceMode === "folder" && state.activeDirectoryHandle) {
       await activateFolderSource(state.activeDirectoryHandle);
       return;
@@ -3513,6 +3721,14 @@ function resolveLeaderboardBarMax(metricKey, values) {
     return 1;
   }
   return Math.max(...finiteValues, 1);
+}
+
+function normalizeLeaderboardBarPosition(metricKey, value, max) {
+  if (!Number.isFinite(value)) return 0;
+  if (metricKey === "cohen_kappa") {
+    return (Math.max(-1, Math.min(1, value)) + 1) / 2;
+  }
+  return max > 0 ? Math.max(0, Math.min(1, value / max)) : 0;
 }
 
 function formatMetric(metricKey, value, digits = 2, suffix = "") {
@@ -3868,7 +4084,7 @@ function formatDateOnly(ts) {
 }
 
 function setSourceControlsDisabled(disabled) {
-  [els.btnAutoServer, els.btnOpenFolder, els.reloadBtn].forEach((button) => {
+  [els.btnOpenFolder, els.reloadBtn].forEach((button) => {
     if (!button) {
       return;
     }
@@ -4139,15 +4355,27 @@ function renderTagControls() {
 }
 
 function renderComparisonSummary(runs) {
-  const selectedTaskCount = state.selectedTasks.length;
-  els.heroTitle.textContent = selectedTaskCount === 0 ? "All Tasks" : `${selectedTaskCount} Task(s) Selected`;
-  const usingModelFacets = hasModelFilters();
-  const selectedModelCount = usingModelFacets ? new Set(runs.map((run) => run.model)).size : state.selectedModels.length;
-  const modelScope = selectedModelCount === 0 && !usingModelFacets ? "all models" : `${selectedModelCount} model(s)`;
-  const temperatureScope = hasSelectedTemperatureTag()
+  const modelCount = new Set(runs.map((run) => run.model)).size;
+  const taskCount = new Set(runs.map((run) => run.task)).size;
+  const inspectableRuns = getMatchingRuns({ includeTemperatureOverrides: true });
+  const inspectableModelCount = new Set(inspectableRuns.map((run) => run.model)).size;
+  const taskScope = state.selectedTasks.length
+    ? `${formatNum(state.selectedTasks.length, 0)} selected ${state.selectedTasks.length === 1 ? "task" : "tasks"}`
+    : `${formatNum(taskCount, 0)} ${taskCount === 1 ? "task" : "tasks"}`;
+  const chartTitle = state.leaderboardChartBestByTask ? "Best run per task" : {
+    model: "Model leaderboard",
+    task: "Task leaderboard",
+    none: "Run leaderboard",
+  }[state.leaderboardChartGroupBy];
+  const titles = { chart: chartTitle, custom: "Custom leaderboard", table: "Run table" };
+  els.heroTitle.textContent = titles[state.leaderboardTab] || "Benchmark results";
+  const modelScope = modelCount === inspectableModelCount ? formatNum(modelCount, 0) : `${formatNum(modelCount, 0)} of ${formatNum(inspectableModelCount, 0)}`;
+  const runScope = runs.length === inspectableRuns.length ? formatNum(runs.length, 0) : `${formatNum(runs.length, 0)} of ${formatNum(inspectableRuns.length, 0)}`;
+  els.heroSubtitle.textContent = `${taskScope} · ${modelScope} ${inspectableModelCount === 1 ? "model" : "models"} · ${runScope} ${inspectableRuns.length === 1 ? "run" : "runs"}`;
+  els.heroSubtitle.title = state.leaderboardTab === "table" ? "All runs matching the sidebar filters, including explicit-temperature runs."
+    : hasSelectedTemperatureTag()
     ? "Selected temperature tags include explicit-temperature runs in comparisons."
-    : "Explicit-temperature runs are excluded; select a temperature tag to compare them.";
-  els.heroSubtitle.textContent = `${formatNum(runs.length, 0)} runs in comparison (${modelScope}). ${temperatureScope}`;
+    : "Explicit-temperature runs are excluded from comparisons unless a temperature tag is selected.";
 }
 
 function createBarRow(
@@ -4177,13 +4405,7 @@ function createBarRow(
     node.classList.add(rowClass);
   }
 
-  const normalizeTrackPosition = (rawValue) => {
-    if (metricKey === "cohen_kappa") {
-      const clamped = Math.max(-1, Math.min(1, rawValue));
-      return (clamped + 1) / 2;
-    }
-    return max > 0 ? Math.max(0, Math.min(1, rawValue / max)) : 0;
-  };
+  const normalizeTrackPosition = (rawValue) => normalizeLeaderboardBarPosition(metricKey, rawValue, max);
   const ratio = normalizeTrackPosition(value);
   fillEl.style.width = `${ratio * 100}%`;
 
@@ -4557,31 +4779,51 @@ function renderLeaderboardTabControls() {
     return;
   }
   renderLeaderboardGroupSwitch();
-  if (els.leaderboardChartToggle) {
-    els.leaderboardChartToggle.hidden = true;
-    els.leaderboardChartToggle.innerHTML = "";
+  const optionsOpen = Boolean(els.leaderboardChartToggle.querySelector("details")?.open);
+  els.leaderboardChartToggle.hidden = state.leaderboardTab !== "chart";
+  els.leaderboardChartToggle.replaceChildren();
+  if (state.leaderboardTab === "chart") {
+    renderChartTabControls(els.leaderboardChartToggle, optionsOpen);
   }
+  const customActive = state.leaderboardTab === "custom";
+  els.customLeaderboardToggle.hidden = state.leaderboardTab !== "chart" && !customActive;
+  els.customLeaderboardToggle.classList.toggle("is-return", customActive);
+  const customAction = customActive ? "Back to Leaderboard" : "Custom Leaderboard";
+  els.customLeaderboardToggle.textContent = customAction;
+  els.customLeaderboardToggle.setAttribute("aria-label", customAction);
+  els.customLeaderboardToggle.onclick = () => {
+    setLeaderboardTab(customActive ? "chart" : "custom");
+    els.customLeaderboardToggle.focus({ preventScroll: true });
+  };
+  els.customLeaderboardControls.hidden = !customActive;
+  els.customLeaderboardControls.replaceChildren();
+  const columnsOpen = Boolean(els.runTableColumns.querySelector("details")?.open);
+  els.runTableColumns.hidden = state.leaderboardTab !== "table";
+  els.runTableColumns.replaceChildren();
+  if (state.leaderboardTab === "table") renderRunTableColumnPicker(els.runTableColumns, columnsOpen);
+  els.leaderboardMethod.hidden = true;
+  els.leaderboardMethod.replaceChildren();
   if (els.leaderboardMetricField) {
-    const hideMetricField = state.leaderboardTab === "agreement" || state.leaderboardTab === "custom";
+    const hideMetricField = ["agreement", "custom", "table"].includes(state.leaderboardTab);
     els.leaderboardMetricField.hidden = hideMetricField;
     els.leaderboardMetricField.style.display = hideMetricField ? "none" : "";
   }
   els.leaderboardTabs.setAttribute("aria-label", "Leaderboard views");
   els.leaderboardTabs.innerHTML = "";
   const tabs = [
-    { key: "chart", label: "Chart" },
-    { key: "scatter", label: "Scatter" },
-    { key: "table", label: "Table" },
+    { key: "chart", label: "Leaderboard" },
+    { key: "table", label: "Run table" },
+    { key: "scatter", label: "Scatter plot" },
     { key: "radar", label: "Radar" },
     { key: "agreement", label: "Agreement" },
-    { key: "custom", label: "Custom Leaderboard" },
   ];
+  const activeTab = customActive ? "chart" : state.leaderboardTab;
   tabs.forEach((tab) => {
     const button = document.createElement("button");
     button.type = "button";
-    button.className = `leaderboard-tab-btn${state.leaderboardTab === tab.key ? " active" : ""}`;
+    button.className = `leaderboard-tab-btn${activeTab === tab.key ? " active" : ""}`;
     button.setAttribute("aria-label", tab.label);
-    button.setAttribute("aria-pressed", state.leaderboardTab === tab.key ? "true" : "false");
+    button.setAttribute("aria-pressed", String(activeTab === tab.key));
     button.appendChild(createLeaderboardTabIcon(tab.key));
     const label = document.createElement("span");
     label.className = "leaderboard-tab-label";
@@ -4590,15 +4832,26 @@ function renderLeaderboardTabControls() {
     button.addEventListener("click", () => setLeaderboardTab(tab.key));
     els.leaderboardTabs.appendChild(button);
   });
-  if (state.leaderboardTab === "custom") {
-    requestAnimationFrame(() => {
-      const active = els.leaderboardTabs.querySelector(".active");
-      if (!active) return;
-      const bounds = els.leaderboardTabs.getBoundingClientRect();
-      const tabBounds = active.getBoundingClientRect();
-      if (tabBounds.right > bounds.right) els.leaderboardTabs.scrollLeft += tabBounds.right - bounds.right;
-    });
-  }
+  requestAnimationFrame(() => {
+    const active = els.leaderboardTabs.querySelector(".active");
+    if (!active) return;
+    const bounds = els.leaderboardTabs.getBoundingClientRect();
+    const tabBounds = active.getBoundingClientRect();
+    if (tabBounds.right > bounds.right) els.leaderboardTabs.scrollLeft += tabBounds.right - bounds.right;
+    if (tabBounds.left < bounds.left) els.leaderboardTabs.scrollLeft -= bounds.left - tabBounds.left;
+  });
+}
+
+function appendTaskAdjustedMethodology(container, comparison, metricKey) {
+  const method = document.createElement("p");
+  method.textContent = `The ranking averages repeated eligible runs within each model and task. Two-way least-squares regression with model and task effects estimates missing scores on ${metricKey === "accuracy" ? "the logit scale (accuracy is clipped to 0.1–99.9% for fitting)" : "the original metric scale"}. Measured task means and estimates are averaged equally. Task labels are assumed to identify comparable benchmark variants.`;
+  const uncertainty = document.createElement("p");
+  uncertainty.textContent = "Prediction ranges for adjusted scores are the central 95% of joint predictive draws while holding measured scores fixed. Expand a model to see its range. Estimates require at least two observed tasks, connected task coverage and residual degrees of freedom. Ranking requires at least half the included tasks (a minimum of two for a multi-task comparison).";
+  const reference = document.createElement("p");
+  reference.textContent = "The regression follows task, tag, date and model-facet filters and includes models outside the model-name selection. Known partial runs are excluded from the regression and remain in the observed scores. With no task selection, tasks with eligible scores define the comparison. TOP identifies the best individual run.";
+  const taskList = document.createElement("p");
+  taskList.textContent = `Included tasks (${comparison.tasks.length}) · ${comparison.tasks.join(" · ")}`;
+  container.append(method, uncertainty, reference, taskList);
 }
 
 function renderTaskAdjustedOrderNotes(container, comparison, entries, metricKey) {
@@ -4625,26 +4878,11 @@ function renderTaskAdjustedOrderNotes(container, comparison, entries, metricKey)
   const methodSummary = document.createElement("summary");
   methodSummary.textContent = "Ranking method and included tasks";
   methodology.appendChild(methodSummary);
-  const method = document.createElement("p");
-  method.textContent = `The ranking averages repeated eligible runs within each model and task. Two-way least-squares regression with model and task effects estimates missing scores on ${metricKey === "accuracy" ? "the logit scale (accuracy is clipped to 0.1–99.9% for fitting)" : "the original metric scale"}. Measured task means and estimates are averaged equally. Task labels are assumed to identify comparable benchmark variants.`;
-  const uncertainty = document.createElement("p");
-  uncertainty.textContent = "Prediction ranges for adjusted scores are the central 95% of joint predictive draws while holding measured scores fixed. Expand a model group to see its range. Estimates require at least two observed tasks, connected task coverage and residual degrees of freedom. Ranking requires at least half the included tasks (a minimum of two for a multi-task comparison).";
-  const reference = document.createElement("p");
-  reference.textContent = "The regression follows task, tag, date and model-facet filters and includes models outside the model-name selection. Known partial runs are excluded from the regression and remain in the observed chart. With no task selection, tasks with eligible scores define the comparison. TOP identifies the best individual run.";
-  const taskList = document.createElement("p");
-  taskList.textContent = `Included tasks (${taskCount}) · ${comparison.tasks.join(" · ")}`;
-  methodology.append(method, uncertainty, reference, taskList);
+  appendTaskAdjustedMethodology(methodology, comparison, metricKey);
   container.appendChild(methodology);
 }
 
-function appendTaskAdjustedScore(bar, adjustment, taskCount, metricKey, rank) {
-  const coverage = taskCount ? `${adjustment?.observedTaskCount ?? 0}/${taskCount} eligible` : "No eligible tasks";
-  const score = adjustment?.score;
-  const estimatedScore = Number.isFinite(score) ? `Adjusted ${formatMetric(metricKey, score)}` : "";
-  const annotation = document.createElement("span");
-  annotation.className = `task-adjusted-score${rank === null ? "" : " is-ranked"}`;
-  annotation.textContent = [rank === null ? "" : `#${rank}`, estimatedScore, coverage, rank === null ? "unranked" : ""].filter(Boolean).join(" · ");
-
+function getTaskAdjustmentDetails(adjustment, metricKey) {
   const details = [];
   if (adjustment?.predictionRange) {
     const { low, high } = adjustment.predictionRange;
@@ -4655,9 +4893,524 @@ function appendTaskAdjustedScore(bar, adjustment, taskCount, metricKey, rank) {
   } else if (!adjustment) {
     details.push("No eligible completed scores for the regression");
   }
+  return details;
+}
+
+function appendTaskAdjustedScore(bar, adjustment, taskCount, metricKey, rank) {
+  const coverage = taskCount ? `${adjustment?.observedTaskCount ?? 0}/${taskCount} eligible` : "No eligible tasks";
+  const score = adjustment?.score;
+  const estimatedScore = Number.isFinite(score) ? `Adjusted ${formatMetric(metricKey, score)}` : "";
+  const annotation = document.createElement("span");
+  annotation.className = `task-adjusted-score${rank === null ? "" : " is-ranked"}`;
+  annotation.textContent = [rank === null ? "" : `#${rank}`, estimatedScore, coverage, rank === null ? "unranked" : ""].filter(Boolean).join(" · ");
+
+  const details = getTaskAdjustmentDetails(adjustment, metricKey);
   annotation.title = [annotation.textContent, ...details].join(". ");
   bar.querySelector(".bar-value").appendChild(annotation);
   return details.length ? details.join(". ") : "";
+}
+
+function getLeaderboardTaskAdjustment(metricKey) {
+  if (!state.leaderboardChartTaskAdjusted || !metricsAggregationApi?.buildTaskAdjustedComparison) return null;
+  // Model-name selections change the visible rows while keeping the comparison basis.
+  return metricsAggregationApi.buildTaskAdjustedComparison(getMatchingRuns({ ignoreModels: true }), {
+    metricKey,
+    taskNames: state.selectedTasks,
+    getMetricValue: (run) => getMetricValueForRun(run, metricKey),
+  });
+}
+
+function getLeaderboardModelLabel(run, groupRuns) {
+  const sharedSuffix = getSharedRunEffortSuffix(groupRuns);
+  return sharedSuffix ? `${run.model} ${sharedSuffix}` : run.model;
+}
+
+function buildModelLeaderboardRows(runs, comparison, metricKey) {
+  const groups = new Map();
+  const adjustments = new Map((comparison?.rows ?? []).map((row) => [row.model, row]));
+  for (const run of runs) {
+    if (!groups.has(run.model)) groups.set(run.model, []);
+    groups.get(run.model).push(run);
+  }
+  const rows = Array.from(groups.entries(), ([model, modelRuns], index) => {
+    const sortedRuns = [...modelRuns].sort((a, b) =>
+      compareMetricNumbers(getMetricValueForRun(a, metricKey), getMetricValueForRun(b, metricKey), metricKey)
+      || parseRunTimestampMs(b) - parseRunTimestampMs(a)
+    );
+    const scoredRuns = sortedRuns.filter((run) => Number.isFinite(getMetricValueForRun(run, metricKey)));
+    const aggregate = buildBalancedGroupAggregate(scoredRuns, {
+      getUnitKey: (run) => asTrimmedString(run.task) || "Unknown task",
+      getMetricValue: (run) => getMetricValueForRun(run, metricKey),
+      getConfidenceRows: (unitRuns) => unitRuns.map((run) => getRunMetricConfidence(run, metricKey)),
+    });
+    const labelRuns = scoredRuns.length ? scoredRuns : sortedRuns;
+    const adjustment = adjustments.get(model) ?? null;
+    return {
+      model,
+      index,
+      key: `model:${model}`,
+      label: getLeaderboardModelLabel(labelRuns[0], labelRuns),
+      runs: sortedRuns,
+      scoredRunCount: scoredRuns.length,
+      observed: aggregate.metricValue,
+      units: aggregate.units,
+      ci: scoredRuns.length === 1 ? getRunMetricConfidence(scoredRuns[0], metricKey) : aggregate.ci,
+      adjustment,
+      coverage: comparison ? adjustment?.observedTaskCount ?? 0 : aggregate.unitCount,
+      category: aggregate.metricValue === null ? "missing" : adjustment?.ranked ? "ranked" : "other",
+      rank: null,
+    };
+  });
+
+  // Assign the adjusted ranks before changing the display order or category.
+  const ranked = rows.filter((row) => row.category === "ranked").sort((a, b) =>
+    compareMetricNumbers(a.adjustment.score, b.adjustment.score, metricKey) || a.label.localeCompare(b.label)
+  );
+  let rank = 0;
+  let lastScore = null;
+  ranked.forEach((row, index) => {
+    if (row.adjustment.score !== lastScore) {
+      rank = index + 1;
+      lastScore = row.adjustment.score;
+    }
+    row.rank = rank;
+  });
+  return rows;
+}
+
+function renderModelLeaderboardMethod(comparison, metricKey) {
+  const details = document.createElement("details");
+  details.className = "dashboard-popover leaderboard-method";
+  const summary = document.createElement("summary");
+  summary.className = "leaderboard-method-trigger";
+  summary.textContent = comparison ? "How ranking works" : "How scores work";
+  const body = document.createElement("div");
+  body.className = "dashboard-popover-body";
+  const observed = document.createElement("p");
+  observed.textContent = "Observed scores average repeated runs within each task first, then weight the scored tasks equally. Expand any model for its task means and individual runs.";
+  observed.textContent += comparison
+    ? " Background bars show the adjusted score for ranked models and the measured mean for other models."
+    : " Background bars show the measured mean.";
+  body.appendChild(observed);
+  if (supportsApproximateCi(metricKey)) {
+    const ci = document.createElement("p");
+    ci.textContent = "Observed 95% confidence intervals are approximated from evaluated example counts.";
+    body.appendChild(ci);
+  }
+  if (comparison) appendTaskAdjustedMethodology(body, comparison, metricKey);
+  const temperature = document.createElement("p");
+  temperature.textContent = "Explicit-temperature runs are excluded from comparisons unless a temperature tag is selected.";
+  body.appendChild(temperature);
+  details.append(summary, body);
+  els.leaderboardMethod.hidden = false;
+  els.leaderboardMethod.appendChild(details);
+}
+
+function createModelScoreNote(text, explanation) {
+  const note = document.createElement("span");
+  note.className = "model-score-annotation";
+  note.textContent = text;
+  note.title = explanation;
+  return note;
+}
+
+function createModelLeaderboardDetails(row, context) {
+  const { metricKey, metricLabel, comparison, topRunPath, barMax } = context;
+  const detail = document.createElement("div");
+  detail.className = "model-result-details";
+  const overview = document.createElement("p");
+  overview.className = "model-detail-overview";
+  const runCount = row.scoredRunCount === row.runs.length
+    ? `${row.runs.length} ${row.runs.length === 1 ? "run" : "runs"}`
+    : `${row.scoredRunCount} of ${row.runs.length} runs with scores`;
+  overview.textContent = `${runCount} · ${row.units.length} ${row.units.length === 1 ? "task" : "tasks"} with scores`;
+  if (row.observed !== null) {
+    overview.append(` · ${metricLabel} ${formatMetric(metricKey, row.observed)}${formatCiRange(row.ci)}`);
+  }
+  if (comparison && Number.isFinite(row.adjustment?.score)) {
+    overview.append(` · Adjusted ${metricLabel} ${formatMetric(metricKey, row.adjustment.score)}`);
+  }
+  detail.appendChild(overview);
+  if (comparison) {
+    const notes = getTaskAdjustmentDetails(row.adjustment, metricKey);
+    if (notes.length) {
+      const note = document.createElement("p");
+      note.className = "model-detail-note";
+      note.textContent = notes.join(". ");
+      detail.appendChild(note);
+    }
+  }
+
+  const taskRuns = new Map();
+  for (const run of row.runs) {
+    const task = asTrimmedString(run.task) || "Unknown task";
+    if (!taskRuns.has(task)) taskRuns.set(task, []);
+    taskRuns.get(task).push(run);
+  }
+  const observedUnits = new Map(row.units.map((unit) => [unit.key, unit]));
+  const adjustedUnits = new Map((row.adjustment?.breakdown ?? []).map((unit) => [unit.task, unit]));
+  const tasks = new Set([...taskRuns.keys(), ...(comparison?.tasks ?? [])]);
+  for (const task of [...tasks].sort((a, b) => a.localeCompare(b))) {
+    const taskSection = document.createElement("div");
+    taskSection.className = "model-detail-task";
+    const observed = observedUnits.get(task);
+    const adjusted = adjustedUnits.get(task);
+    const value = observed?.metricValue ?? adjusted?.score ?? null;
+    const observedScore = observed ? formatMetric(metricKey, observed.metricValue) : "";
+    const measuredText = observed ? `${observedScore}${formatCiRange(observed.ci)}` : "";
+    let note = null;
+    if (Number.isFinite(adjusted?.score)) {
+      const adjustedScore = formatMetric(metricKey, adjusted.score);
+      if (adjusted.estimated) {
+        note = createModelScoreNote(`Estimate ${adjustedScore}`, "The regression estimates this missing eligible task score using this model's completed-task results and relative task difficulty across eligible models. This value contributes to the task-adjusted score.");
+      } else if (adjustedScore !== observedScore) {
+        note = createModelScoreNote(`Eligible mean ${adjustedScore}`, "Mean of completed runs with valid scores used for task-adjusted ranking. The measured mean also includes scored partial or stopped runs.");
+      }
+    } else if (comparison?.tasks.includes(task)) {
+      note = createModelScoreNote("No eligible score", "This task has no completed run with a valid score for task-adjusted ranking.");
+    }
+    const taskBar = createBarRow(task, value ?? 0, barMax, () => measuredText || (note ? "" : "No score"), null, null,
+      observed?.ci ?? null, "", { metricKey, rowClass: "model-task-bar" });
+    taskBar.classList.toggle("is-estimated", !observed && Boolean(adjusted?.estimated));
+    if (value === null) taskBar.querySelector(".bar-fill").style.width = "0%";
+    const scoreElement = taskBar.querySelector(".bar-value");
+    if (note) {
+      if (measuredText) scoreElement.append(" · ");
+      scoreElement.appendChild(note);
+    }
+    scoreElement.title = [scoreElement.textContent, note?.title].filter(Boolean).join(". ");
+    taskSection.appendChild(taskBar);
+
+    const individualRuns = taskRuns.get(task) ?? [];
+    const runList = document.createElement("div");
+    runList.className = "model-detail-runs";
+    for (const run of individualRuns) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "model-detail-run";
+      button.title = run.fileName;
+      const label = document.createElement("span");
+      label.className = "model-detail-run-label";
+      const metadata = [getRunModelDisplayName(run), providerLabel(run.apiProvider), formatTs(run.timestamp)];
+      if (metricsAggregationApi?.isKnownPartialRun?.(run)) metadata.push("Partial run");
+      if (run.filePath === topRunPath) metadata.push("TOP");
+      if (hasMultipleSelectedTags()) metadata.push(...getSelectedTagsForRun(run));
+      label.textContent = metadata.join(" · ");
+      const score = document.createElement("span");
+      score.className = "model-detail-run-score";
+      score.textContent = `${formatMetric(metricKey, getMetricValueForRun(run, metricKey))}${formatCiRange(getRunMetricConfidence(run, metricKey))}`;
+      button.append(label, score);
+      button.addEventListener("click", () => openRunModal(run));
+      runList.appendChild(button);
+    }
+    if (individualRuns.length) taskSection.appendChild(runList);
+    detail.appendChild(taskSection);
+  }
+  return detail;
+}
+
+function createModelLeaderboardTable(rows, context, kind, sortKey, onSort) {
+  const { comparison, metricKey, taskCount, barMax } = context;
+  const showRank = Boolean(comparison && (kind === "ranked" || kind === "all"));
+  const coverageLabel = comparison ? "Eligible tasks" : "Tasks with scores";
+  const scoreDirection = isLowerBetterMetric(metricKey) ? "ascending" : "descending";
+  const scoreArrow = scoreDirection === "ascending" ? "↑" : "↓";
+  const columns = [];
+  if (showRank) columns.push({ key: "rank", label: "#", title: "Overall rank" });
+  columns.push({ key: "model", label: "Model" });
+  if (showRank) columns.push({ key: "adjusted", label: "Adjusted", title: `Task-adjusted ${context.metricLabel}` });
+  columns.push({ key: "observed", label: "Observed", title: `Observed ${context.metricLabel}` });
+  columns.push({ key: "coverage", label: coverageLabel });
+
+  const table = document.createElement("table");
+  table.className = `model-leaderboard-table${showRank ? " has-overall-rank" : ""}`;
+  const names = { ranked: "Overall model ranking", other: "Other model results", missing: "Models without scores", all: "Model results" };
+  table.setAttribute("aria-label", names[kind]);
+  const header = table.createTHead().insertRow();
+  columns.forEach(({ key, label, title }) => {
+    const th = document.createElement("th");
+    th.scope = "col";
+    th.className = `model-column-${key}`;
+    if (title) {
+      th.title = title;
+      th.setAttribute("aria-label", title);
+    }
+    const columnSortKey = key === "adjusted" ? "rank" : key;
+    const active = sortKey === columnSortKey;
+    const arrow = key === "coverage" ? "↓" : scoreArrow;
+    if (active && key !== "rank") th.setAttribute("aria-sort", key === "coverage" ? "descending" : scoreDirection);
+    const text = `${label}${active && key !== "rank" ? ` ${arrow}` : ""}`;
+    if (onSort && (key === "adjusted" || key === "observed" || key === "coverage")) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "model-column-sort";
+      button.dataset[kind === "other" ? "otherSort" : "modelSort"] = columnSortKey;
+      button.setAttribute("aria-pressed", String(active));
+      button.textContent = text;
+      button.title = key === "adjusted" ? "Sort by overall rank" : `Sort by ${label.toLowerCase()}`;
+      button.addEventListener("click", () => onSort(columnSortKey));
+      th.appendChild(button);
+    } else {
+      th.textContent = text;
+    }
+    header.appendChild(th);
+  });
+
+  const body = table.createTBody();
+  for (const row of rows) {
+    const tr = body.insertRow();
+    tr.className = `model-leaderboard-row${row.rank === 1 ? " is-leading-model" : ""}`;
+    tr.dataset.model = row.model;
+    tr.dataset.category = row.category;
+    if (row.rank !== null) tr.dataset.rank = String(row.rank);
+    const barScore = row.rank === null ? row.observed : row.adjustment.score;
+    if (Number.isFinite(barScore)) {
+      tr.style.setProperty("--model-bar-width", `${normalizeLeaderboardBarPosition(metricKey, barScore, barMax) * 100}%`);
+      const barLabel = row.rank === null ? "Measured mean" : "Task-adjusted score";
+      tr.title = `${barLabel} ${formatMetric(metricKey, barScore)}`;
+    }
+    const addCell = (key, text = "") => {
+      const cell = tr.insertCell();
+      cell.className = `model-column-${key}`;
+      cell.textContent = text;
+      return cell;
+    };
+    if (showRank) {
+      const rankCell = addCell("rank", row.rank ?? "—");
+      if (row.rank === null) rankCell.title = row.category === "missing" ? "No score" : "No overall rank";
+    }
+    const modelCell = addCell("model");
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "model-result-toggle";
+    const modelName = document.createElement("span");
+    modelName.textContent = row.label;
+    if (kind === "all" && comparison && row.rank === null) {
+      const status = document.createElement("span");
+      status.className = "model-result-status";
+      status.textContent = row.category === "missing" ? " · No score" : " · No rank";
+      modelName.appendChild(status);
+    }
+    button.appendChild(modelName);
+    button.title = row.label;
+    if (comparison && row.rank === null) {
+      button.setAttribute("aria-label", `${row.label}, ${row.category === "missing" ? "no score" : "no overall rank"}`);
+    }
+    modelCell.appendChild(button);
+    if (showRank) {
+      const adjusted = addCell("adjusted", formatMetric(metricKey, row.adjustment?.score));
+      if (row.rank === null && Number.isFinite(row.adjustment?.score)) {
+        const estimate = createModelScoreNote("Estimate", "This task-adjusted score includes estimates for missing eligible task results. The model has insufficient task coverage for an overall rank.");
+        estimate.classList.add("model-estimate-label");
+        adjusted.append(" ", estimate);
+      }
+    }
+    addCell("observed", formatMetric(metricKey, row.observed));
+    const coverageCell = addCell("coverage");
+    const coverage = document.createElement("span");
+    coverage.className = "model-coverage";
+    coverage.textContent = taskCount ? `${row.coverage}/${taskCount}` : "—";
+    coverage.title = taskCount ? `${row.coverage} of ${taskCount} ${comparison ? "eligible tasks" : "tasks with scores"}` : "No tasks with eligible scores";
+    if (taskCount) {
+      const track = document.createElement("span");
+      track.className = "model-coverage-track";
+      track.setAttribute("aria-hidden", "true");
+      const fill = document.createElement("span");
+      fill.style.width = `${Math.min(1, row.coverage / taskCount) * 100}%`;
+      track.appendChild(fill);
+      coverage.appendChild(track);
+    }
+    coverageCell.appendChild(coverage);
+
+    const detailRow = body.insertRow();
+    detailRow.id = `model-leaderboard-detail-${row.index}`;
+    detailRow.className = "model-leaderboard-detail-row";
+    const detailCell = detailRow.insertCell();
+    detailCell.colSpan = columns.length;
+    button.setAttribute("aria-controls", detailRow.id);
+    function setExpanded(expanded) {
+      button.setAttribute("aria-expanded", String(expanded));
+      detailRow.hidden = !expanded;
+      if (expanded) {
+        state.expandedLeaderboardGroups.add(row.key);
+        if (!detailCell.firstChild) detailCell.appendChild(createModelLeaderboardDetails(row, context));
+      } else {
+        state.expandedLeaderboardGroups.delete(row.key);
+      }
+    }
+    setExpanded(state.expandedLeaderboardGroups.has(row.key));
+    button.addEventListener("click", () => setExpanded(detailRow.hidden));
+  }
+  if (!rows.length) {
+    const cell = body.insertRow().insertCell();
+    cell.colSpan = columns.length;
+    cell.className = "model-leaderboard-empty";
+    cell.textContent = "No models in this category.";
+  }
+  return table;
+}
+
+function renderModelLeaderboard(container, runs) {
+  container.classList.add("model-leaderboard-panel");
+  const metricKey = state.sortBy;
+  const metricLabel = METRIC_LABELS[metricKey] || metricKey;
+  const comparison = getLeaderboardTaskAdjustment(metricKey);
+  const rows = buildModelLeaderboardRows(runs, comparison, metricKey);
+  const taskCount = comparison ? comparison.tasks.length : state.selectedTasks.length
+    || new Set(getMatchingRuns({ ignoreModels: true }).map((run) => run.task)).size;
+  const topRun = runs.filter((run) => Number.isFinite(getMetricValueForRun(run, metricKey))).sort((a, b) =>
+    compareMetricNumbers(getMetricValueForRun(a, metricKey), getMetricValueForRun(b, metricKey), metricKey)
+    || parseRunTimestampMs(b) - parseRunTimestampMs(a)
+  )[0];
+  const barMax = resolveLeaderboardBarMax(metricKey, rows.flatMap((row) => row.units.map((unit) => unit.metricValue)));
+  const context = { metricKey, metricLabel, comparison, taskCount, barMax, topRunPath: topRun?.filePath };
+  const ranked = rows.filter((row) => row.category === "ranked");
+  const other = rows.filter((row) => row.category === "other");
+  const missing = rows.filter((row) => row.category === "missing").sort((a, b) => a.label.localeCompare(b.label));
+  const observedOrder = (a, b) => compareMetricNumbers(a.observed, b.observed, metricKey) || a.label.localeCompare(b.label);
+  const coverageOrder = (a, b) => b.coverage - a.coverage || observedOrder(a, b);
+  const rankOrder = (a, b) => {
+    const difference = (a.rank ?? rows.length + 1) - (b.rank ?? rows.length + 1);
+    if (difference) return difference;
+    return a.rank === null ? observedOrder(a, b) : a.label.localeCompare(b.label);
+  };
+  const sortOrders = { rank: rankOrder, observed: observedOrder, coverage: coverageOrder };
+  const content = document.createElement("div");
+  content.className = "model-leaderboard-content";
+  container.appendChild(content);
+  renderModelLeaderboardMethod(comparison, metricKey);
+  if (!rows.length) {
+    const empty = document.createElement("p");
+    empty.className = "muted";
+    empty.textContent = "No runs match the current filters.";
+    content.appendChild(empty);
+    return;
+  }
+
+  function getLayout() {
+    return comparison && ranked.length && other.length && state.leaderboardModelLayout === "auto"
+      && container.clientWidth >= MODEL_LEADERBOARD_SPLIT_MIN_WIDTH ? "split" : "table";
+  }
+
+  function createSection(title, description, entries, kind, sortKey, onSort) {
+    const section = document.createElement("section");
+    section.className = "model-leaderboard-section";
+    const heading = document.createElement("header");
+    heading.className = "model-leaderboard-section-header";
+    const h3 = document.createElement("h3");
+    h3.textContent = title;
+    const count = document.createElement("span");
+    count.className = "model-leaderboard-count";
+    count.textContent = `${formatNum(entries.length, 0)} ${entries.length === 1 ? "model" : "models"}`;
+    h3.appendChild(count);
+    const subtitle = document.createElement("p");
+    subtitle.textContent = description;
+    heading.append(h3, subtitle);
+    section.append(heading, createModelLeaderboardTable(entries, context, kind, sortKey, onSort));
+    return section;
+  }
+
+  function setModelResultsSort(key, focusSelector = `[data-model-sort="${key}"]`) {
+    state.leaderboardModelSort = key;
+    persistUiState();
+    renderLayout(focusSelector);
+  }
+
+  function renderLayout(focusSelector = "") {
+    const missingOpen = Boolean(content.querySelector(".model-missing-results")?.open);
+    const layout = getLayout();
+    content.dataset.layout = layout;
+    content.replaceChildren();
+    if (layout === "split") {
+      if (missing.length) {
+        const missingDetails = document.createElement("details");
+        missingDetails.className = "model-missing-results";
+        missingDetails.open = missingOpen;
+        const summary = document.createElement("summary");
+        summary.textContent = `${formatNum(missing.length, 0)} ${missing.length === 1 ? "model" : "models"} without ${metricLabel}`;
+        missingDetails.append(summary, createModelLeaderboardTable(missing, context, "missing", ""));
+        content.appendChild(missingDetails);
+      }
+      const columns = document.createElement("div");
+      columns.className = "model-leaderboard-columns";
+      const minimum = comparison.minimumObservedTasks;
+      const direction = isLowerBetterMetric(metricKey) ? " · Lower is better" : "";
+      const rankedSort = state.leaderboardModelSort;
+      const rankedRows = [...ranked].sort(sortOrders[rankedSort]);
+      columns.appendChild(createSection("Overall ranking", `At least ${minimum}/${taskCount} eligible tasks${direction}`,
+        rankedRows, "ranked", rankedSort, setModelResultsSort));
+      const otherSort = state.leaderboardOtherModelSort;
+      const otherRows = [...other].sort(sortOrders[otherSort]);
+      columns.appendChild(createSection("Other model results", `No overall rank${direction}`, otherRows, "other", otherSort, (key) => {
+        state.leaderboardOtherModelSort = key;
+        persistUiState();
+        renderLayout(`[data-other-sort="${key}"]`);
+      }));
+      content.appendChild(columns);
+    } else {
+      const toolbar = document.createElement("div");
+      toolbar.className = "model-leaderboard-toolbar";
+      const filters = document.createElement("div");
+      filters.className = "model-leaderboard-filters";
+      filters.setAttribute("role", "group");
+      filters.setAttribute("aria-label", "Model results to display");
+      const categories = [["all", "All models", rows.length]];
+      if (comparison) categories.push(["ranked", "Ranked", ranked.length], ["other", "Other results", other.length]);
+      if (missing.length || state.leaderboardModelFilter === "missing") {
+        categories.push(["missing", "No score", missing.length]);
+      }
+      const filter = categories.some(([key]) => key === state.leaderboardModelFilter) ? state.leaderboardModelFilter : "all";
+      categories.forEach(([key, name, count]) => {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = `model-result-filter${filter === key ? " active" : ""}`;
+        button.dataset.modelFilter = key;
+        button.setAttribute("aria-pressed", String(filter === key));
+        button.textContent = `${name} (${formatNum(count, 0)})`;
+        button.addEventListener("click", () => {
+          state.leaderboardModelFilter = key;
+          persistUiState();
+          renderLayout(`[data-model-filter="${key}"]`);
+        });
+        filters.appendChild(button);
+      });
+      const sortLabel = document.createElement("label");
+      sortLabel.className = "field model-sort-field";
+      const label = document.createElement("span");
+      label.textContent = "Sort by";
+      const select = document.createElement("select");
+      select.id = "modelLeaderboardSort";
+      if (comparison) select.add(new Option("Overall rank", "rank"));
+      select.add(new Option(`Observed ${metricLabel}`, "observed"));
+      select.add(new Option(comparison ? "Eligible tasks" : "Tasks with scores", "coverage"));
+      const sortKey = !comparison && state.leaderboardModelSort === "rank" ? "observed" : state.leaderboardModelSort;
+      select.value = sortKey;
+      select.addEventListener("change", () => setModelResultsSort(select.value, "#modelLeaderboardSort"));
+      sortLabel.append(label, select);
+      toolbar.append(filters, sortLabel);
+      if (isLowerBetterMetric(metricKey)) {
+        const direction = document.createElement("span");
+        direction.className = "model-score-direction";
+        direction.textContent = "Lower is better";
+        toolbar.appendChild(direction);
+      }
+      const visible = rows.filter((row) => filter === "all" || row.category === filter);
+      visible.sort(sortOrders[sortKey]);
+      const section = document.createElement("section");
+      section.className = "model-leaderboard-section";
+      section.appendChild(createModelLeaderboardTable(visible, context, "all", sortKey, setModelResultsSort));
+      content.append(toolbar, section);
+    }
+    if (focusSelector) content.querySelector(focusSelector)?.focus({ preventScroll: true });
+  }
+
+  renderLayout();
+  if (typeof ResizeObserver === "function") {
+    modelLeaderboardResizeObserver = new ResizeObserver(() => {
+      if (container.isConnected && content.dataset.layout !== getLayout()) renderLayout();
+    });
+    modelLeaderboardResizeObserver.observe(container);
+  }
 }
 
 function renderLeaderboardChart(container, runs) {
@@ -4706,10 +5459,7 @@ function renderLeaderboardChart(container, runs) {
       : {
           key: "model",
           getGroupValue: (run) => run.model,
-          getGroupLabel: (run, groupRuns) => {
-            const sharedSuffix = getSharedRunEffortSuffix(groupRuns);
-            return sharedSuffix ? `${run.model} ${sharedSuffix}` : run.model;
-          },
+          getGroupLabel: getLeaderboardModelLabel,
           getSingleRowLabel: (run) => getRunModelDisplayName(run),
           getSingleRowContextLabel: (run) => (showContextLabels ? run.task : ""),
           getGroupedRunLabel: (run) => getRunModelDisplayName(run),
@@ -4728,13 +5478,7 @@ function renderLeaderboardChart(container, runs) {
 
   // Fit the task-adjusted order separately from the observed chart data. The
   // model-name selection changes which rows are visible, keeping the task basis.
-  const taskAdjustment = groupBy === "model" && state.leaderboardChartTaskAdjusted && metricsAggregationApi?.buildTaskAdjustedComparison
-    ? metricsAggregationApi.buildTaskAdjustedComparison(getMatchingRuns({ ignoreModels: true }), {
-        metricKey,
-        taskNames: state.selectedTasks,
-        getMetricValue: (run) => getMetricValueForRun(run, metricKey),
-      })
-    : null;
+  const taskAdjustment = groupBy === "model" ? getLeaderboardTaskAdjustment(metricKey) : null;
   const adjustmentsByModel = new Map((taskAdjustment?.rows ?? []).map((row) => [row.model, row]));
 
   if (showApproximateCi) {
@@ -5659,16 +6403,45 @@ function createTimeSeriesResetButton(label, onClick, disabled = false) {
   return button;
 }
 
-function renderChartTabControls(container) {
+function renderChartTabControls(container, open = false) {
   if (!container) {
     return;
   }
 
-  const controls = document.createElement("div");
-  controls.className = "chart-tab-controls";
-
+  const options = document.createElement("details");
+  options.className = "dashboard-popover chart-view-options";
+  options.open = open;
+  const summary = document.createElement("summary");
+  summary.className = "compact-control";
+  summary.textContent = "View options";
   const group = document.createElement("div");
-  group.className = "chart-tab-controls-group";
+  group.className = "dashboard-popover-body chart-tab-controls-group";
+
+  if (state.leaderboardChartGroupBy === "model" && !state.leaderboardChartBestByTask) {
+    const layoutLabel = document.createElement("label");
+    layoutLabel.className = "field model-layout-field";
+    const label = document.createElement("span");
+    label.textContent = "Model layout";
+    const select = document.createElement("select");
+    select.id = "modelLeaderboardLayout";
+    const layouts = [
+      ["auto", "Automatic"],
+      ["table", "Single table"],
+      ["chart", "Detailed chart"],
+    ];
+    layouts.forEach(([value, name]) => select.add(new Option(name, value)));
+    select.value = state.leaderboardModelLayout;
+    select.addEventListener("change", () => {
+      state.leaderboardModelLayout = select.value;
+      options.open = false;
+      persistUiState();
+      renderLeaderboard(state.filtered);
+      els.leaderboardChartToggle.querySelector("summary")?.focus({ preventScroll: true });
+    });
+    layoutLabel.append(label, select);
+    group.appendChild(layoutLabel);
+  }
+
   if (state.leaderboardChartGroupBy === "model" && !state.leaderboardChartBestByTask && metricsAggregationApi?.buildTaskAdjustedComparison) {
     const toggle = createTimeSeriesToggleControl("Task-adjusted", state.leaderboardChartTaskAdjusted, () =>
       setLeaderboardChartTaskAdjusted(!state.leaderboardChartTaskAdjusted)
@@ -5677,14 +6450,14 @@ function renderChartTabControls(container) {
     toggle.title = "Order model rows by their task-adjusted scores. Turn off to order by observed task means.";
     group.appendChild(toggle);
   }
-  group.appendChild(
-    createTimeSeriesToggleControl("Best run per task", state.leaderboardChartBestByTask, () =>
-      setLeaderboardChartBestByTask(!state.leaderboardChartBestByTask)
-    )
+  const bestByTask = createTimeSeriesToggleControl("Best run per task", state.leaderboardChartBestByTask, () =>
+    setLeaderboardChartBestByTask(!state.leaderboardChartBestByTask)
   );
+  bestByTask.classList.add("best-run-per-task-toggle");
+  group.appendChild(bestByTask);
 
-  controls.appendChild(group);
-  container.appendChild(controls);
+  options.append(summary, group);
+  container.appendChild(options);
 }
 
 function renderLeaderboardTimeSeries(container, runs, options = {}) {
@@ -6984,36 +7757,31 @@ function setupLeaderboardMetricsScrollAffordance(wrap, hint) {
 
 function renderLeaderboardMetricsTable(container, runs) {
   const sortSpec = resolveLeaderboardMetricsTableSortSpec();
+  const tableColumns = normalizeLeaderboardTableColumns(state.leaderboardTableColumns)
+    .map((key) => LEADERBOARD_TABLE_COLUMN_BY_KEY.get(key));
   const showSelectedTagBadges = hasMultipleSelectedTags();
   const selectedTagColorMap = buildSelectedTagColorMap();
-  const source = runs.filter((run) =>
-    LEADERBOARD_TABLE_METRICS.some((key) => getMetricValueForRun(run, key) !== null)
-  );
-
-  if (!source.length) {
-    container.innerHTML = '<p class="muted">No run-level metric values in current filter.</p>';
+  if (!runs.length) {
+    container.innerHTML = '<p class="muted">No runs match the current filters.</p>';
     return;
   }
 
-  const bestByMetric = {};
-  LEADERBOARD_TABLE_METRICS.forEach((key) => {
-    bestByMetric[key] = getPreferredMetricValue(
-      source.map((run) => getMetricValueForRun(run, key)),
-      key
-    );
-  });
-
-  const sorted = [...source].sort((a, b) => compareLeaderboardMetricsTableRows(a, b, sortSpec));
+  const bestByMetric = new Map(tableColumns.filter((column) => column.type === "metric").map((column) => [
+    column.key, getPreferredMetricValue(runs.map(column.value), column.key),
+  ]));
+  const sorted = [...runs].sort((a, b) => compareLeaderboardMetricsTableRows(a, b, sortSpec));
 
   const summary = document.createElement("p");
   summary.className = "leaderboard-metrics-summary muted";
-  summary.textContent =
-    "Highlighted cells mark the preferred value per metric in the current selection. Click a column header to sort.";
+  summary.textContent = `${formatNum(runs.length, 0)} ${runs.length === 1 ? "run" : "runs"}`;
+  if ([...bestByMetric.values()].some(Number.isFinite)) {
+    summary.append(" · Highlighted cells mark preferred metric values");
+  }
   container.appendChild(summary);
 
   const scrollHint = document.createElement("p");
   scrollHint.className = "leaderboard-scroll-note";
-  scrollHint.textContent = "Swipe sideways to reveal more metrics";
+  scrollHint.textContent = "Scroll sideways to reveal more columns";
   container.appendChild(scrollHint);
 
   const wrap = document.createElement("div");
@@ -7023,20 +7791,17 @@ function renderLeaderboardMetricsTable(container, runs) {
 
   const thead = document.createElement("thead");
   const headRow = document.createElement("tr");
-  const tableColumns = [{ key: "run", label: "Run" }, { key: "timestamp", label: "Date" }].concat(
-    LEADERBOARD_TABLE_METRICS.map((key) => ({
-      key,
-      label: METRIC_LABELS[key] || key,
-    }))
-  );
   tableColumns.forEach((column) => {
     const isActiveSort = sortSpec.key === column.key;
-    const sortLabel = isActiveSort ? (sortSpec.direction === "asc" ? " ^" : " v") : "";
+    const sortLabel = isActiveSort ? (sortSpec.direction === "asc" ? " ↑" : " ↓") : "";
     const th = document.createElement("th");
+    th.scope = "col";
+    th.dataset.columnKey = column.key;
     th.setAttribute("aria-sort", isActiveSort ? (sortSpec.direction === "asc" ? "ascending" : "descending") : "none");
     const button = document.createElement("button");
     button.type = "button";
     button.className = `sort-head${isActiveSort ? " active" : ""}`;
+    button.dataset.sortKey = column.key;
     button.textContent = `${column.label}${sortLabel}`;
     button.setAttribute("aria-label", `Sort by ${column.label}`);
     button.addEventListener("click", () => setLeaderboardMetricsTableSort(column.key));
@@ -7050,57 +7815,58 @@ function renderLeaderboardMetricsTable(container, runs) {
   sorted.forEach((run) => {
     const tr = document.createElement("tr");
     tr.className = "clickable-row";
+    tr.tabIndex = 0;
+    tr.dataset.runPath = run.filePath;
+    tr.setAttribute("aria-label", `Open run details for ${getLeaderboardMetricsTableRunLabel(run)} · ${run.fileName}`);
     if (run.filePath === state.selectedRunPath) {
       tr.classList.add("selected-row");
     }
-    tr.addEventListener("click", () => {
-      state.selectedRunPath = run.filePath;
+    const open = () => {
       openRunModal(run);
-      render();
+      tbody.querySelector(".selected-row")?.classList.remove("selected-row");
+      tr.classList.add("selected-row");
+    };
+    tr.addEventListener("click", open);
+    tr.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        open();
+      }
     });
 
-    const runCell = document.createElement("td");
-    runCell.className = "leaderboard-run-cell";
-    const runLabel = getLeaderboardMetricsTableRunLabel(run);
-    const runTags = showSelectedTagBadges ? getSelectedTagsForRun(run) : [];
-    const runTooltipParts = [runLabel];
-    if (run.tagsDisplay) {
-      runTooltipParts.push(`Tags: ${run.tagsDisplay}`);
-    }
-    if (run.fileName) {
-      runTooltipParts.push(run.fileName);
-    }
-    runCell.title = runTooltipParts.join("\n");
-    const runContent = document.createElement("span");
-    runContent.className = "leaderboard-run-cell-content";
-    const runLabelEl = document.createElement("span");
-    runLabelEl.className = "leaderboard-run-label";
-    runLabelEl.textContent = runLabel;
-    runContent.appendChild(runLabelEl);
-    if (runTags.length) {
-      const badgesWrap = document.createElement("span");
-      badgesWrap.className = "leaderboard-run-tag-badges";
-      runTags.forEach((tag) => {
-        badgesWrap.appendChild(createHtmlTagBadge(tag, selectedTagColorMap.get(tag), "tag-badge tag-badge-compact"));
-      });
-      runContent.appendChild(badgesWrap);
-    }
-    runCell.appendChild(runContent);
-    tr.appendChild(runCell);
-
-    const timestampCell = document.createElement("td");
-    timestampCell.className = "mono";
-    timestampCell.textContent = formatDateOnly(run.timestamp);
-    tr.appendChild(timestampCell);
-
-    LEADERBOARD_TABLE_METRICS.forEach((key) => {
-      const value = getMetricValueForRun(run, key);
+    tableColumns.forEach((column) => {
+      const { key } = column;
+      const value = column.value(run);
       const td = document.createElement("td");
-      td.className = "mono";
-      td.textContent = value == null ? "N/A" : formatMetric(key, value);
-      if (value != null && bestByMetric[key] != null && Math.abs(value - bestByMetric[key]) < 1e-9) {
-        td.classList.add("metric-best");
-        td.title = `Preferred ${METRIC_LABELS[key]} in current selection`;
+      td.dataset.columnKey = key;
+      if (key === "run") {
+        td.className = "leaderboard-run-cell";
+        const runTags = showSelectedTagBadges ? getSelectedTagsForRun(run) : [];
+        td.title = [value, run.tagsDisplay ? `Tags: ${run.tagsDisplay}` : "", run.fileName].filter(Boolean).join("\n");
+        const runContent = document.createElement("span");
+        runContent.className = "leaderboard-run-cell-content";
+        const runLabel = document.createElement("span");
+        runLabel.className = "leaderboard-run-label";
+        runLabel.textContent = value;
+        runContent.appendChild(runLabel);
+        if (runTags.length) {
+          const badges = document.createElement("span");
+          badges.className = "leaderboard-run-tag-badges";
+          runTags.forEach((tag) => badges.appendChild(createHtmlTagBadge(tag, selectedTagColorMap.get(tag), "tag-badge tag-badge-compact")));
+          runContent.appendChild(badges);
+        }
+        td.appendChild(runContent);
+      } else {
+        const text = column.format ? column.format(value, run) : column.type === "text"
+          ? asTrimmedString(value) || "N/A" : formatNum(value, 0);
+        td.className = column.type === "text" ? "run-table-text-cell" : "mono";
+        td.textContent = text;
+        if (column.type === "text") td.title = text;
+        const best = bestByMetric.get(key);
+        if (Number.isFinite(value) && Number.isFinite(best) && Math.abs(value - best) < 1e-9) {
+          td.classList.add("metric-best");
+          td.title = `Preferred ${column.label} in current selection`;
+        }
       }
       tr.appendChild(td);
     });
@@ -7126,7 +7892,13 @@ function renderLeaderboardScatter(container, runs) {
 }
 
 function renderLeaderboard(runs) {
+  modelLeaderboardResizeObserver?.disconnect();
+  modelLeaderboardResizeObserver = null;
+  customChartResizeObserver?.disconnect();
+  customChartResizeObserver = null;
   cleanupLeaderboardMetricsScrollAffordance();
+  const viewRuns = state.leaderboardTab === "table" ? getFilteredRuns({ includeTemperatureOverrides: true }) : runs;
+  renderComparisonSummary(viewRuns);
   renderLeaderboardTabControls();
   els.leaderboardChart.innerHTML = "";
 
@@ -7149,7 +7921,8 @@ function renderLeaderboard(runs) {
     return;
   }
   if (state.leaderboardTab === "table") {
-    renderLeaderboardMetricsTable(panel, runs);
+    panel.classList.add("run-table-panel");
+    renderLeaderboardMetricsTable(panel, viewRuns);
     return;
   }
   if (state.leaderboardTab === "radar") {
@@ -7161,9 +7934,12 @@ function renderLeaderboard(runs) {
     return;
   }
   if (state.leaderboardTab === "chart") {
-    renderChartTabControls(panel);
     if (state.leaderboardChartBestByTask) {
       renderBestByTask(panel, runs);
+      return;
+    }
+    if (state.leaderboardChartGroupBy === "model" && state.leaderboardModelLayout !== "chart") {
+      renderModelLeaderboard(panel, runs);
       return;
     }
     renderLeaderboardChart(panel, runs);
@@ -8189,10 +8965,10 @@ function getPredictionCountForRun(run) {
 }
 
 const TOKEN_SEGMENTS = [
-  { key: "avgInput", label: "Input", color: "#6ea8ff" },
-  { key: "avgCached", label: "Cached", color: "#50e3c2" },
-  { key: "avgOutput", label: "Output", color: "#ffb36b" },
-  { key: "avgThinking", label: "Thinking", color: "#f472b6" },
+  { key: "uncached", label: "Uncached input", color: "#6ea8ff" },
+  { key: "cached", label: "Cached input", color: "#50e3c2" },
+  { key: "output", label: "Output excluding thinking", color: "#ffb36b" },
+  { key: "thinking", label: "Thinking", color: "#f472b6" },
 ];
 
 const RADAR_COLORS = ["#6ea8ff", "#50e3c2", "#ffb36b", "#f472b6", "#facc15", "#22d3ee", "#fb7185", "#4ade80"];
@@ -8341,10 +9117,6 @@ function toNonNegativeNumber(value) {
   return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : 0;
 }
 
-function averageOrZero(total, denominator) {
-  return denominator > 0 ? total / denominator : 0;
-}
-
 function getVisibleItemCount(stateKey, defaultCount, totalCount) {
   if (!Number.isFinite(totalCount) || totalCount <= 0) {
     return 0;
@@ -8406,64 +9178,77 @@ function createMetricRevealControls({
   return controls;
 }
 
-function computeRunSignalRows(runs) {
-  return runs
-    .map((run) => {
-      const predictions = toNonNegativeNumber(getPredictionCountForRun(run));
-      const inputTotal = toNonNegativeNumber(run.inputTokensTotal);
-      const cachedTotal = toNonNegativeNumber(run.cachedInputTokensTotal ?? run.cachedTokens);
-      const outputTotal = toNonNegativeNumber(run.outputTokensTotal);
-      const thinkingTotal = toNonNegativeNumber(run.thinkingTokensTotal);
-      const avgInput = averageOrZero(inputTotal, predictions);
-      const avgCached = averageOrZero(cachedTotal, predictions);
-      const avgOutput = averageOrZero(outputTotal, predictions);
-      const avgThinking = averageOrZero(thinkingTotal, predictions);
-      const estimatedCostUsd = safeNum(run.estimatedCostUsd);
-      return {
-        run,
-        model: run.model || "unknown",
-        modelDisplay: getRunModelDisplayName(run),
-        task: run.task || "unknown",
-        predictions,
-        inputTotal,
-        cachedTotal,
-        outputTotal,
-        thinkingTotal,
-        avgInput,
-        avgCached,
-        avgOutput,
-        avgThinking,
-        totalAvg: avgInput + avgCached + avgOutput + avgThinking,
-        estimatedCostUsd,
-      };
-    })
-    .sort((a, b) => {
-      const modelCmp = a.model.localeCompare(b.model);
-      if (modelCmp !== 0) return modelCmp;
-      const displayCmp = a.modelDisplay.localeCompare(b.modelDisplay);
-      if (displayCmp !== 0) return displayCmp;
-      const tsCmp = parseRunTimestampMs(b.run) - parseRunTimestampMs(a.run);
-      if (tsCmp !== 0) return tsCmp;
-      return a.run.fileName.localeCompare(b.run.fileName);
-    });
-}
+function createRunTokenProfile(run) {
+  const section = document.createElement("section");
+  section.className = "run-token-profile detail-raw";
+  const heading = document.createElement("h4");
+  heading.textContent = "Prompt Token Profile";
+  section.appendChild(heading);
 
-function appendTokenLegend(container) {
+  const predictions = getPredictionCountForRun(run);
+  const tokenCount = (value) => Number.isFinite(value) ? Math.max(0, value) : null;
+  const inputTotal = tokenCount(run.inputTokensTotal);
+  const cachedTotal = tokenCount(run.cachedInputTokensTotal ?? run.cachedTokens);
+  const outputTotal = tokenCount(run.outputTokensTotal);
+  const thinkingTotal = tokenCount(run.thinkingTokensTotal);
+  const reportedUncached = tokenCount(run.nonCachedInputTokensTotal);
+  // The benchmark records cached input within total input and thinking within total output.
+  // Subtract those subsets before stacking so each reported token is counted once.
+  const totals = {
+    uncached: reportedUncached ?? (inputTotal === null ? null : Math.max(0, inputTotal - (cachedTotal ?? 0))),
+    cached: cachedTotal,
+    output: outputTotal === null ? null : Math.max(0, outputTotal - (thinkingTotal ?? 0)),
+    thinking: thinkingTotal,
+  };
+  const hasTokens = Object.values(totals).some(Number.isFinite);
+  const total = Object.values(totals).reduce((sum, value) => sum + (value ?? 0), 0);
+  const canAverage = Number.isFinite(predictions) && predictions > 0 && hasTokens;
+  const meta = document.createElement("p");
+  meta.className = "run-token-profile-meta";
+  meta.textContent = `Average reported tokens / prediction ${formatNum(canAverage ? total / predictions : null, 2)} · Predictions ${formatNum(predictions, 0)} · Estimated cost ${formatUsd(run.estimatedCostUsd)}`;
+  section.appendChild(meta);
+  if (!hasTokens) {
+    const empty = document.createElement("p");
+    empty.className = "muted";
+    empty.textContent = "No token usage recorded for this run.";
+    section.appendChild(empty);
+    return section;
+  }
+
+  const track = document.createElement("div");
+  track.className = "token-stack-track";
+  track.setAttribute("role", "img");
+  track.setAttribute("aria-label", "Distribution of reported tokens");
   const legend = document.createElement("div");
   legend.className = "token-legend";
   TOKEN_SEGMENTS.forEach((segment) => {
+    const value = totals[segment.key];
+    const label = segment.key === "uncached" && cachedTotal === null && reportedUncached === null ? "Input (cache split unavailable)"
+      : segment.key === "output" && thinkingTotal === null ? "Output (thinking split unavailable)" : segment.label;
+    const average = canAverage && value !== null ? value / predictions : null;
     const item = document.createElement("div");
     item.className = "token-legend-item";
+    item.dataset.tokenSegment = segment.key;
     const swatch = document.createElement("span");
     swatch.className = "token-legend-swatch";
     swatch.style.background = segment.color;
-    const label = document.createElement("span");
-    label.textContent = segment.label;
-    item.appendChild(swatch);
-    item.appendChild(label);
+    swatch.setAttribute("aria-hidden", "true");
+    const name = document.createElement("span");
+    name.textContent = label;
+    const values = document.createElement("strong");
+    values.textContent = `${formatNum(average, 2)} avg · ${formatNum(value, 0)} total`;
+    item.append(swatch, name, values);
     legend.appendChild(item);
+    const fill = document.createElement("div");
+    fill.className = "token-segment";
+    fill.dataset.tokenSegment = segment.key;
+    fill.style.width = `${total > 0 ? (value ?? 0) / total * 100 : 0}%`;
+    fill.style.background = segment.color;
+    fill.title = `${label}: ${values.textContent}`;
+    track.appendChild(fill);
   });
-  container.appendChild(legend);
+  section.append(track, legend);
+  return section;
 }
 
 function truncateAxisLabel(label, maxChars = 14) {
@@ -8821,143 +9606,6 @@ function renderRadarPanel(panel, runs) {
   }
 }
 
-function renderTokenSignals(runs) {
-  els.tokenChart.innerHTML = "";
-  const runRows = computeRunSignalRows(runs).filter((row) => row.predictions > 0 || row.totalAvg > 0);
-  if (!runRows.length) {
-    els.tokenChart.innerHTML = '<p class="muted">No token/request metadata for current filter.</p>';
-    return;
-  }
-
-  const stackPanel = document.createElement("section");
-  stackPanel.className = "token-stack-panel";
-  const stackHeader = document.createElement("h4");
-  stackHeader.className = "token-stack-header";
-  stackHeader.textContent = "Average tokens per prediction by run";
-  stackPanel.appendChild(stackHeader);
-  appendTokenLegend(stackPanel);
-
-  const rowsWrap = document.createElement("div");
-  rowsWrap.className = "token-rows";
-  const visibleCount = getVisibleItemCount("tokenSignalsVisibleCount", TOKEN_SIGNAL_PAGE_SIZE, runRows.length);
-  runRows.slice(0, visibleCount).forEach((row) => {
-    const rowEl = document.createElement("div");
-    rowEl.className = "token-row";
-    rowEl.style.cursor = "pointer";
-
-    const head = document.createElement("div");
-    head.className = "token-row-head";
-    const modelLabel = document.createElement("span");
-    modelLabel.className = "token-model-label";
-    modelLabel.textContent = row.modelDisplay;
-    modelLabel.title = row.modelDisplay;
-    const meta = document.createElement("span");
-    meta.className = "mono";
-    meta.textContent =
-      `${row.task} | avg/prediction ${formatNum(row.totalAvg, 2)} | predictions ${formatNum(row.predictions, 0)} | ` +
-      `~ ${formatUsd(row.estimatedCostUsd)}`;
-    head.appendChild(modelLabel);
-    head.appendChild(meta);
-    rowEl.appendChild(head);
-
-    const track = document.createElement("div");
-    track.className = "token-stack-track";
-    const total = row.totalAvg;
-    TOKEN_SEGMENTS.forEach((segment) => {
-      const value = row[segment.key];
-      const percent = total > 0 ? (value / total) * 100 : 0;
-      const seg = document.createElement("div");
-      seg.className = "token-segment";
-      seg.style.width = `${percent}%`;
-      seg.style.background = segment.color;
-      const totalKey = segment.key.replace(/^avg/, "").toLowerCase();
-      const totalValue = row[`${totalKey}Total`];
-      seg.title = `${segment.label}: ${formatNum(totalValue, 0)} total | ${formatNum(value, 2)} avg/prediction`;
-      track.appendChild(seg);
-    });
-    rowEl.appendChild(track);
-
-    const values = document.createElement("div");
-    values.className = "token-row-values mono";
-    values.textContent =
-      `totals in ${formatNum(row.inputTotal, 0)} | cached ${formatNum(row.cachedTotal, 0)} | ` +
-      `out ${formatNum(row.outputTotal, 0)} | think ${formatNum(row.thinkingTotal, 0)}`;
-    rowEl.appendChild(values);
-
-    rowEl.addEventListener("click", () => openRunModal(row.run));
-    rowsWrap.appendChild(rowEl);
-  });
-  stackPanel.appendChild(rowsWrap);
-
-  if (runRows.length > visibleCount) {
-    stackPanel.appendChild(
-      createMetricRevealControls({
-        shownCount: visibleCount,
-        totalCount: runRows.length,
-        pageSize: TOKEN_SIGNAL_PAGE_SIZE,
-        itemLabel: "runs",
-        onShowMore: () => {
-          state.tokenSignalsVisibleCount = Math.min(runRows.length, visibleCount + TOKEN_SIGNAL_PAGE_SIZE);
-          renderTokenSignals(state.filtered);
-        },
-        onShowAll: () => {
-          state.tokenSignalsVisibleCount = runRows.length;
-          renderTokenSignals(state.filtered);
-        },
-      })
-    );
-  }
-  els.tokenChart.appendChild(stackPanel);
-}
-
-function renderTableCell(label, value, className = "") {
-  const classAttr = className ? ` class="${className}"` : "";
-  return `<td data-label="${label}"${classAttr}>${value}</td>`;
-}
-
-function renderTable(runs) {
-  els.runsTableBody.innerHTML = "";
-  els.tableMeta.textContent = `${formatNum(runs.length, 0)} rows`;
-
-  runs.forEach((run) => {
-    const tr = document.createElement("tr");
-    tr.className = "clickable-row";
-    if (run.filePath === state.selectedRunPath) {
-      tr.classList.add("selected-row");
-    }
-    tr.innerHTML = [
-      renderTableCell("Task", run.task, "table-cell-primary"),
-      renderTableCell("Model", run.model, "table-cell-model table-cell-full"),
-      renderTableCell("Timestamp", formatTs(run.timestamp)),
-      renderTableCell(
-        "Accuracy",
-        run.accuracy !== null ? `${formatNum(run.accuracy, 2)}%` : '<span class="muted">N/A</span>'
-      ),
-      renderTableCell(
-        "Cohen's Kappa",
-        run.cohenKappa !== null ? formatNum(run.cohenKappa, 3) : '<span class="muted">N/A</span>'
-      ),
-      renderTableCell(
-        "Macro F1",
-        run.macroF1 !== null ? `${formatNum(run.macroF1, 2)}%` : '<span class="muted">N/A</span>'
-      ),
-      renderTableCell(
-        "Calibration ECE",
-        run.calibrationEce !== null ? `${formatNum(run.calibrationEce, 2)}%` : '<span class="muted">N/A</span>'
-      ),
-      renderTableCell("Requests", formatNum(run.requestsTotal, 0), "mono"),
-      renderTableCell("Cached Input Tokens", formatNum(run.cachedTokens, 0), "mono"),
-      renderTableCell("File", run.fileName, "mono table-cell-full"),
-    ].join("");
-    tr.addEventListener("click", () => {
-      state.selectedRunPath = run.filePath;
-      openRunModal(run);
-      render();
-    });
-    els.runsTableBody.appendChild(tr);
-  });
-}
-
 function findRunByPath(path) {
   if (!path) {
     return null;
@@ -9220,15 +9868,16 @@ function fillRunDetailsContent(run) {
   els.runModalContent.appendChild(overview);
   addPairs(overview, [
     ["Task", run.task], ["Model", run.model], ["Provider", run.provider],
-    ["Timestamp", formatTs(run.timestamp)], ["Tags", run.tagsDisplay], ["Run Status", status],
+    ["Timestamp", formatTs(run.timestamp)], ["Run Status", status],
     ["Accuracy", pct(run.accuracy)], ["Macro F1", pct(run.macroF1)],
     ["Evaluated Examples", formatNum(run.totalExamples, 0)],
     [costLabel, formatUsd(run.estimatedCostUsd), { tooltip: buildRunCostTooltip(run) }],
   ]);
 
+  els.runModalContent.appendChild(createRunTokenProfile(run));
   const evaluation = addGroup("Evaluation", `Accuracy ${pct(run.accuracy)} · F1 ${pct(run.macroF1)}`, true);
   addPairs(evaluation, [
-    ["Task Description", run.taskDescription], ["Accuracy", pct(run.accuracy)],
+    ["Task Description", run.taskDescription], ["Tags", run.tagsDisplay], ["Accuracy", pct(run.accuracy)],
     ["Cohen's Kappa", score(run.cohenKappa)], ["Macro F1", pct(run.macroF1)],
     ["Macro Precision", pct(run.macroPrecision)], ["Macro Recall", pct(run.macroRecall)],
     ["Predictions", formatNum(run.predictionCount, 0)], ["Evaluated Examples", formatNum(run.totalExamples, 0)],
@@ -9483,10 +10132,7 @@ function render() {
   renderRunFilterControls(inspectableRuns.length);
   updateMobileFilterSummary();
   updateResetFiltersButton();
-  renderComparisonSummary(state.filtered);
   renderLeaderboard(state.filtered);
-  renderTokenSignals(state.filtered);
-  renderTable(inspectableRuns);
   requestAnimationFrame(() => {
     updateSidebarScrollAffordances();
   });
@@ -9495,9 +10141,11 @@ function render() {
 function renderError(message, preserveExisting = false) {
   els.heroSubtitle.innerHTML = `<span class="warn">${message}</span>`;
   if (!preserveExisting) {
+    modelLeaderboardResizeObserver?.disconnect();
+    modelLeaderboardResizeObserver = null;
+    customChartResizeObserver?.disconnect();
+    customChartResizeObserver = null;
     els.leaderboardChart.innerHTML = "";
-    els.tokenChart.innerHTML = "";
-    els.runsTableBody.innerHTML = "";
     closeRunModal();
     fillRunDetailsContent(null);
   }
@@ -9551,7 +10199,6 @@ function applyLoadedResult(result) {
   state.sourceFileCount = result.fileCount;
   state.warnings = result.warnings;
   state.expandedLeaderboardGroups = new Set();
-  state.tokenSignalsVisibleCount = TOKEN_SIGNAL_PAGE_SIZE;
   state.bestByTaskVisibleCount = BEST_BY_TASK_PAGE_SIZE;
   state.radarVisibleSeriesCount = RADAR_MODEL_PAGE_SIZE;
 
@@ -9560,7 +10207,7 @@ function applyLoadedResult(result) {
   }
   // Restore selections from saved dashboards and links that used a provider suffix.
   const selectedModels = state.selectedModels.map((model) =>
-    state.models.includes(model) ? model : model.replace(/ \((?:Claude Code|Codex)\)$/, "")
+    normalizeDashboardModelName(state.models.includes(model) ? model : model.replace(/ \((?:Claude Code|Codex)\)$/, ""))
   );
   state.selectedModels = sanitizeSelections(selectedModels, state.models);
   state.modelFilters.producers = sanitizeSelections(state.modelFilters.producers, state.modelFacetOptions.producers);
@@ -9584,8 +10231,6 @@ async function activateServerSource() {
     state.activeDirectoryHandle = null;
     state.activeFiles = [];
     applyLoadedResult(result);
-    const warningInfo = result.warnings.length ? ` (${result.warnings.length} warning(s))` : "";
-    els.heroSubtitle.textContent = `Loaded ${result.runs.length.toLocaleString()} runs from server source${warningInfo}.`;
   } catch (error) {
     const base = `Server source failed: ${error.message}`;
     const suffix = isFileProtocol()
@@ -9603,8 +10248,6 @@ async function activateFolderSource(dirHandle) {
       (onProgress) => loadFromDirectoryHandle(dirHandle, onProgress)
     );
     applyLoadedResult(result);
-    const warningInfo = result.warnings.length ? ` (${result.warnings.length} warning(s))` : "";
-    els.heroSubtitle.textContent = `Loaded ${result.runs.length.toLocaleString()} runs from local folder${warningInfo}.`;
   } catch (error) {
     renderError(`Folder source failed: ${error.message}`, true);
     updateSourceStatus();
@@ -9618,8 +10261,6 @@ async function activateFilesSource(files) {
       (onProgress) => loadFromFiles(files, onProgress)
     );
     applyLoadedResult(result);
-    const warningInfo = result.warnings.length ? ` (${result.warnings.length} warning(s))` : "";
-    els.heroSubtitle.textContent = `Loaded ${result.runs.length.toLocaleString()} runs from selected files${warningInfo}.`;
   } catch (error) {
     renderError(`Files source failed: ${error.message}`, true);
     updateSourceStatus();
@@ -9649,8 +10290,9 @@ async function init() {
     state.sourceFileCount = 0;
     state.warnings = [];
     setLoadingState(false);
+    renderLeaderboard(state.filtered);
     updateSourceStatus();
-    els.heroSubtitle.textContent = "Choose a local data source to load metrics.";
+    els.heroSubtitle.textContent = "Choose a local data source from Data to load metrics.";
     return;
   }
 

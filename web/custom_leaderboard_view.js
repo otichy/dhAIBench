@@ -1,4 +1,6 @@
 /* Dashboard integration. Calculations live in custom_leaderboard.js. */
+let customChartResizeObserver = null;
+
 function renderCustomLeaderboard(container, runs) {
   const api = window.DHAIBenchCustomLeaderboard;
   const settings = state.customLeaderboard;
@@ -55,7 +57,6 @@ function renderCustomLeaderboard(container, runs) {
   metricSelect.value = settings.metric;
   metricLabel.append(element("span", "Metric"), metricSelect);
   controls.append(metricLabel);
-  container.append(controls);
 
   const coverage = element("div", null, "custom-coverage");
   const coverageActions = element("div", null, "custom-coverage-actions");
@@ -115,10 +116,19 @@ function renderCustomLeaderboard(container, runs) {
 
   const records = runs.map(toRecord);
   const weights = element("div", null, "custom-weights");
+  weights.id = "customWeights";
   weights.setAttribute("role", "group");
-  weights.setAttribute("aria-labelledby", "customWeightsHeading");
-  const weightsHeading = element("h3", "Task weights");
-  weightsHeading.id = "customWeightsHeading";
+  weights.setAttribute("aria-labelledby", "customWeightsToggle");
+  const weightsToggle = button("Task weights", () => setWeightsExpanded(!state.customWeightsExpanded));
+  weightsToggle.id = "customWeightsToggle";
+  weightsToggle.classList.add("custom-weights-toggle");
+  weightsToggle.setAttribute("aria-controls", weights.id);
+  function setWeightsExpanded(expanded) {
+    state.customWeightsExpanded = expanded;
+    weights.hidden = !expanded;
+    weightsToggle.setAttribute("aria-expanded", String(expanded));
+  }
+  setWeightsExpanded(state.customWeightsExpanded);
   const fields = new Map();
   const resetWeights = button("Equal weights", () => {
     fields.forEach(({ input }, task) => {
@@ -133,7 +143,7 @@ function renderCustomLeaderboard(container, runs) {
   const weightsHeader = element("div", null, "custom-weights-header");
   const weightActions = element("div", null, "custom-weights-actions");
   weightActions.append(coverage, resetWeights);
-  weightsHeader.append(weightsHeading, weightActions);
+  weightsHeader.append(weightsToggle, weightActions);
   taskNames.forEach((task, index) => {
     const row = element("div", null, "custom-weight-row");
     const label = element("label", task, "custom-task-label");
@@ -160,7 +170,9 @@ function renderCustomLeaderboard(container, runs) {
       refresh();
     });
   });
-  container.append(weightsHeader, weights);
+  controls.append(weightsHeader);
+  els.customLeaderboardControls.appendChild(controls);
+  container.append(weights);
   const results = element("div", null, "custom-results");
   container.append(results);
   metricSelect.addEventListener("change", () => {
@@ -171,6 +183,8 @@ function renderCustomLeaderboard(container, runs) {
   });
 
   function refresh() {
+    customChartResizeObserver?.disconnect();
+    customChartResizeObserver = null;
     results.replaceChildren();
     if (weights.querySelector('[aria-invalid="true"]')) {
       const error = element("p", "Enter a non-negative number for each task weight.", "warn");
@@ -192,13 +206,15 @@ function renderCustomLeaderboard(container, runs) {
     const summary = element("p", `${complete.length} ranked models · ${result.rows.length - complete.length} incomplete · ${result.tasks.length} tasks`, "custom-summary");
     summary.setAttribute("role", "status");
     summary.setAttribute("aria-live", "polite");
-    results.append(summary);
-    const methodology = element("details", null, "custom-methodology");
-    methodology.append(element("summary", "How scores and costs are calculated"));
-    methodology.append(element("p", "Runs with the same model name are grouped across providers and settings, as in the Chart tab. Scores are averaged across eligible runs within each task, then combined using the task weights. Cost is the mean of run costs per 1,000 predictions within each task, then the weighted mean across tasks. Unknown prices or prediction counts are never treated as zero.", "muted"));
-    methodology.append(element("p", `Estimates use catalogue pricing updated ${pricingDate}. Shared links require the same metrics source; results can change when data or prices change.`, "muted"));
-    methodology.append(element("p", "Ranking requires a score on each positively weighted task. Known partial/stopped runs are excluded. Distinct known input filenames or system prompts within one model's eligible task runs require narrower filters. Dataset differences in other models do not remove coverage. Older artifacts may lack dataset, prompt or completion metadata; task names alone cannot establish full comparability.", "muted"));
-    results.append(methodology);
+    const resultHeader = element("div", null, "custom-results-header");
+    const resultActions = element("div", null, "custom-results-actions");
+    const methodology = element("details", null, "dashboard-popover custom-methodology");
+    methodology.append(element("summary", "How scores and costs are calculated", "leaderboard-method-trigger"));
+    const methodBody = element("div", null, "dashboard-popover-body");
+    methodBody.append(element("p", "Runs with the same model name are grouped across providers and settings, as in the leaderboard. Scores are averaged across eligible runs within each task, then combined using the task weights. Cost is the mean of run costs per 1,000 predictions within each task, then the weighted mean across tasks. Unknown prices or prediction counts are never treated as zero.", "muted"));
+    methodBody.append(element("p", `Estimates use catalogue pricing updated ${pricingDate}. Shared links require the same metrics source; results can change when data or prices change.`, "muted"));
+    methodBody.append(element("p", "Ranking requires a score on each positively weighted task. Known partial/stopped runs are excluded. Distinct known input filenames or system prompts within one model's eligible task runs require narrower filters. Dataset differences in other models do not remove coverage. Older artifacts may lack dataset, prompt or completion metadata; task names alone cannot establish full comparability.", "muted"));
+    methodology.append(methodBody);
     const exportButton = button("Export CSV", () => {
       const blob = new Blob(["\uFEFF", api.csv(result, pricingDate, buildShareUrl())], { type: "text/csv;charset=utf-8" });
       const url = URL.createObjectURL(blob);
@@ -211,7 +227,10 @@ function renderCustomLeaderboard(container, runs) {
       setTimeout(() => URL.revokeObjectURL(url), 1000);
     });
     exportButton.disabled = !result.rows.length;
-    results.append(exportButton);
+    exportButton.classList.add("custom-export-btn");
+    resultActions.append(methodology, exportButton);
+    resultHeader.append(summary, resultActions);
+    results.append(resultHeader);
     if (!complete.length) results.append(element("p", "No model has eligible results for every selected task. Review the missing-task details below, select fewer tasks, or broaden the sidebar filters.", "muted"));
     else if (!plotted.length) results.append(element("p", "No ranked model has a known cost to plot. Scores are available in the table below.", "muted"));
     const detailTargets = new Map();
@@ -256,7 +275,7 @@ function renderCustomLeaderboard(container, runs) {
       legend.append(item);
     });
     if (plotted.length) {
-      results.append(element("p", "Model legend · Hover or focus to highlight; select to open task details.", "muted custom-legend-heading"), legend);
+      results.append(element("p", "Models · Select for task details", "muted custom-legend-heading"), legend);
     }
     const tableWrap = element("div", null, "custom-table-wrap");
     const table = element("table", null, "custom-ranking");
@@ -318,7 +337,11 @@ function renderCustomLeaderboard(container, runs) {
 
 function createCustomSeriesMarker(style) {
   const svg = createSvgNode("svg", { viewBox: "0 0 24 24", class: "custom-series-marker", "aria-hidden": "true", "data-shape": style.shape, "data-color": style.color });
-  svg.append(buildTimeSeriesShape(style.shape, 12, 12, 16, style.color, "var(--ink)", 1));
+  appendTimeSeriesPointGlyph(svg, {
+    shape: style.shape, cx: 12, cy: 12, size: 15,
+    outlineColor: `color-mix(in srgb, ${style.color} 75%, var(--ink))`,
+    innerDotColor: "var(--ink)", innerDotRadius: 2.5, strokeWidth: 1.6,
+  });
   return svg;
 }
 
@@ -343,7 +366,7 @@ function customRectOverlapArea(left, right, padding = 3) {
 
 function customLabelCandidates(pointX, pointY, width, height) {
   const candidates = [];
-  [10, 20, 32, 46, 64].forEach((gap) => {
+  [8, 15, 25, 38, 56].forEach((gap) => {
     candidates.push(
       { x: pointX + gap, y: pointY - gap - height, anchor: "start" },
       { x: pointX - gap - width, y: pointY - gap - height, anchor: "end" },
@@ -362,6 +385,23 @@ function customLabelConnector(pointX, pointY, rect) {
   return {
     x: Math.max(rect.x, Math.min(pointX, rect.x + rect.width)),
     y: Math.max(rect.y, Math.min(pointY, rect.y + rect.height)),
+  };
+}
+
+function customAxisTicks(min, max, count = 5) {
+  const approximateStep = (max - min) / count;
+  if (!Number.isFinite(approximateStep) || approximateStep <= 0) {
+    return { values: buildNumericTicks(min, max, 2), digits: 2 };
+  }
+  const exponent = Math.floor(Math.log10(approximateStep));
+  const magnitude = 10 ** exponent;
+  const unit = [1, 2, 2.5, 5, 10].find((candidate) => candidate * magnitude >= approximateStep) || 10;
+  const step = unit * magnitude;
+  const first = Math.ceil(min / step - 1e-9);
+  const last = Math.floor(max / step + 1e-9);
+  return {
+    values: Array.from({ length: Math.max(0, last - first + 1) }, (_, index) => (first + index) * step),
+    digits: Math.max(0, Math.min(12, -exponent + (unit === 2.5 ? 1 : 0))),
   };
 }
 
@@ -389,20 +429,14 @@ function renderCustomLeaderboardScatter(container, rows, metric, onSelect, serie
     setDomain(domain === fullDomain ? autoDomain : fullDomain);
   });
   labelControls.append(toolbarLabel, namesToggle);
-  toolbar.append(labelControls, zoomButton);
-  container.append(toolbar);
   const note = document.createElement("p");
   note.className = "muted custom-chart-note";
   const unknownCount = rows.length - numeric.length;
-  note.textContent = `${unknownCount ? `${unknownCount} with unknown cost shown only in the table. ` : ""}Select a point for task details. Higher and further left is better. Drag to zoom into a region. Double-click to reset zoom.`;
-  container.append(note);
-  const width = 900, height = 410;
-  const margin = { left: 78, right: 32, top: 30, bottom: 65 };
-  const right = width - margin.right;
-  const bottom = height - margin.bottom;
-  const plotWidth = right - margin.left;
-  const plotHeight = bottom - margin.top;
-  const svg = createSvgNode("svg", { viewBox: `0 0 ${width} ${height}`, role: "group", "aria-label": `Weighted ${METRIC_LABELS[metric]} versus estimated USD per 1,000 predictions`, class: "custom-scatter" });
+  note.textContent = `Higher score and lower cost are better · Drag to zoom${unknownCount ? ` · ${unknownCount} with unknown cost in the table` : ""}`;
+  toolbar.append(labelControls, note, zoomButton);
+  container.append(toolbar);
+  let width, height, margin, right, bottom, plotWidth, plotHeight;
+  const svg = createSvgNode("svg", { viewBox: "0 0 960 350", role: "group", "aria-label": `Weighted ${METRIC_LABELS[metric]} versus estimated USD per 1,000 predictions`, class: "custom-scatter time-series-svg" });
   const costs = numeric.map((row) => row.cost);
   const costMax = Math.max(...costs);
   const autoX = expandNumericDomain(Math.min(...costs), costMax, { clampMin: 0, fallbackPad: 0.01 });
@@ -414,14 +448,17 @@ function renderCustomLeaderboardScatter(container, rows, metric, onSelect, serie
     xMin: autoX.min, xMax: Math.min(fullDomain.xMax, autoX.max),
     yMin: autoY.min, yMax: autoY.max,
   };
-  let domain = fullDomain;
+  let domain = autoDomain;
   let labels = [];
   const grid = createSvgNode("g");
   const overlay = createSvgNode("rect", {
-    x: margin.left, y: margin.top, width: plotWidth, height: plotHeight,
     class: "time-series-selection-overlay", "aria-hidden": "true",
   });
-  svg.append(grid, overlay);
+  const guides = createSvgNode("g", { class: "custom-point-guides", visibility: "hidden", "pointer-events": "none", "aria-hidden": "true" });
+  const horizontalGuide = createSvgNode("line");
+  const verticalGuide = createSvgNode("line");
+  guides.append(horizontalGuide, verticalGuide);
+  svg.append(grid, overlay, guides);
   const points = numeric.map((row) => {
     const label = `${row.label}: ${formatNum(row.score, 2)}%, ${formatUsd(row.cost)} per 1,000 predictions, rank ${row.rank}`;
     const point = createSvgNode("g", { role: "button", tabindex: "0", "aria-label": label, class: "custom-point" });
@@ -429,30 +466,57 @@ function renderCustomLeaderboardScatter(container, rows, metric, onSelect, serie
     const style = seriesStyles.get(row.key);
     point.dataset.shape = style.shape;
     point.dataset.color = style.color;
-    const marker = buildTimeSeriesShape(style.shape, 0, 0, 18, style.color, "var(--ink)", 1.3);
-    marker.classList.add("custom-point-mark");
-    point.append(marker);
+    const marker = createSvgNode("g", { class: "custom-point-mark" });
+    marker.appendChild(createSvgNode("circle", { cx: 0, cy: 0, r: 9, fill: "transparent" }));
+    appendTimeSeriesPointGlyph(marker, {
+      shape: style.shape, cx: 0, cy: 0, size: 12,
+      outlineColor: `color-mix(in srgb, ${style.color} 75%, var(--ink))`,
+      innerDotColor: "var(--ink)", innerDotRadius: 2, strokeWidth: 1.6,
+    });
     linkSeries(point, row);
     const connector = createSvgNode("line", { class: "custom-point-label-connector", "aria-hidden": "true" });
-    point.append(connector);
     const rank = createSvgNode("text", { class: "custom-point-label" });
-    point.append(rank);
+    point.append(connector, rank, marker);
+    const entry = { point, marker, node: rank, connector, row };
+    point.addEventListener("mouseenter", () => showGuides(entry));
+    point.addEventListener("focus", () => showGuides(entry));
+    point.addEventListener("mouseleave", () => guides.setAttribute("visibility", "hidden"));
+    point.addEventListener("blur", () => guides.setAttribute("visibility", "hidden"));
     point.addEventListener("click", () => onSelect(row));
     point.addEventListener("keydown", (event) => {
       if (event.key === "Enter" || event.key === " ") { event.preventDefault(); onSelect(row); }
     });
     svg.append(point);
-    return { point, marker, node: rank, connector, row };
+    return entry;
   });
   const selection = createSvgNode("rect", { class: "time-series-selection-box", visibility: "hidden", "aria-hidden": "true" });
   svg.append(selection);
   const viewport = document.createElement("div");
-  viewport.className = "custom-chart-viewport";
+  viewport.className = "custom-chart-viewport time-series-wrap";
   viewport.append(svg);
   container.append(viewport);
 
+  function resizeChart() {
+    const nextWidth = Math.min(960, Math.max(220, Math.round(svg.clientWidth)));
+    if (nextWidth === width) return;
+    width = nextWidth;
+    const compact = width < 480;
+    height = compact ? 260 : 350;
+    margin = compact ? { left: 57, right: 22, top: 18, bottom: 42 }
+      : { left: 72, right: 26, top: 18, bottom: 48 };
+    right = width - margin.right;
+    bottom = height - margin.bottom;
+    plotWidth = right - margin.left;
+    plotHeight = bottom - margin.top;
+    svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
+    Object.entries({ x: margin.left, y: margin.top, width: plotWidth, height: plotHeight })
+      .forEach(([key, value]) => overlay.setAttribute(key, value));
+    setDomain(domain);
+  }
+
   function setDomain(nextDomain) {
     domain = nextDomain;
+    guides.setAttribute("visibility", "hidden");
     zoomButton.textContent = domain === fullDomain ? "Auto Zoom" : "Reset Zoom";
     const { xMin, xMax, yMin, yMax } = domain;
     const xSpan = xMax - xMin;
@@ -465,18 +529,21 @@ function renderCustomLeaderboardScatter(container, rows, metric, onSelect, serie
       grid.append(node);
     };
     grid.replaceChildren();
-    const yDigits = Math.max(0, Math.ceil(-Math.log10(ySpan / 5)));
-    buildNumericTicks(yMin, yMax, 6).forEach((score) => {
-      grid.append(createSvgNode("line", { x1: margin.left, x2: right, y1: y(score), y2: y(score), class: "custom-grid-line" }));
-      text(`${formatNum(score, yDigits)}%`, { x: margin.left - 12, y: y(score) + 4, "text-anchor": "end" });
+    const yTicks = customAxisTicks(yMin, yMax, height < 350 ? 4 : 5);
+    yTicks.values.forEach((score) => {
+      grid.append(createSvgNode("line", { x1: margin.left, x2: right, y1: y(score), y2: y(score), class: "time-series-grid-line" }));
+      text(`${formatNum(score, yTicks.digits)}%`, { x: margin.left - 8, y: y(score) + 3, "text-anchor": "end", class: "time-series-tick" });
     });
-    const xDigits = Math.max(2, Math.min(10, Math.ceil(-Math.log10(xSpan / 5))));
-    buildNumericTicks(xMin, xMax, 6).forEach((cost) => {
-      const label = xDigits === 2 ? formatUsd(cost) : `$${formatNum(cost, xDigits)}`;
-      text(label, { x: x(cost), y: bottom + 25, "text-anchor": "middle" });
+    const xTicks = customAxisTicks(xMin, xMax, Math.max(2, Math.min(5, Math.floor(plotWidth / 72))));
+    xTicks.values.forEach((cost) => {
+      grid.append(createSvgNode("line", { x1: x(cost), x2: x(cost), y1: margin.top, y2: bottom, class: "time-series-grid-line" }));
+      const label = xTicks.digits <= 2 ? formatUsd(cost) : `$${formatNum(cost, xTicks.digits)}`;
+      text(label, { x: x(cost), y: bottom + 17, "text-anchor": "middle", class: "time-series-tick" });
     });
-    text("Estimated USD per 1,000 predictions", { x: width / 2, y: height - 12, "text-anchor": "middle" });
-    text(`Weighted ${METRIC_LABELS[metric]} (%)`, { transform: `translate(18 ${height / 2}) rotate(-90)`, "text-anchor": "middle" });
+    grid.append(createSvgNode("line", { x1: margin.left, x2: right, y1: bottom, y2: bottom, class: "time-series-axis" }));
+    grid.append(createSvgNode("line", { x1: margin.left, x2: margin.left, y1: margin.top, y2: bottom, class: "time-series-axis" }));
+    text("Estimated USD per 1,000 predictions", { x: (margin.left + right) / 2, y: height - 10, "text-anchor": "middle", class: "time-series-axis-label" });
+    text(`Weighted ${METRIC_LABELS[metric]} (%)`, { transform: `translate(15 ${(margin.top + bottom) / 2}) rotate(-90)`, "text-anchor": "middle", class: "time-series-axis-label" });
 
     labels = points.filter(({ point, row }) => {
       const visible = row.cost >= xMin && row.cost <= xMax && row.score >= yMin && row.score <= yMax;
@@ -489,6 +556,20 @@ function renderCustomLeaderboardScatter(container, rows, metric, onSelect, serie
       entry.marker.setAttribute("transform", `translate(${entry.pointX} ${entry.pointY})`);
     });
     updateLabels();
+  }
+
+  function showGuides(entry) {
+    if (!Number.isFinite(entry.pointX) || entry.point.getAttribute("display") === "none") return;
+    const { pointX, pointY } = entry;
+    horizontalGuide.setAttribute("x1", margin.left);
+    horizontalGuide.setAttribute("x2", pointX);
+    horizontalGuide.setAttribute("y1", pointY);
+    horizontalGuide.setAttribute("y2", pointY);
+    verticalGuide.setAttribute("x1", pointX);
+    verticalGuide.setAttribute("x2", pointX);
+    verticalGuide.setAttribute("y1", pointY);
+    verticalGuide.setAttribute("y2", bottom);
+    guides.setAttribute("visibility", "visible");
   }
 
   let dragStart = null;
@@ -543,7 +624,7 @@ function renderCustomLeaderboardScatter(container, rows, metric, onSelect, serie
       height: plotHeight - 6,
     };
     const markerRects = labels.map((entry) => ({
-      entry, x: entry.pointX - 11, y: entry.pointY - 11, width: 22, height: 22,
+      entry, x: entry.pointX - 8, y: entry.pointY - 8, width: 16, height: 16,
     }));
     const occupied = [];
     labels.forEach(({ node, row }) => {
@@ -562,7 +643,7 @@ function renderCustomLeaderboardScatter(container, rows, metric, onSelect, serie
       const { node, connector, pointX, pointY } = entry;
       const box = node.getBBox();
       const labelWidth = Math.max(box.width, 1);
-      const labelHeight = Math.max(box.height, 13);
+      const labelHeight = Math.max(box.height, 12);
       const candidates = customLabelCandidates(pointX, pointY, labelWidth, labelHeight);
       let best = null;
       candidates.forEach((candidate, candidateIndex) => {
@@ -587,14 +668,18 @@ function renderCustomLeaderboardScatter(container, rows, metric, onSelect, serie
       node.setAttribute("text-anchor", best.anchor);
       const endpoint = customLabelConnector(pointX, pointY, best);
       const connectorLength = Math.hypot(endpoint.x - pointX, endpoint.y - pointY);
-      const markerOffset = connectorLength > 0 ? Math.min(10, connectorLength / 2) : 0;
+      const markerOffset = connectorLength > 0 ? Math.min(7, connectorLength / 2) : 0;
       connector.setAttribute("x1", pointX + (endpoint.x - pointX) / (connectorLength || 1) * markerOffset);
       connector.setAttribute("y1", pointY + (endpoint.y - pointY) / (connectorLength || 1) * markerOffset);
       connector.setAttribute("x2", endpoint.x);
       connector.setAttribute("y2", endpoint.y);
-      connector.classList.toggle("is-visible", connectorLength > 18);
+      connector.classList.toggle("is-visible", connectorLength > 14);
       occupied.push(best);
     });
   }
-  setDomain(fullDomain);
+  resizeChart();
+  if (typeof ResizeObserver === "function") {
+    customChartResizeObserver = new ResizeObserver(resizeChart);
+    customChartResizeObserver.observe(viewport);
+  }
 }

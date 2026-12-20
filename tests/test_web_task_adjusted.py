@@ -160,6 +160,22 @@ class TaskAdjustedBrowserTests(unittest.TestCase):
                 "prediction_count": 100, "evaluated_example_count": 100, "truth_label_count": 100,
                 **item.get("rawMetrics", {}),
             }
+        fixtures["fixture_missing__fixture__no-score__2026-12-01-00-00__metrics.json"] = {
+            "model_details": {"provider": "fixture", "model_requested": "no-score"},
+            "run_config": {"task_name": "A"}, "macro_f1": .5,
+            "prediction_count": 100, "evaluated_example_count": 100, "truth_label_count": 100,
+        }
+        temperature_run = "fixture_temp__fixture__temp-only__2026-12-01-00-00__metrics.json"
+        fixtures[temperature_run] = {
+            "model_details": {"provider": "fixture", "model_requested": "temp-only"},
+            "run_config": {"task_name": "A", "temperature": 0, "tags": "temp_0.0;token-test"},
+            "accuracy": .99, "macro_f1": .99, "macro_recall": .99,
+            "prediction_count": 100, "evaluated_example_count": 100, "truth_label_count": 100,
+            "request_control_summary": {"attempts_total": 110},
+            "token_usage_totals": {"input_tokens_total": 1000, "cached_input_tokens_total": 300,
+                                   "non_cached_input_tokens_total": 700, "output_tokens_total": 500,
+                                   "thinking_tokens_total": 200},
+        }
         try:
             with sync_playwright() as p:
                 launch_options = {"headless": True}
@@ -174,7 +190,153 @@ class TaskAdjustedBrowserTests(unittest.TestCase):
                 }))
                 page.route("**/fixture*__metrics.json", lambda route: route.fulfill(
                     json=fixtures[route.request.url.rsplit("/", 1)[-1]]))
+                page.route("**/agreement_summary.json", lambda route: route.fulfill(json={"repeat_groups": [], "cross_model": {}}))
+                page.route("**/agreement_clusters.json", lambda route: route.fulfill(status=404, body=""))
                 page.goto(f"http://127.0.0.1:{server.server_port}/web/#metric=macro_recall&v=1")
+                compact = page.locator(".model-leaderboard-content")
+                compact.wait_for()
+
+                def compact_models(category=None):
+                    rows = compact.locator(".model-leaderboard-row")
+                    if category:
+                        rows = compact.locator(f'.model-leaderboard-row[data-category="{category}"]')
+                    return rows.evaluate_all("nodes => nodes.map(node => node.dataset.model)")
+
+                def compact_row(model):
+                    return compact.locator(f'.model-leaderboard-row[data-model="{model}"]')
+
+                def open_view_options():
+                    options = page.locator(".chart-view-options")
+                    if not options.evaluate("node => node.open"):
+                        options.locator("summary").click()
+
+                self.assertEqual(compact.get_attribute("data-layout"), "split")
+                self.assertEqual(compact_models("ranked"), ["partial", "complete", "reference"])
+                self.assertEqual(compact_models("other"), ["singleton", "stopped", "low-coverage"])
+                self.assertEqual(compact_models("missing"), ["no-score"])
+                self.assertEqual(compact_row("partial").locator(".model-column-adjusted").inner_text(), "70%")
+                self.assertEqual(compact_row("partial").locator(".model-column-observed").inner_text(), "85%")
+                self.assertIn("3/6", compact_row("partial").locator(".model-column-coverage").inner_text())
+                # The background uses adjusted scores for ranked models and measured means for others.
+                for model, width in [("partial", 70), ("low-coverage", 93), ("singleton", 100)]:
+                    model_row = compact_row(model)
+                    self.assertAlmostEqual(model_row.evaluate("node => parseFloat(node.style.getPropertyValue('--model-bar-width'))"), width)
+                    self.assertIn("linear-gradient", model_row.evaluate("node => getComputedStyle(node).backgroundImage"))
+                self.assertEqual(compact_row("no-score").evaluate("node => node.style.getPropertyValue('--model-bar-width')"), "")
+                page.locator("#sourceMenu summary").click()
+                self.assertTrue(page.locator("#btnOpenFolder").is_visible())
+                self.assertEqual(page.locator("#sourceMenu .source-action").all_inner_texts(), ["Open metrics folder", "Reload"])
+                page.keyboard.press("Escape")
+                self.assertFalse(page.locator("#btnOpenFolder").is_visible())
+                compact.locator('[data-other-sort="coverage"]').click()
+                self.assertEqual(compact_models("other"), ["low-coverage", "singleton", "stopped"])
+                compact.locator('[data-other-sort="observed"]').click()
+
+                # Sorting the ranked table preserves its actual ranks and the other table's order.
+                ranked_table = compact.locator('table[aria-label="Overall model ranking"]')
+                ranked_table.locator('[data-model-sort="coverage"]').click()
+                self.assertEqual(compact_models("ranked"), ["complete", "reference", "partial"])
+                self.assertEqual(compact_row("partial").get_attribute("data-rank"), "1")
+                self.assertEqual(compact_models("other"), ["singleton", "stopped", "low-coverage"])
+                self.assertIn("modelSort=coverage", page.url)
+                ranked_table.locator('[data-model-sort="observed"]').click()
+                self.assertEqual(compact_models("ranked"), ["partial", "complete", "reference"])
+                self.assertEqual(ranked_table.locator("th.model-column-observed").get_attribute("aria-sort"), "descending")
+                self.assertIn("modelSort=observed", page.url)
+                ranked_table.locator('[data-model-sort="rank"]').click()
+                self.assertNotIn("modelSort=", page.url)
+
+                partial_toggle = compact_row("partial").locator(".model-result-toggle")
+                partial_toggle.click()
+                detail = page.locator("#" + partial_toggle.get_attribute("aria-controls"))
+                self.assertIn("95% prediction range", detail.inner_text())
+                self.assertIn("Estimate 65%", detail.inner_text())
+                self.assertNotIn("Observed", detail.inner_text())
+                self.assertEqual(detail.locator(".model-detail-run").count(), 3)
+                first_task = detail.locator(".model-task-bar").first
+                self.assertAlmostEqual(first_task.locator(".bar-fill").evaluate("node => parseFloat(node.style.width)"), 95)
+                self.assertEqual(first_task.locator(".bar-ci-range").count(), 1)
+                self.assertEqual(first_task.locator(".model-score-annotation").count(), 0)
+                estimates = detail.locator(".model-task-bar.is-estimated")
+                self.assertEqual(estimates.count(), 3)
+                self.assertAlmostEqual(estimates.first.locator(".bar-fill").evaluate("node => parseFloat(node.style.width)"), 65)
+                self.assertEqual(estimates.locator(".bar-ci-range").count(), 0)
+                self.assertIn("regression", estimates.first.locator(".model-score-annotation").get_attribute("title"))
+                self.assertGreater(detail.locator(".model-detail-task").first.bounding_box()["x"],
+                                   detail.locator(".model-result-details").bounding_box()["x"])
+                self.assertGreater(detail.locator(".model-detail-run").first.bounding_box()["x"], first_task.bounding_box()["x"])
+                detail.locator(".model-detail-run").first.click()
+                self.assertTrue(page.locator("#runModal").is_visible())
+                page.locator("#runModalClose").click()
+                partial_toggle.click()
+                complete_toggle = compact_row("complete").locator(".model-result-toggle")
+                complete_toggle.click()
+                complete_detail = page.locator("#" + complete_toggle.get_attribute("aria-controls"))
+                eligible_mean = complete_detail.locator(".model-score-annotation").filter(has_text="Eligible mean")
+                self.assertEqual(eligible_mean.inner_text(), "Eligible mean 90%")
+                self.assertIn("partial or stopped", eligible_mean.get_attribute("title"))
+                complete_toggle.click()
+                compact.locator(".model-missing-results summary").click()
+                self.assertTrue(compact_row("no-score").is_visible())
+                missing_toggle = compact_row("no-score").locator(".model-result-toggle")
+                missing_toggle.click()
+                missing_detail = page.locator("#" + missing_toggle.get_attribute("aria-controls"))
+                self.assertEqual(missing_detail.locator(".model-detail-run").count(), 1)
+                missing_toggle.click()
+                compact.locator(".model-missing-results summary").click()
+
+                page.locator("#modelPickerToggle").click()
+                page.locator("#modelChoices input[value='partial']").check()
+                self.assertEqual(compact_models(), ["partial"])
+                self.assertEqual(compact_row("partial").locator(".model-column-adjusted").inner_text(), "70%")
+                self.assertIn("3/6", compact_row("partial").locator(".model-column-coverage").inner_text())
+                page.locator("#clearModelSelection").click()
+                page.locator("#taskPickerToggle").click()
+                page.locator("#taskChoices input[value='A']").check()
+                self.assertEqual(len(compact_models("ranked")), 5)
+                self.assertIn("1/1", compact_row("singleton").locator(".model-column-coverage").inner_text())
+                page.locator("#clearTaskSelection").click()
+                page.locator("#sortSelect").select_option("calibration_ece")
+                self.assertEqual(compact_models("ranked")[0], "partial")
+                self.assertEqual(compact.locator('[data-other-sort="observed"]').inner_text(), "Observed ↑")
+                self.assertIn("Lower is better", compact.inner_text())
+                page.locator("#sortSelect").select_option("macro_recall")
+
+                page.set_viewport_size({"width": 390, "height": 844})
+                page.locator('.model-leaderboard-content[data-layout="table"]').wait_for()
+                self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 390)
+                compact.locator('[data-model-filter="other"]').click()
+                self.assertEqual(compact_models(), ["singleton", "stopped", "low-coverage"])
+                compact.locator('[data-model-filter="all"]').click()
+                page.locator("#modelLeaderboardSort").select_option("observed")
+                self.assertEqual(compact_models()[0], "singleton")
+                self.assertEqual(compact_row("partial").get_attribute("data-rank"), "1")
+                self.assertIn("No rank", compact_row("singleton").inner_text())
+                page.set_viewport_size({"width": 1440, "height": 960})
+                page.locator('.model-leaderboard-content[data-layout="split"]').wait_for()
+
+                open_view_options()
+                page.locator("#modelLeaderboardLayout").select_option("table")
+                compact.locator('[data-model-filter="other"]').click()
+                self.assertIn("modelLayout=table", page.url)
+                self.assertIn("modelFilter=other", page.url)
+                self.assertIn("modelSort=observed", page.url)
+                compact_share = page.url
+                page.evaluate("localStorage.clear()")
+                page.goto(compact_share)
+                compact.wait_for()
+                self.assertEqual(compact.get_attribute("data-layout"), "table")
+                self.assertEqual(compact_models(), ["singleton", "stopped", "low-coverage"])
+                compact.locator('[data-model-filter="all"]').click()
+                page.locator("#modelLeaderboardSort").select_option("rank")
+                open_view_options()
+                page.get_by_role("switch", name="Task-adjusted: on", exact=True).click()
+                self.assertEqual(compact_models()[0], "singleton")
+                self.assertEqual(compact.locator("th.model-column-adjusted").count(), 0)
+                page.get_by_role("switch", name="Task-adjusted: off", exact=True).click()
+
+                # The detailed chart retains its original ranking and drill-down behavior.
+                page.locator("#modelLeaderboardLayout").select_option("chart")
                 models = page.locator(".leaderboard-panel > .bar-row, .leaderboard-panel > .leaderboard-group > summary > .bar-row")
                 models.first.wait_for()
 
@@ -233,7 +395,8 @@ class TaskAdjustedBrowserTests(unittest.TestCase):
                 page.locator("#runModalClose").click()
 
                 partial_range = summary("partial").locator(".task-adjusted-score").get_attribute("title")
-                page.locator("#modelPickerToggle").click()
+                if page.locator("#modelPickerBody").is_hidden():
+                    page.locator("#modelPickerToggle").click()
                 page.locator("#modelChoices input[value='partial']").check()
                 self.assertEqual(models.count(), 1)
                 self.assertIn("Adjusted 70% · 3/6 eligible", summary("partial").inner_text())
@@ -244,12 +407,14 @@ class TaskAdjustedBrowserTests(unittest.TestCase):
                 self.assertEqual(ordering()[0], "partial")
                 self.assertIn("lower-is-better", page.locator(".leaderboard-panel").inner_text())
                 page.locator("#sortSelect").select_option("macro_recall")
-                page.locator("#taskPickerToggle").click()
+                if page.locator("#taskPickerBody").is_hidden():
+                    page.locator("#taskPickerToggle").click()
                 page.locator("#taskChoices input[value='A']").check()
                 self.assertIn("5 ranked · 0 unranked", page.locator(".task-adjusted-heading").inner_text())
                 self.assertIn("1/1 eligible", summary("singleton").inner_text())
                 page.locator("#clearTaskSelection").click()
 
+                open_view_options()
                 page.get_by_role("switch", name="Task-adjusted: on", exact=True).click()
                 self.assertEqual(page.locator(".task-adjusted-score").count(), 0)
                 self.assertEqual(divider.count(), 0)
@@ -260,6 +425,7 @@ class TaskAdjustedBrowserTests(unittest.TestCase):
                 shared = page.url
                 page.evaluate("localStorage.clear()")
                 page.goto(shared)
+                open_view_options()
                 page.get_by_role("switch", name="Task-adjusted: off", exact=True).wait_for()
                 page.get_by_role("switch", name="Task-adjusted: off", exact=True).click()
                 models.first.wait_for()
@@ -271,6 +437,7 @@ class TaskAdjustedBrowserTests(unittest.TestCase):
                 page.get_by_role("button", name="No Group", exact=True).click()
                 self.assertEqual(models.count(), len(records))
                 page.get_by_role("button", name="Model", exact=True).click()
+                open_view_options()
                 page.get_by_role("switch", name="Best run per task: off", exact=True).click()
                 self.assertEqual(page.locator(".task-adjusted-toggle").count(), 0)
                 page.get_by_role("switch", name="Best run per task: on", exact=True).click()
@@ -279,6 +446,92 @@ class TaskAdjustedBrowserTests(unittest.TestCase):
                 page.set_viewport_size({"width": 390, "height": 844})
                 self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 390)
                 self.assertTrue(page.locator(".task-adjusted-toggle").is_visible())
+
+                # The consolidated Run table includes inspection-only runs and configurable columns.
+                page.set_viewport_size({"width": 1440, "height": 960})
+                page.get_by_role("button", name="Run table", exact=True).click()
+                table = page.locator(".leaderboard-metrics-table")
+                self.assertTrue(page.locator("#sortSelect").is_hidden())
+                self.assertEqual(page.locator("#tokenChart, #runsTableBody").count(), 0)
+                self.assertEqual(table.locator("tbody tr").count(), len(fixtures))
+                page.locator("#runTableColumns summary").click()
+                page.locator('#runTableColumns input[value="accuracy"]').uncheck()
+                page.locator('#runTableColumns input[value="requests"]').check()
+                page.locator('#runTableColumns input[value="tags"]').check()
+                page.locator('#runTableColumns input[value="file"]').check()
+                self.assertEqual(table.locator('th[data-column-key="accuracy"]').count(), 0)
+                self.assertEqual(table.locator('th[data-column-key="requests"]').count(), 1)
+                self.assertEqual(table.locator('th[data-column-key="file"]').count(), 1)
+                page.keyboard.press("Escape")
+                page.get_by_role("button", name="Sort by Requests", exact=True).click()
+                first_run = table.locator("tbody tr").first
+                self.assertIn(temperature_run, first_run.get_attribute("data-run-path"))
+                self.assertIn("tableColumns=", page.url)
+                shared_table = page.url
+                page.evaluate("localStorage.clear()")
+                page.goto(shared_table)
+                table.wait_for()
+                self.assertEqual(table.locator('th[data-column-key="accuracy"]').count(), 0)
+                self.assertEqual(table.locator('th[data-column-key="requests"]').count(), 1)
+                self.assertIn(temperature_run, first_run.get_attribute("data-run-path"))
+                first_run.press("Enter")
+                profile = page.locator("#runModalContent .run-token-profile")
+                self.assertTrue(profile.is_visible())
+                self.assertIn("15", profile.locator(".run-token-profile-meta").inner_text())
+                self.assertIn("7 avg", profile.locator('.token-legend-item[data-token-segment="uncached"]').inner_text())
+                self.assertIn("3 avg", profile.locator('.token-legend-item[data-token-segment="output"]').inner_text())
+                self.assertAlmostEqual(profile.locator(".token-segment").evaluate_all("nodes => nodes.reduce((sum,node) => sum + parseFloat(node.style.width), 0)"), 100, places=2)
+                self.assertEqual(profile.evaluate("node => node.nextElementSibling.querySelector('summary > span').textContent"), "Evaluation")
+                self.assertNotIn("Tags", page.locator(".run-detail-overview .label").all_inner_texts())
+                self.assertIn("token-test", page.locator("#runModalContent > details").first.inner_text())
+                page.locator("#runModalClose").click()
+                page.set_viewport_size({"width": 390, "height": 844})
+                self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 390)
+                self.assertEqual(table.evaluate("node => getComputedStyle(node.parentElement).overflowY"), "auto")
+                page.locator("#runTableColumns summary").click()
+                self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 390)
+                page.get_by_role("button", name="Reset columns", exact=True).click()
+                self.assertEqual(table.locator('th[data-column-key="accuracy"]').count(), 1)
+                self.assertEqual(table.locator('th[data-column-key="file"]').count(), 0)
+
+                page.set_viewport_size({"width": 1440, "height": 960})
+                page.keyboard.press("Escape")
+                page.get_by_role("button", name="Radar", exact=True).click()
+                radar_group = page.get_by_role("group", name="Radar grouping", exact=True)
+                task_axis = radar_group.get_by_role("button", name="Task", exact=True)
+                tag_axis = radar_group.get_by_role("button", name="Tag", exact=True)
+                self.assertEqual(task_axis.get_attribute("aria-pressed"), "true")
+                tag_axis.click()
+                self.assertIn("radarAxis=tag", page.url)
+                page.get_by_role("button", name="Agreement", exact=True).click()
+                agreement_mode = page.get_by_role("group", name="Agreement mode", exact=True)
+                cross_model = agreement_mode.get_by_role("button", name="Cross-Model", exact=True)
+                same_model = agreement_mode.get_by_role("button", name="Same model", exact=True)
+                self.assertEqual(cross_model.get_attribute("aria-pressed"), "true")
+                same_model.click()
+                self.assertIn("agreement=same_model", page.url)
+                self.assertIn("v=2", page.url)
+                page.reload()
+                self.assertEqual(same_model.get_attribute("aria-pressed"), "true")
+                page.get_by_role("button", name="Radar", exact=True).click()
+                self.assertEqual(tag_axis.get_attribute("aria-pressed"), "true")
+
+                # Migrate automatically saved legacy defaults while keeping older view links reproducible.
+                base_url = f"http://127.0.0.1:{server.server_port}/web/"
+                page.evaluate("""localStorage.setItem('dhAIBench.metricsDashboard.state.v1', JSON.stringify({
+                    radarAxis: 'tag', agreementViewMode: 'same_model', leaderboardTab: 'radar'
+                }))""")
+                page.goto(base_url)
+                page.reload()
+                self.assertEqual(task_axis.get_attribute("aria-pressed"), "true")
+                page.get_by_role("button", name="Agreement", exact=True).click()
+                self.assertEqual(cross_model.get_attribute("aria-pressed"), "true")
+                page.goto(base_url + "#tab=radar&v=1")
+                page.reload()
+                self.assertEqual(tag_axis.get_attribute("aria-pressed"), "true")
+                page.goto(base_url + "#tab=agreement&v=1")
+                page.reload()
+                self.assertEqual(same_model.get_attribute("aria-pressed"), "true")
                 self.assertEqual(errors, [])
                 browser.close()
         finally:

@@ -51,6 +51,10 @@ class CustomLeaderboardBrowserTests(unittest.TestCase):
         catalog["providers"]["alternate"] = {"models": {"complete": {"service_tiers": {
             "standard": {"input_usd_per_mtokens": 3, "output_usd_per_mtokens": 1}
         }}}}
+        catalog["providers"]["openrouter"] = {"models": {
+            name: {"service_tiers": {"standard": {"input_usd_per_mtokens": price, "output_usd_per_mtokens": price}}}
+            for name, price in [("openai/gpt-oss-120b", 1), ("openai/gpt-oss-120b:free", 0)]
+        }}
         try:
             with sync_playwright() as p:
                 options = {"headless": True}
@@ -71,8 +75,45 @@ class CustomLeaderboardBrowserTests(unittest.TestCase):
                 page.route("**/config_prices.js", lambda route: route.fulfill(content_type="text/javascript", body="window.MODEL_PRICING_CATALOG=" + json.dumps(catalog)))
                 page.goto(f"http://127.0.0.1:{server.server_port}/web/#tab=custom&v=1")
                 page.locator(".custom-ranking").wait_for()
+                # Normalize the model used for grouping after resolving the original route's price.
+                routes = page.evaluate("""() => {
+                    const payload = {
+                        model_details: {provider: 'openrouter', model_requested: 'gpt-oss-120b:free', model_for_requests: 'openai/gpt-oss-120b:free'},
+                        run_config: {task_name: 'A'}, accuracy: .8, prediction_count: 10,
+                        token_usage_totals: {input_tokens_total: 1000, output_tokens_total: 100}
+                    };
+                    const free = normalizeRun('free__openrouter__gptoss120bfree__2026-05-27-13-59__metrics.json', payload);
+                    const paid = normalizeRun('paid__openrouter__gptoss120b__2026-05-27-13-59__metrics.json', {
+                        ...payload, model_details: {provider: 'openrouter', model_requested: 'gpt-oss-120b', model_for_requests: 'openai/gpt-oss-120b'}
+                    });
+                    const legacy = normalizeRun('legacy__openrouter__gptoss120bfree__2026-05-27-13-59__metrics.json', {
+                        ...payload, model: 'openai/gpt-oss-120b:free', model_details: {provider: 'openrouter'}
+                    });
+                    const groups = buildModelLeaderboardRows([free, paid, legacy], null, 'accuracy');
+                    return {name: free.model, request: free.modelDetails.model_requested, price: free.estimatedCostUsd,
+                        priceKey: free.pricing.resolvedKey, paidPrice: paid.estimatedCostUsd,
+                        legacyName: legacy.model, legacyPrice: legacy.estimatedCostUsd,
+                        groupSizes: groups.map(row => row.runs.length),
+                        customNames: [free, paid, legacy].map(run => window.DHAIBenchCustomLeaderboard.modelIdentity(run).key)};
+                }""")
+                self.assertEqual(routes["name"], "gpt-oss-120b")
+                self.assertEqual(routes["request"], "gpt-oss-120b:free")
+                self.assertEqual(routes["price"], 0)
+                self.assertEqual(routes["priceKey"], "openai/gpt-oss-120b:free")
+                self.assertGreater(routes["paidPrice"], 0)
+                self.assertEqual(routes["legacyName"], "gpt-oss-120b")
+                self.assertEqual(routes["legacyPrice"], 0)
+                self.assertEqual(routes["groupSizes"], [3])
+                self.assertEqual(routes["customNames"], ["gpt-oss-120b"] * 3)
                 self.assertEqual(page.get_by_role("heading", name="Leaderboard & Agreement", exact=True).count(), 0)
                 self.assertEqual(page.locator(".kpis").count(), 0)
+                self.assertEqual(page.locator("#leaderboardTabs button").all_text_contents(),
+                                 ["Leaderboard", "Run table", "Scatter plot", "Radar", "Agreement"])
+                back_button = page.get_by_role("button", name="Back to Leaderboard", exact=True)
+                self.assertTrue(back_button.is_visible())
+                self.assertEqual(page.locator("#leaderboardTabs .active").inner_text(), "Leaderboard")
+                self.assertTrue(page.locator(".custom-weights").is_hidden())
+                self.assertEqual(page.locator("#customWeightsToggle").get_attribute("aria-expanded"), "false")
                 self.assertEqual(page.locator(".custom-weights input[type='checkbox']").count(), 0)
                 self.assertIn("2 ranked models", page.locator(".custom-summary").inner_text())
                 self.assertEqual(page.locator(".custom-point").count(), 1)
@@ -83,9 +124,21 @@ class CustomLeaderboardBrowserTests(unittest.TestCase):
                 reset_zoom = page.get_by_role("button", name="Reset Zoom", exact=True)
                 chart = page.locator(".custom-scatter")
                 marker = chart.locator(".custom-point-mark")
+                core = marker.locator(".time-series-point-core")
+                self.assertEqual((core.get_attribute("cx"), core.get_attribute("cy")), ("0", "0"))
+                core.scroll_into_view_if_needed()
+                center = core.bounding_box()
+                page.mouse.move(center["x"] + center["width"] / 2, center["y"] + center["height"] / 2)
+                self.assertEqual(chart.locator(".custom-point-guides").get_attribute("visibility"), "visible")
+                page.locator(".custom-point").focus()
+                self.assertEqual(chart.locator(".custom-point-guides").get_attribute("visibility"), "visible")
+                fitted_position = marker.get_attribute("transform")
+                self.assertTrue(reset_zoom.is_visible())
+                reset_zoom.click()
                 full_position = marker.get_attribute("transform")
+                self.assertNotEqual(full_position, fitted_position)
                 auto_zoom.click()
-                self.assertNotEqual(marker.get_attribute("transform"), full_position)
+                self.assertEqual(marker.get_attribute("transform"), fitted_position)
                 self.assertTrue(reset_zoom.evaluate("node => node === document.activeElement"))
                 names_switch = page.get_by_role("switch", name="Model names: off", exact=True)
                 names_switch.click()
@@ -93,8 +146,7 @@ class CustomLeaderboardBrowserTests(unittest.TestCase):
                 self.assertTrue(page.get_by_role("switch", name="Model names: on", exact=True).evaluate("node => node === document.activeElement"))
                 reset_zoom.click()
                 self.assertEqual(marker.get_attribute("transform"), full_position)
-                self.assertTrue(page.locator(".custom-point-label").evaluate("node => { const box = node.getBBox(); return box.x >= 0 && box.x + box.width <= 900; }"))
-                self.assertTrue(page.locator(".custom-point-label").evaluate("node => { const box = node.getBBox(); return box.y >= 0 && box.y + box.height <= 410; }"))
+                self.assertTrue(page.locator(".custom-point-label").evaluate("node => { const box = node.getBBox(); const view = node.ownerSVGElement.viewBox.baseVal; return box.x >= 0 && box.x + box.width <= view.width && box.y >= 0 && box.y + box.height <= view.height; }"))
                 self.assertEqual(page.locator(".custom-legend-item").count(), 1)
                 self.assertEqual(page.locator(".custom-ranking tbody tr").count(), 3)
                 self.assertIn("alternate", page.locator(".custom-ranking tbody tr").first.inner_text())
@@ -144,7 +196,9 @@ class CustomLeaderboardBrowserTests(unittest.TestCase):
                 legend_item.focus()
                 page.keyboard.press("Enter")
                 self.assertEqual(page.locator(".custom-ranking details[open]").count(), 1)
-                field = page.get_by_role("spinbutton", name="Weight for A", exact=True)
+                page.locator("#customWeightsToggle").click()
+                self.assertTrue(page.locator(".custom-weights").is_visible())
+                field = page.locator('#customWeights input[aria-label="Weight for A"]')
                 field.fill("3")
                 self.assertTrue(field.evaluate("node => node === document.activeElement"))
                 self.assertIn("85%", page.locator(".custom-ranking tbody tr").first.inner_text())
@@ -160,6 +214,7 @@ class CustomLeaderboardBrowserTests(unittest.TestCase):
                 page.reload()
                 page.locator(".custom-ranking").wait_for()
                 self.assertEqual(field.input_value(), "3")
+                self.assertTrue(page.locator(".custom-weights").is_hidden())
                 self.assertEqual(page.locator("#customMetric").input_value(), "macro_f1")
                 self.assertEqual(page.locator(".custom-point-label").text_content(), "#1 complete")
                 page.get_by_role("switch", name="Model names: on", exact=True).click()
@@ -169,7 +224,8 @@ class CustomLeaderboardBrowserTests(unittest.TestCase):
                 exported = Path(info.value.path()).read_text(encoding="utf-8-sig")
                 self.assertIn("USD / 1000 predictions", exported)
                 self.assertIn("fixture0", exported)
-                weight_b = page.get_by_role("spinbutton", name="Weight for B", exact=True)
+                page.locator("#customWeightsToggle").click()
+                weight_b = page.locator('#customWeights input[aria-label="Weight for B"]')
                 field.fill("0")
                 weight_b.fill("0")
                 self.assertEqual(page.locator(".custom-ranking").count(), 0)
@@ -190,6 +246,7 @@ class CustomLeaderboardBrowserTests(unittest.TestCase):
                 self.assertEqual(len(set(page.locator(".custom-point").evaluate_all("nodes => nodes.map(n => n.dataset.color)"))), 2)
                 # Ranking changes after selecting one task; styles do not.
                 self.assertEqual(page.locator(".custom-legend-item").first.locator("strong").inner_text(), "incomplete")
+                reset_zoom.click()
                 chart.scroll_into_view_if_needed()
                 plot = chart.locator(".time-series-selection-overlay").bounding_box()
                 start_x, start_y = plot["x"] + .65 * plot["width"], plot["y"] + .04 * plot["height"]
@@ -230,6 +287,8 @@ class CustomLeaderboardBrowserTests(unittest.TestCase):
                 page.locator(".custom-ranking").wait_for()
                 self.assertEqual(field.input_value(), "3")
                 page.set_viewport_size({"width": 390, "height": 844})
+                page.wait_for_function("() => document.querySelector('.custom-scatter').viewBox.baseVal.width <= 390")
+                self.assertTrue(chart.evaluate("node => node.parentElement.scrollWidth <= node.parentElement.clientWidth + 1"))
                 coverage.click()
                 self.assertTrue(match_models.is_visible())
                 self.assertAlmostEqual(coverage.bounding_box()["y"], equal_weights.bounding_box()["y"], delta=1)
@@ -244,8 +303,17 @@ class CustomLeaderboardBrowserTests(unittest.TestCase):
                 self.assertFalse(match_models.is_visible())
                 # Existing views remain usable.
                 page.set_viewport_size({"width": 1280, "height": 900})
-                for tab in ["Chart", "Scatter", "Table", "Radar", "Agreement", "Custom Leaderboard"]:
+                for tab in ["Leaderboard", "Run table", "Scatter plot", "Radar", "Agreement"]:
                     page.get_by_role("button", name=tab, exact=True).click()
+                page.get_by_role("button", name="Leaderboard", exact=True).click()
+                page.locator("#customLeaderboardToggle").click()
+                self.assertTrue(back_button.is_visible())
+                self.assertTrue(page.locator(".custom-weights").is_hidden())
+                back_button.click()
+                self.assertEqual(page.locator(".custom-ranking").count(), 0)
+                page.get_by_role("button", name="Custom Leaderboard", exact=True).click()
+                self.assertTrue(back_button.is_visible())
+                self.assertTrue(page.locator(".custom-weights").is_hidden())
                 if screenshot_dir:
                     page.screenshot(path=str(Path(screenshot_dir) / "custom-leaderboard-desktop.png"), full_page=True)
                 # Saved B stays required even if all its files disappear.
@@ -333,6 +401,8 @@ class CustomLeaderboardBrowserTests(unittest.TestCase):
                 model_toggle = page.locator("#modelPickerToggle")
                 task_sort = page.locator("#taskSortToggle")
                 model_sort = page.locator("#modelSortToggle")
+                task_name_sort = page.get_by_role("button", name="Sort tasks alphabetically", exact=True)
+                model_name_sort = page.get_by_role("button", name="Sort models alphabetically", exact=True)
                 task_coverage_sort = page.locator("#taskCoverageSortToggle")
                 model_coverage_sort = page.locator("#modelCoverageSortToggle")
                 filter_toggle = page.locator("#modelFiltersToggle")
@@ -351,6 +421,7 @@ class CustomLeaderboardBrowserTests(unittest.TestCase):
                                    task_toggle.locator("strong").bounding_box()["y"])
                 self.assertLess(filter_toggle.bounding_box()["x"], model_toggle.bounding_box()["x"])
                 task_toggle.click()
+                self.assertEqual(task_name_sort.get_attribute("aria-pressed"), "true")
                 self.assertEqual(picker_counts("taskChoices"), [["A", "3", "2"], ["B", "3", "2"], ["C", "1", "1"]])
                 page.locator("#taskChoices input[value='A']").check()
                 page.locator("#taskChoices input[value='C']").click(modifiers=["Shift"])
@@ -361,6 +432,7 @@ class CustomLeaderboardBrowserTests(unittest.TestCase):
                 task_a.check()
                 self.assertEqual(picker_counts("taskChoices"), [["A", "3", "2"], ["B", "3", "2"], ["C", "1", "1"]])
                 model_toggle.click()
+                self.assertEqual(model_name_sort.get_attribute("aria-pressed"), "true")
                 model_gemini = page.locator("#modelChoices input[value='gemini-3.1-pro-preview']")
                 model_gemma = page.locator("#modelChoices input[value='gemma-4-26b-a4b-it']")
                 model_deepseek = page.locator("#modelChoices input[value='deepseek-v3.2']")
@@ -373,6 +445,11 @@ class CustomLeaderboardBrowserTests(unittest.TestCase):
                     ["gemini-3.1-pro-preview", "2", "1"], ["gemma-4-26b-a4b-it", "1", "1"],
                     ["deepseek-v3.2", "0", "0"], ["qwen3.6", "0", "0"], ["unidentified", "0", "0"],
                 ])
+                model_name_sort.click()
+                self.assertEqual(model_name_sort.get_attribute("aria-pressed"), "true")
+                self.assertEqual([row[0] for row in picker_counts("modelChoices")],
+                                 ["deepseek-v3.2", "gemini-3.1-pro-preview", "gemma-4-26b-a4b-it", "qwen3.6", "unidentified"])
+                model_sort.click()
                 model_gemini.check()
                 self.assertTrue(model_gemma.is_enabled())
                 self.assertEqual(model_gemma.get_attribute("aria-description"), "1 task, 1 run")
@@ -390,6 +467,9 @@ class CustomLeaderboardBrowserTests(unittest.TestCase):
                 page.locator("#modelChoices input[value='qwen3.6']").check()
                 task_sort.click()
                 self.assertEqual(picker_counts("taskChoices"), [["B", "2", "1"], ["A", "1", "1"], ["C", "0", "0"]])
+                task_name_sort.click()
+                self.assertEqual(task_name_sort.get_attribute("aria-pressed"), "true")
+                self.assertEqual(picker_counts("taskChoices"), [["A", "1", "1"], ["B", "2", "1"], ["C", "0", "0"]])
                 task_coverage_sort.click()
                 self.assertEqual(picker_counts("taskChoices"), [["A", "1", "1"], ["B", "2", "1"], ["C", "0", "0"]])
                 self.assertEqual(task_sort.get_attribute("aria-pressed"), "false")
