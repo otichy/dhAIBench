@@ -43,3 +43,4 @@ __pycache__/
 /.ipynb_checkpoints
 /web/.ipynb_checkpoints
 /web/analytics.local.js
+/web/metrics-manifest.json
