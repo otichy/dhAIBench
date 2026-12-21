@@ -68,6 +68,7 @@ from codex_provider import (
     prepare_codex,
     run_codex,
 )
+from metrics_catalogue import CATALOGUE_FILENAME, generate_metrics_catalogue
 from validator_client import ValidatorClient, ValidatorError, ValidatorRunInfo
 
 
@@ -6233,11 +6234,15 @@ def refresh_agreement_summary() -> str:
 
 
 def refresh_agreement_summary_best_effort(reason: str) -> None:
-    """Update the collection-level agreement summary without failing the run if it breaks."""
+    """Update collection-level dashboard artifacts without failing the run."""
     try:
         refresh_agreement_summary()
     except Exception as exc:
         logging.warning("Unable to refresh agreement summary after %s: %s", reason, exc)
+    try:
+        generate_metrics_catalogue(DEFAULT_METRICS_DIR)
+    except Exception as exc:
+        logging.warning("Unable to refresh metrics catalogue after %s: %s", reason, exc)
 
 
 def is_unclassified_prediction_label(label: Optional[str]) -> bool:
@@ -11880,7 +11885,8 @@ def process_dataset(
 
     if bool(getattr(args, "no_metrics", False)):
         logging.info(
-            "--no_metrics set; skipping metrics JSON, confusion heatmap, calibration plot, and agreement refresh."
+            "--no_metrics set; skipping metrics JSON, confusion heatmap, calibration plot, "
+            "agreement refresh and compact metrics catalogue."
         )
         if total_prompt_tokens or total_completion_tokens or total_reported_tokens:
             total_token_usage = (
@@ -12939,7 +12945,7 @@ def _run_cli(argv: Optional[List[str]]) -> int:
         action="store_true",
         help=(
             "Skip end-of-run metrics, heatmap/calibration artifacts, and agreement "
-            "summary refresh. Predictions and prompt logs are still written."
+            "and compact metrics catalogue refresh. Predictions and prompt logs are still written."
         ),
     )
     parser.add_argument(
@@ -13172,12 +13178,23 @@ def _run_cli(argv: Optional[List[str]]) -> int:
             "Skip model/API calls and compute metrics from existing output CSV file(s) "
             "provided via --input. Truth labels are taken from each output truth column "
             "and optionally overridden by --labels. When --input is omitted, only "
-            f"{AGREEMENT_SUMMARY_FILENAME} and {AGREEMENT_CLUSTERS_FILENAME} are refreshed."
+            f"{AGREEMENT_SUMMARY_FILENAME}, {AGREEMENT_CLUSTERS_FILENAME} and the "
+            "compact metrics catalogue are refreshed."
         ),
+    )
+    parser.add_argument(
+        "--agreement_only",
+        "--agreement-only",
+        action="store_true",
+        help="Refresh the agreement summary, agreement clusters and compact metrics catalogue.",
     )
 
     apply_metrics_parameter_defaults(parser, argv)
     args = parser.parse_args(argv)
+    if args.agreement_only:
+        if args.input:
+            parser.error("--agreement_only refreshes collection artifacts; omit --input.")
+        args.metrics_only = True
     invocation_tokens = resolve_invocation_tokens(argv)
     invocation_command = render_cli_command(invocation_tokens)
 
@@ -13301,7 +13318,7 @@ def _run_cli(argv: Optional[List[str]]) -> int:
         parser.error(
             "--input is required unless --update-models or --summarize-log-errors is specified, "
             "or it can be recovered via --resume. In --metrics_only mode, omit --input to "
-            "refresh only the agreement summary artifacts."
+            "refresh the agreement artifacts and compact metrics catalogue."
         )
 
     if not args.metrics_only and not args.model:
@@ -13355,11 +13372,15 @@ def _run_cli(argv: Optional[List[str]]) -> int:
         if args.labels:
             logging.warning("--labels is ignored when --metrics_only is run without --input.")
         logging.info(
-            "No --input provided in --metrics_only mode; refreshing only %s and %s.",
+            "Refreshing collection artifacts: %s, %s and %s.",
             AGREEMENT_SUMMARY_FILENAME,
             AGREEMENT_CLUSTERS_FILENAME,
+            CATALOGUE_FILENAME,
         )
-        refresh_agreement_summary()
+        try:
+            refresh_agreement_summary()
+        finally:
+            generate_metrics_catalogue(DEFAULT_METRICS_DIR)
         elapsed_seconds = time.perf_counter() - overall_start
         logging.info("Total runtime: %.2f seconds", elapsed_seconds)
         return 0

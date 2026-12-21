@@ -1197,6 +1197,17 @@ select option {
   display: none;
 }
 
+.catalogue-notice {
+  margin: 0 0 0.8rem;
+  color: var(--warning);
+  font-size: 0.8rem;
+  overflow-wrap: anywhere;
+}
+
+.catalogue-notice[hidden] {
+  display: none;
+}
+
 .loading-notice {
   position: sticky;
   top: 4.4rem;

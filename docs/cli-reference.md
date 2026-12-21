@@ -255,8 +255,8 @@ options:
                         confusion_heatmap to disable it. (default: True)
   --no_metrics, --no-metrics
                         Skip end-of-run metrics, heatmap/calibration
-                        artifacts, and agreement summary refresh. Predictions
-                        and prompt logs are still written.
+                        artifacts, agreement and compact metrics catalogue
+                        refresh. Predictions and prompt logs are still written.
   --api_key_var API_KEY_VAR
                         Environment variable name that stores the API key or
                         access token.
@@ -369,7 +369,10 @@ options:
                         Skip model/API calls and compute metrics from existing
                         output CSV file(s) provided via --input. Truth labels
                         are taken from each output truth column and optionally
-                        overridden by --labels. When --input is omitted, only
-                        agreement_summary.json and agreement_clusters.json are
-                        refreshed.
+                        overridden by --labels. When --input is omitted,
+                        agreement_summary.json, agreement_clusters.json and
+                        the compact metrics catalogue are refreshed.
+  --agreement_only, --agreement-only
+                        Refresh the agreement summary, agreement clusters and
+                        compact metrics catalogue.
 ```

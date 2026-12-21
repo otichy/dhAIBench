@@ -71,6 +71,8 @@ class CustomLeaderboardBrowserTests(unittest.TestCase):
                 errors = []
                 page.on("pageerror", lambda error: errors.append(str(error)))
                 page.route("**/metrics-manifest.json", lambda route: route.fulfill(json={"metrics_files": ["../data/metrics/" + name for name in fixtures]}))
+                page.route("**/data/metrics/", lambda route: route.fulfill(
+                    body="".join(f'<a href="{name}">{name}</a>' for name in fixtures), content_type="text/html"))
                 page.route("**/fixture*__metrics.json", lambda route: route.fulfill(json=fixtures[route.request.url.rsplit("/", 1)[-1]]))
                 page.route("**/config_prices.js", lambda route: route.fulfill(content_type="text/javascript", body="window.MODEL_PRICING_CATALOG=" + json.dumps(catalog)))
                 page.goto(f"http://127.0.0.1:{server.server_port}/web/#tab=custom&v=1")
@@ -378,6 +380,8 @@ class CustomLeaderboardBrowserTests(unittest.TestCase):
                 page.route("**/metrics-manifest.json", lambda route: route.fulfill(json={
                     "metrics_files": ["../data/metrics/" + name for name in fixtures],
                 }))
+                page.route("**/data/metrics/", lambda route: route.fulfill(
+                    body="".join(f'<a href="{name}">{name}</a>' for name in fixtures), content_type="text/html"))
                 page.route("**/agreement_*.json", lambda route: route.fulfill(status=404, body=""))
                 page.route("**/facet*__metrics.json", lambda route: route.fulfill(
                     json=fixtures[route.request.url.rsplit("/", 1)[-1]],

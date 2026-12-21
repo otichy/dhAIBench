@@ -188,6 +188,8 @@ class TaskAdjustedBrowserTests(unittest.TestCase):
                 page.route("**/metrics-manifest.json", lambda route: route.fulfill(json={
                     "metrics_files": ["../data/metrics/" + name for name in fixtures],
                 }))
+                page.route("**/data/metrics/", lambda route: route.fulfill(
+                    body="".join(f'<a href="{name}">{name}</a>' for name in fixtures), content_type="text/html"))
                 page.route("**/fixture*__metrics.json", lambda route: route.fulfill(
                     json=fixtures[route.request.url.rsplit("/", 1)[-1]]))
                 page.route("**/agreement_summary.json", lambda route: route.fulfill(json={"repeat_groups": [], "cross_model": {}}))

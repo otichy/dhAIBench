@@ -8,6 +8,7 @@ A benchmark run can create several artifacts:
 - metrics JSON: `data/metrics/<output_basename>__metrics.json`
 - agreement summary JSON: `data/metrics/agreement_summary.json`
 - agreement clustering JSON: `data/metrics/agreement_clusters.json`
+- compact dashboard catalogue: `data/metrics/metrics-catalogue.json` and `metrics-catalogue.json.gz`
 - confusion heatmap: `data/metrics/<output_basename>__heatmap.png`
 - calibration plot: `data/metrics/<output_basename>__calibration.png`
 - prompt log: `data/logs/<output_basename>.log`
@@ -137,6 +138,15 @@ It stores privacy-safe similarity data for the Agreement tab:
 
 The dashboard can use the stored pairwise distances to redraw the dendrogram for a filtered subset of visible runs or models without requiring access to the original output CSVs.
 
+## Compact Metrics Catalogue
+
+The runner refreshes the compact dashboard catalogue alongside the agreement
+files after normal runs and metrics-only recalculation. It stores the run
+summaries required for comparisons in a single JSON file and a gzip copy.
+The dashboard checks the catalogue's filenames against the server directory
+listing, then fetches individual complete metrics files for run details as needed.
+See [Metrics Dashboard](metrics-dashboard.md) for publication and loading details.
+
 ## Charts
 
 - Confusion heatmap generation is on by default. Disable it with `--no-confusion_heatmap`.
@@ -163,7 +173,7 @@ Session logs capture the benchmark runner's own process logging and are written 
 
 ## Metrics-Only Mode
 
-Use `--metrics_only` to recompute metrics from an existing predictions CSV without calling the model API again. If you omit `--input`, metrics-only mode refreshes only `agreement_summary.json` and `agreement_clusters.json` from existing run metrics.
+Use `--metrics_only` to recompute metrics from an existing predictions CSV without calling the model API again. If you omit `--input`, metrics-only mode refreshes the agreement summary, agreement clusters and compact metrics catalogue from existing run metrics. The `--agreement_only` option also refreshes these collection artifacts.
 
 Truth labels are taken from:
 
@@ -174,11 +184,11 @@ In this mode, `--output` is ignored and metrics artifacts are written to `data/m
 
 ## Skipping Metrics
 
-Use `--no_metrics` on normal benchmark or resume runs when you want predictions and prompt logs only. This skips the end-of-run metrics JSON, confusion heatmap, calibration plot, and `agreement_summary.json` / `agreement_clusters.json` refresh.
+Use `--no_metrics` on normal benchmark or resume runs when you want predictions and prompt logs only. This skips the end-of-run metrics JSON, confusion heatmap, calibration plot, agreement refresh and compact metrics catalogue refresh.
 
 ## Dashboard Consumption
 
-The static dashboard in `web/` reads the `*_metrics.json` artifacts produced here and, when available, `agreement_summary.json`. See [Metrics Dashboard](metrics-dashboard.md) for loading modes, navigation, and feature details.
+The static dashboard in `web/` uses the compact catalogue or loads the individual `*_metrics.json` artifacts and, when available, `agreement_summary.json`. See [Metrics Dashboard](metrics-dashboard.md) for loading modes, navigation, and feature details.
 
 ## Operational Tips
 

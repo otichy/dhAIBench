@@ -27,7 +27,7 @@ For a Google AI plan, select **Antigravity CLI (subscription)**. Select a
 model and set **Model Effort** if needed, then run the generated command
 in a terminal. [Antigravity setup and model refresh](providers.md#antigravity-cli-subscription)
 
-In Metrics only mode, leave the existing output CSV field empty to generate a command that refreshes only `agreement_summary.json` and `agreement_clusters.json`.
+In Metrics only mode, leave the existing output CSV field empty to generate a command that refreshes the agreement summary, agreement clusters and compact metrics catalogue.
 
 ## System Prompt Handling
 

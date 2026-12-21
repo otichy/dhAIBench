@@ -244,7 +244,7 @@
 
   const inputHelpTextById = {
     input_path:
-      "One or more CSV files. In metrics-only mode, leave this empty to refresh only agreement_summary.json and agreement_clusters.json.",
+      "One or more CSV files. In metrics-only mode, leave this empty to refresh the agreement files and compact metrics catalogue.",
     model: "Model identifier. Click and pick from cached models or type your own model id.",
     provider: "Provider slug used by --provider. Refresh updates this list from config_models.js.",
     system_prompt: "Required for new runs: define the classification task and allowed labels. Multi-line prompts are encoded as --system_prompt_b64.",
@@ -310,9 +310,9 @@
     tags:
       "Optional metrics tags. Use semicolon-separated tags (for example: tag1;tag2;tag3).",
     metrics_only:
-      "Skip API calls and recompute metrics from existing output CSVs listed in input_path. With no input paths, refresh only agreement_summary.json and agreement_clusters.json.",
+      "Skip API calls and recompute metrics from existing output CSVs listed in input_path. With no input paths, refresh the agreement files and compact metrics catalogue.",
     no_metrics:
-      "Skip end-of-run metrics files, heatmap/calibration artifacts, and agreement summary refresh. Predictions and prompt logs are still written.",
+      "Skip end-of-run metrics files, heatmap/calibration artifacts, agreement refresh and compact metrics catalogue refresh. Predictions and prompt logs are still written.",
     output_path:
       "Optional output CSV file path, or output directory when running multiple inputs. Resume mode requires an existing output CSV here.",
     reprompt_unclassified:
@@ -2933,7 +2933,7 @@
     if (ctx.inputPathModeHint) {
       ctx.inputPathModeHint.textContent =
         normalizedMode === "metrics"
-          ? "Provide existing output CSVs, or leave blank to refresh only agreement summaries."
+          ? "Provide existing output CSVs, or leave blank to refresh agreements and the metrics catalogue."
           : "Provide one path per line.";
     }
     if (ctx.logprobsInput) {

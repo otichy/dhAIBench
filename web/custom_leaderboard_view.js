@@ -41,7 +41,7 @@ function renderCustomLeaderboard(container, runs) {
       samples: raw.evaluated_example_count ?? run.totalExamples,
       partial: metricsAggregationApi.isKnownPartialRun(run),
       dataset: source ? normalizeSlashes(source).split("/").pop() : "",
-      protocol: run.runConfig?.system_prompt || "",
+      protocol: (run.catalogueOnly && run.runConfig?.system_prompt_id) || run.runConfig?.system_prompt || "",
       path: run.filePath, run };
   };
   container.classList.add("custom-leaderboard");

@@ -43,27 +43,116 @@ python -m http.server 8000
 
 Then open `http://localhost:8000/web/`.
 
-The dashboard automatically discovers server-hosted metrics on startup, using these sources in order:
+The dashboard checks the metrics directory listing on startup. If a compact
+catalogue is available, it compares the catalogue's run filenames with the
+actual `*_metrics.json` filenames before displaying the results.
 
-1. `web/metrics-manifest.json`
-2. fallback directory discovery from `../data/metrics/`
+The catalogue is used when the filename sets match. If it is missing, invalid,
+or incomplete, the dashboard loads individual metrics with up to six concurrent
+requests. A warning identifies an outdated catalogue in the Data menu and above
+the results. The existing `web/metrics-manifest.json` file list also supports
+server deployments where directory listings are unavailable.
 
 The `Reload` action under `Data` refreshes the current source.
 
-When `data/metrics/agreement_summary.json` is present, the dashboard loads it alongside the run metrics and enables the Agreement tab. When `data/metrics/agreement_clusters.json` is also present, the Agreement tab can render same-model and cross-model similarity trees.
+When `data/metrics/agreement_summary.json` is present, the dashboard loads it
+alongside the run catalogue and enables agreement metrics. Same-model and
+cross-model similarity trees use `data/metrics/agreement_clusters.json`, which
+server-mode dashboards load on opening the Agreement tab.
 
 Pricing metadata for the scatterplot and run details is loaded from `web/config_prices.js`.
 If you deploy the dashboard under a rewritten root or any setup that exposes only `web/`, make sure that file is published there as well.
 The price update flow writes a mirrored dashboard copy automatically when it generates the root `config_prices.js`.
 
+### Compact Catalogue
+
+The benchmark runner generates `metrics-catalogue.json` and
+`metrics-catalogue.json.gz` in the metrics directory alongside the agreement
+files after each run that writes metrics. These files contain the scores,
+metadata, token and pricing inputs, and configuration values needed for filtering
+and comparing runs, including stable prompt identifiers for custom rankings.
+The dashboard fetches the complete original metrics JSON
+when opening a run's details.
+
+Run either command to refresh the catalogue and both agreement files from the
+existing metrics collection.
+
+```bash
+python benchmark_agent.py --agreement_only
+python benchmark_agent.py --metrics_only
+```
+
+To regenerate just the catalogue and the optional web manifest for the local
+repository, run:
+
+```bash
+python web/generate_metrics_manifest.py
+```
+
+Upload the individual metrics and agreement files, then
+`metrics-catalogue.json` and `metrics-catalogue.json.gz` to the same
+published metrics directory. The generated web manifest can be uploaded beside
+`index.html`. Each catalogue file has a fixed filename and is replaced
+atomically during generation. The browser revalidates them on each visit using
+HTTP caching.
+
+The directory listing check compares filenames. Regenerate the catalogue when
+you change existing metrics files in place, for example after repricing or
+correcting results, as well as when runs are added or removed.
+
 ### Manifest Notes
 
 `web/generate_metrics_manifest.py` is optional but useful for larger collections.
 
-- `metrics_files` is authoritative when present
+- `metrics_files` provides the individual file list for manifest-based fallback
 - if a listed file 404s, the dashboard retries by filename in common metrics directories
 - `metrics_base_dirs` can extend those retry directories
 - if manifest loading fails, the dashboard falls back to directory discovery when possible
+
+### Apache Compression And Caching
+
+Apache can compress text-based dashboard assets and JSON responses automatically.
+If the server has `mod_filter`, `mod_deflate` and `mod_headers` enabled and
+permits per-directory `FileInfo` overrides, add these directives to the site's
+`.htaccess` file. Apply the rules in the published metrics directory too if it
+is mapped separately from the dashboard document root.
+
+```apache
+<IfModule mod_filter.c>
+    <IfModule mod_deflate.c>
+        AddOutputFilterByType DEFLATE application/json application/javascript text/javascript text/css text/html
+    </IfModule>
+</IfModule>
+
+<IfModule mod_headers.c>
+    <FilesMatch "\.(json(\.gz)?|html|js|css)$">
+        Header set Cache-Control "no-cache"
+    </FilesMatch>
+</IfModule>
+```
+
+The precompressed catalogue can also be loaded as a gzip file by the browser,
+including on servers with ordinary static-file hosting.
+
+On Windows, request a current JSON resource and inspect its response headers.
+
+```powershell
+curl.exe -sS --compressed -D - -o NUL https://dhaibench.silent3.ff.cuni.cz/data/metrics/agreement_summary.json
+```
+
+On Linux or macOS, use `curl` and `-o /dev/null`.
+When compression is active, look for `Content-Encoding: gzip` and
+`Vary: Accept-Encoding`. The caching rule should produce
+`Cache-Control: no-cache`, which allows a cached file to be reused after
+checking its validators. Apache normally supplies `ETag` and
+`Last-Modified` for static files.
+
+In the browser's Network panel, clear the **Disable cache** checkbox and reload
+the dashboard twice. The second load can reuse validated cached files
+(`304 Not Modified` responses). A successful catalogue startup retrieves the
+directory listing, catalogue and agreement summary, with individual metrics
+requests appearing as run details are opened. The Agreement tab loads the
+clustering data when needed.
 
 ## Loading Modes And Source Status
 

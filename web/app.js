@@ -1,5 +1,8 @@
 const STORAGE_KEY = "dhAIBench.metricsDashboard.state.v1";
 const METRICS_MANIFEST_PATH = "./metrics-manifest.json";
+const METRICS_CATALOGUE_FILENAME = "metrics-catalogue.json";
+const METRICS_CATALOGUE_VERSION = 2;
+const METRICS_DOWNLOAD_CONCURRENCY = 6;
 const AGREEMENT_SUMMARY_FILENAME = "agreement_summary.json";
 const AGREEMENT_CLUSTERS_FILENAME = "agreement_clusters.json";
 const METRICS_SERVER_DIR = "../data/metrics";
@@ -93,9 +96,12 @@ const state = {
   theme: "dark",
   sourceMode: "none",
   sourceFileCount: 0,
+  sourceCatalogue: false,
+  catalogueNotice: "",
   warnings: [],
   agreementSummary: null,
   agreementClusters: null,
+  deferredAgreementClusters: null,
   repeatAgreementByRunStem: new Map(),
   crossAgreementByPolicyAndRunStem: {
     latest: new Map(),
@@ -176,6 +182,7 @@ const els = {
   shareButtonLabel: document.querySelector("#shareButtonLabel"),
   sourceStatus: document.querySelector("#sourceStatus"),
   sourceWarnings: document.querySelector("#sourceWarnings"),
+  catalogueNotice: document.querySelector("#catalogueNotice"),
   leaderboardTabs: document.querySelector("#leaderboardTabs"),
   leaderboardGroupSwitch: document.querySelector("#leaderboardGroupSwitch"),
   leaderboardChartToggle: document.querySelector("#leaderboardChartToggle"),
@@ -551,7 +558,7 @@ function normalizeMetricsPath(filePath) {
   }
 
   // Already points into metrics via relative traversal.
-  if (normalized.includes("/data/metrics/") || normalized.startsWith("../data/metrics/")) {
+  if (normalized.includes("/data/metrics/") || /^(?:\.\.?\/)?(?:data\/)?metrics\//.test(normalized)) {
     return normalized;
   }
 
@@ -1573,32 +1580,42 @@ function getDirectoryListingCandidates() {
 async function discoverMetricFilesFromDirectoryListings(candidateDirs = getDirectoryListingCandidates()) {
   const listingDirs = uniqueNonEmptyStrings(candidateDirs).map((dir) => trimTrailingSlash(dir));
   const listingErrors = [];
+  const visited = new Set();
 
   for (const dir of listingDirs) {
     try {
-      const dirRes = await fetch(`${dir}/`, { cache: "no-store" });
+      const listingUrl = new URL(`${dir}/`, window.location.href).href;
+      if (visited.has(listingUrl)) continue;
+      visited.add(listingUrl);
+      const dirRes = await fetch(`${dir}/`, { cache: "no-cache" });
       if (!dirRes.ok) {
         listingErrors.push(`${dir}/ -> HTTP ${dirRes.status}`);
         continue;
       }
 
       const html = await dirRes.text();
-      const matches = [...html.matchAll(/href=\"([^\"]+_metrics\.json)\"/gi)];
-      const files = uniqueNonEmptyStrings(
-        matches.map((match) => {
-          const href = decodeURIComponent(match[1]);
-          if (isExplicitUrlOrAbsolutePath(href) || href.startsWith("./") || href.startsWith("../")) {
-            return href;
-          }
-          return joinPath(dir, href);
-        })
-      );
+      const links = [...html.matchAll(/\bhref\s*=\s*(?:"([^"]+)"|'([^']+)')/gi)];
+      const paths = uniqueNonEmptyStrings(links.map((link) => {
+        try {
+          const href = decodeURIComponent((link[1] || link[2]).replace(/&amp;/g, "&"));
+          return isExplicitUrlOrAbsolutePath(href) ? href : joinPath(dir, href.replace(/^\.\/+/, ""));
+        } catch (_) {
+          return "";
+        }
+      }));
+      const files = paths.filter((path) => /_metrics\.json$/i.test(path)).sort();
+      const catalogueFiles = paths.filter((path) => {
+        const name = getFileNameFromPath(path).toLowerCase();
+        return name === METRICS_CATALOGUE_FILENAME || name === `${METRICS_CATALOGUE_FILENAME}.gz`;
+      });
 
-      if (files.length) {
+      if (files.length || catalogueFiles.length) {
         return {
-          files: files.sort(),
+          files,
+          catalogueFiles,
+          directory: dir,
           source: "directory-listing",
-          manifestBaseDirs: [],
+          manifestBaseDirs: [dir],
         };
       }
 
@@ -1616,7 +1633,7 @@ async function discoverMetricFilesFromDirectoryListings(candidateDirs = getDirec
 
 async function discoverMetricFilesFromServer() {
   try {
-    const manifestRes = await fetch(METRICS_MANIFEST_PATH, { cache: "no-store" });
+    const manifestRes = await fetch(METRICS_MANIFEST_PATH, { cache: "no-cache" });
     if (manifestRes.ok) {
       const manifest = await manifestRes.json();
       if (Array.isArray(manifest.metrics_files) && manifest.metrics_files.length) {
@@ -1624,6 +1641,7 @@ async function discoverMetricFilesFromServer() {
           files: manifest.metrics_files,
           source: "manifest",
           manifestBaseDirs: parseManifestBaseDirs(manifest),
+          cataloguePath: asTrimmedString(manifest.metrics_catalogue),
         };
       }
     }
@@ -1635,24 +1653,29 @@ async function discoverMetricFilesFromServer() {
 }
 
 async function loadRunsFromServerFileList(files, manifestBaseDirs, warnings, onProgress = null) {
-  const runs = [];
   const total = Array.isArray(files) ? files.length : 0;
+  const runs = new Array(total);
+  const fileWarnings = new Array(total);
   if (typeof onProgress === "function" && total > 0) {
     onProgress(0, total);
   }
 
+  let nextIndex = 0;
   let processed = 0;
-  for (const path of files) {
-    const run = await loadRunFromServerCandidates(path, manifestBaseDirs, warnings);
-    if (run) {
-      runs.push(run);
-    }
-    processed += 1;
-    if (typeof onProgress === "function" && total > 0) {
-      onProgress(processed, total);
+  async function worker() {
+    while (nextIndex < total) {
+      const index = nextIndex++;
+      fileWarnings[index] = [];
+      runs[index] = await loadRunFromServerCandidates(files[index], manifestBaseDirs, fileWarnings[index]);
+      processed += 1;
+      if (typeof onProgress === "function") {
+        onProgress(processed, total);
+      }
     }
   }
-  return runs;
+  await Promise.all(Array.from({ length: Math.min(METRICS_DOWNLOAD_CONCURRENCY, total) }, worker));
+  fileWarnings.forEach((items) => warnings.push(...items));
+  return runs.filter(Boolean);
 }
 
 async function loadRunFromServerCandidates(rawPath, manifestBaseDirs, warnings) {
@@ -1668,7 +1691,7 @@ async function loadRunFromServerCandidates(rawPath, manifestBaseDirs, warnings) 
   const candidateErrors = [];
   for (const candidatePath of candidates) {
     try {
-      const res = await fetch(candidatePath, { cache: "no-store" });
+      const res = await fetch(candidatePath, { cache: "no-cache" });
       if (!res.ok) {
         candidateErrors.push(`${candidatePath}: HTTP ${res.status}`);
         continue;
@@ -1707,7 +1730,7 @@ async function loadAgreementSummaryFromServer(manifestBaseDirs = [], warnings = 
 
   for (const candidatePath of candidatePaths) {
     try {
-      const response = await fetch(candidatePath, { cache: "no-store" });
+      const response = await fetch(candidatePath, { cache: "no-cache" });
       if (!response.ok) {
         if (response.status !== 404) {
           warnings.push({
@@ -1740,7 +1763,7 @@ async function loadAgreementClustersFromServer(manifestBaseDirs = [], warnings =
 
   for (const candidatePath of candidatePaths) {
     try {
-      const response = await fetch(candidatePath, { cache: "no-store" });
+      const response = await fetch(candidatePath, { cache: "no-cache" });
       if (!response.ok) {
         if (response.status !== 404) {
           warnings.push({
@@ -1765,39 +1788,182 @@ async function loadAgreementClustersFromServer(manifestBaseDirs = [], warnings =
   return null;
 }
 
-async function loadFromServer(onProgress = null) {
-  const discovery = await discoverMetricFilesFromServer();
-  const files = discovery.files;
-  const manifestBaseDirs = discovery.manifestBaseDirs || [];
-  const warnings = [];
-  let runs = await loadRunsFromServerFileList(files, manifestBaseDirs, warnings, onProgress);
-  let fileCount = files.length;
-  const agreementSummary = await loadAgreementSummaryFromServer(manifestBaseDirs, warnings);
-  const agreementClusters = await loadAgreementClustersFromServer(manifestBaseDirs, warnings);
-
-  if (!runs.length && discovery.source === "manifest") {
+function getManifestListingDirectories(discovery) {
+  const fileDirs = uniqueNonEmptyStrings(discovery.files.map(getDirectoryFromPath));
+  const resolvedDirs = new Set(fileDirs.map((dir) => {
     try {
-      const listingDiscovery = await discoverMetricFilesFromDirectoryListings(manifestBaseDirs);
-      const listingRuns = await loadRunsFromServerFileList(listingDiscovery.files, [], warnings, onProgress);
-      if (listingRuns.length) {
-        runs = listingRuns;
-        fileCount = listingDiscovery.files.length;
+      return new URL(`${dir}/`, window.location.href).href;
+    } catch (_) {
+      return dir;
+    }
+  }));
+  // A generated catalogue describes one metrics directory. Preserve the
+  // explicit manifest for installations that combine separate directories.
+  if (resolvedDirs.size > 1) return [];
+  return fileDirs.length ? fileDirs : uniqueNonEmptyStrings([
+    ...discovery.manifestBaseDirs, ...getDirectoryListingCandidates(),
+  ]);
+}
+
+async function readCatalogueResponse(response, path) {
+  if (!path.toLowerCase().endsWith(".gz")) return response.json();
+
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  // Servers may deliver a gzip file as binary data or transparently decode
+  // it through Content-Encoding. Handle both forms.
+  if (bytes[0] !== 0x1f || bytes[1] !== 0x8b) {
+    return JSON.parse(new TextDecoder().decode(bytes));
+  }
+  if (typeof DecompressionStream !== "function") {
+    throw new Error("Gzip catalogue decompression is unavailable in this browser.");
+  }
+  const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"));
+  return new Response(stream).json();
+}
+
+function normalizeVerifiedCatalogue(payload, files) {
+  if (!payload || payload.version !== METRICS_CATALOGUE_VERSION || !Array.isArray(payload.runs)) {
+    throw new Error("Unsupported metrics catalogue format.");
+  }
+  const actualFiles = new Map(files.map((path) => [getFileNameFromPath(path), path]));
+  const catalogue = new Map();
+  for (const entry of payload.runs) {
+    if (!entry || typeof entry.file !== "string" || !entry.metrics ||
+        typeof entry.metrics !== "object" || Array.isArray(entry.metrics) || catalogue.has(entry.file)) {
+      throw new Error("Invalid or duplicate metrics catalogue entry.");
+    }
+    catalogue.set(entry.file, entry.metrics);
+  }
+  const missing = [...actualFiles.keys()].filter((name) => !catalogue.has(name));
+  const extra = [...catalogue.keys()].filter((name) => !actualFiles.has(name));
+  if (missing.length || extra.length || actualFiles.size !== files.length) {
+    const example = missing[0] || extra[0];
+    throw new Error(
+      `Compact catalogue is out of date (${missing.length} missing, ${extra.length} unexpected; ${files.length} current metric files).` +
+      (example ? ` Example: ${example}.` : "")
+    );
+  }
+  if (payload.file_count !== files.length) {
+    throw new Error("Compact catalogue contains an incomplete metrics snapshot.");
+  }
+  return files.map((path) => {
+    const run = normalizeRun(path, catalogue.get(getFileNameFromPath(path)));
+    run.catalogueOnly = true;
+    run.metricsSourcePath = path;
+    return run;
+  });
+}
+
+async function loadServerCatalogue(listing, cataloguePath, onProgress) {
+  if (!listing.catalogueFiles.length && !cataloguePath) {
+    return { runs: null, found: false, error: "Compact catalogue unavailable." };
+  }
+  const plainPath = joinPath(listing.directory, METRICS_CATALOGUE_FILENAME);
+  const candidates = uniqueNonEmptyStrings([
+    ...listing.catalogueFiles.filter((path) => path.toLowerCase().endsWith(".gz")),
+    ...listing.catalogueFiles.filter((path) => !path.toLowerCase().endsWith(".gz")),
+    `${plainPath}.gz`,
+    plainPath,
+  ]);
+  const errors = [];
+  for (const path of candidates) {
+    try {
+      const response = await fetch(path, { cache: "no-cache" });
+      if (!response.ok) {
+        if (response.status !== 404) errors.push(`HTTP ${response.status} for ${getFileNameFromPath(path)}.`);
+        continue;
+      }
+      const payload = await readCatalogueResponse(response, path);
+      const runs = normalizeVerifiedCatalogue(payload, listing.files);
+      onProgress?.(runs.length, listing.files.length);
+      return { runs, found: true, error: "" };
+    } catch (error) {
+      errors.unshift(error.message);
+    }
+  }
+  return { runs: null, found: true, error: errors[0] || "Compact catalogue unavailable." };
+}
+
+async function loadFromServer(onProgress = null, onStatus = null) {
+  onStatus?.("Checking published metrics and compact catalogue...");
+  const discovery = await discoverMetricFilesFromServer();
+  let listing = discovery.source === "directory-listing" ? discovery : null;
+  if (!listing && discovery.source === "manifest") {
+    const directories = getManifestListingDirectories(discovery);
+    if (directories.length) {
+      try {
+        listing = await discoverMetricFilesFromDirectoryListings(directories);
+      } catch (_) {
+        // A manifest-only server can still load its individual metrics.
+      }
+    }
+  }
+
+  let files = discovery.files;
+  let manifestBaseDirs = discovery.manifestBaseDirs || [];
+  const warnings = [];
+  const agreementDirs = uniqueNonEmptyStrings([...(listing?.manifestBaseDirs || []), ...manifestBaseDirs]);
+  const summaryPromise = loadAgreementSummaryFromServer(agreementDirs, warnings);
+  const loadClusters = () => loadAgreementClustersFromServer(agreementDirs, warnings);
+  const clustersPromise = state.leaderboardTab === "agreement" ? loadClusters() : null;
+  let runs = null;
+  let sourceCatalogue = false;
+  let catalogueNotice = "";
+  if (listing) {
+    const catalogue = await loadServerCatalogue(listing, discovery.cataloguePath, onProgress);
+    if (catalogue.runs) {
+      runs = catalogue.runs;
+      sourceCatalogue = true;
+    } else {
+      catalogueNotice = `${catalogue.error} Using individual metrics files.`;
+      if (catalogue.found || discovery.cataloguePath) {
+        warnings.push({ file: METRICS_CATALOGUE_FILENAME, message: catalogueNotice });
+      }
+    }
+    if (sourceCatalogue || catalogue.found || discovery.cataloguePath || discovery.source === "directory-listing") {
+      files = listing.files;
+      manifestBaseDirs = listing.manifestBaseDirs;
+    }
+  } else {
+    catalogueNotice = "Could not verify the compact catalogue against a metrics directory listing. Using individual metrics files.";
+    if (discovery.cataloguePath) {
+      warnings.push({ file: METRICS_CATALOGUE_FILENAME, message: catalogueNotice });
+    }
+  }
+
+  if (catalogueNotice) onStatus?.(catalogueNotice);
+  if (!runs) runs = await loadRunsFromServerFileList(files, manifestBaseDirs, warnings, onProgress);
+  if (!runs.length && discovery.source === "manifest") {
+    if (!listing) {
+      try {
+        listing = await discoverMetricFilesFromDirectoryListings(
+          uniqueNonEmptyStrings([...manifestBaseDirs, ...getDirectoryListingCandidates()])
+        );
+      } catch (_) {
+        // Keep the original file-loading warnings.
+      }
+    }
+    if (listing && files !== listing.files) {
+      runs = await loadRunsFromServerFileList(listing.files, listing.manifestBaseDirs, warnings, onProgress);
+      files = listing.files;
+      if (runs.length) {
         warnings.push({
           file: METRICS_MANIFEST_PATH,
           message: "Manifest paths failed; loaded metrics via directory listing fallback.",
         });
       }
-    } catch (_) {
-      // Keep original manifest warnings.
     }
   }
 
   return {
     mode: "server",
-    fileCount,
+    fileCount: files.length,
     runs: dedupeRuns(runs),
-    agreementSummary,
-    agreementClusters,
+    sourceCatalogue,
+    catalogueNotice,
+    agreementSummary: await summaryPromise,
+    agreementClusters: clustersPromise ? await clustersPromise : null,
+    deferredAgreementClusters: clustersPromise ? null : { load: loadClusters, promise: null },
     warnings,
   };
 }
@@ -2029,7 +2195,10 @@ function warningSummary(warnings, maxItems = 3) {
 }
 
 function updateSourceStatus() {
-  els.sourceStatus.textContent = `Mode: ${state.sourceMode} | Files: ${state.sourceFileCount} | Warnings: ${state.warnings.length}`;
+  const catalogueStatus = state.sourceMode === "server"
+    ? ` | Source: ${state.sourceCatalogue ? "compact catalogue" : "individual metrics"}`
+    : "";
+  els.sourceStatus.textContent = `Mode: ${state.sourceMode} | Files: ${state.sourceFileCount} | Warnings: ${state.warnings.length}${catalogueStatus}`;
 
   const fileLabel = `${formatNum(state.sourceFileCount, 0)} ${state.sourceFileCount === 1 ? "file" : "files"}`;
   els.sourceBadge.textContent = state.sourceMode === "none" ? "Choose source" : fileLabel;
@@ -2040,6 +2209,10 @@ function updateSourceStatus() {
 
   const summary = warningSummary(state.warnings);
   els.sourceWarnings.textContent = summary ? `Warnings: ${summary}` : "";
+  if (els.catalogueNotice) {
+    els.catalogueNotice.textContent = state.catalogueNotice;
+    els.catalogueNotice.hidden = !state.catalogueNotice;
+  }
 }
 
 function persistUiState() {
@@ -4193,7 +4366,13 @@ async function runWithLoadingNotice(message, loader) {
   els.heroSubtitle.textContent = normalizedMessage;
   await waitForNextPaint();
   try {
-    return await loader((current, total) => setLoadingProgress(current, total));
+    return await loader(
+      (current, total) => setLoadingProgress(current, total),
+      (status) => {
+        state.loadingMessage = status;
+        if (els.loadingNoticeMessage) els.loadingNoticeMessage.textContent = status;
+      }
+    );
   } finally {
     setLoadingState(false);
   }
@@ -7957,7 +8136,7 @@ function setAgreementRepresentativePolicy(policy) {
   renderLeaderboard(state.filtered);
   const selectedRun = findRunByPath(state.selectedRunPath);
   if (selectedRun && els.runModal && !els.runModal.classList.contains("hidden")) {
-    fillRunDetailsContent(selectedRun);
+    openRunModal(selectedRun, { syncUrl: false });
   }
 }
 
@@ -8829,6 +9008,8 @@ function renderAgreement(container, runs) {
   }
 
   renderAgreementControls(container);
+  const clustersLoading = Boolean(state.deferredAgreementClusters);
+  if (clustersLoading) requestDeferredAgreementClusters();
 
   const showCrossModel = state.agreementViewMode === "cross_model";
   const repeatEntries = showCrossModel ? [] : getVisibleRepeatAgreementEntries(runs);
@@ -8851,7 +9032,15 @@ function renderAgreement(container, runs) {
       : `Same-model agreement uses all repeated runs inside a comparable task variant. Similarity trees are recomputed from the currently visible runs.${generatedText}`;
   container.appendChild(meta);
 
+  if (clustersLoading) {
+    const loading = document.createElement("p");
+    loading.className = "muted";
+    loading.textContent = "Loading agreement similarity trees...";
+    container.appendChild(loading);
+  }
+
   if (!repeatEntries.length && !crossEntries.length && !clusterEntries.length) {
+    if (clustersLoading) return;
     const empty = document.createElement("p");
     empty.className = "muted";
     empty.textContent =
@@ -8887,6 +9076,29 @@ function renderAgreement(container, runs) {
   if (clusterEntries.length) {
     container.appendChild(createAgreementClustersSection(clusterEntries));
   }
+}
+
+function requestDeferredAgreementClusters() {
+  const pending = state.deferredAgreementClusters;
+  if (!pending || pending.promise || state.isLoading) return;
+  pending.promise = pending.load().catch((error) => {
+    if (state.deferredAgreementClusters === pending) {
+      state.warnings.push({
+        file: AGREEMENT_CLUSTERS_FILENAME,
+        message: `Agreement clusters could not be loaded: ${error.message}`,
+      });
+    }
+    return null;
+  }).then((clusters) => {
+    if (state.deferredAgreementClusters !== pending) return;
+    state.agreementClusters = clusters;
+    state.deferredAgreementClusters = null;
+    updateSourceStatus();
+    if (state.leaderboardTab === "agreement") {
+      renderLeaderboard(state.filtered);
+      applyPendingSharedDetailViews();
+    }
+  });
 }
 
 function renderBestByTask(container, runs) {
@@ -9820,7 +10032,7 @@ function createRunDetailGroup(title, preview = "", open = false) {
   return { group, content };
 }
 
-function fillRunDetailsContent(run) {
+function fillRunDetailsContent(run, detailsMessage = "") {
   if (!run) {
     els.runModalTitle.textContent = "Run Details";
     els.runModalMeta.textContent = "No run selected.";
@@ -9886,6 +10098,15 @@ function fillRunDetailsContent(run) {
   ]);
 
   const links = buildRunResourceLinks(run);
+  if (run.catalogueOnly) {
+    const notice = document.createElement("p");
+    notice.className = "muted";
+    notice.setAttribute("role", "status");
+    notice.textContent = detailsMessage || "Loading full metrics details...";
+    els.runModalContent.appendChild(notice);
+    els.runModalContent.appendChild(createLinkDetailItem("Metrics JSON", run.metricsSourcePath, run.fileName));
+    return;
+  }
   evaluation.appendChild(createChartsDetailItem([{ label: "Heatmap Preview", href: links.heatmap }]));
   const calibration = raw.calibration_metrics || {};
   const confidence = addGroup("Confidence & calibration", `ECE ${pct(run.calibrationEce)} · ${formatNum(run.calibrationSampleCount, 0)} samples`);
@@ -10009,8 +10230,29 @@ function openRunModal(run, options = {}) {
     return;
   }
   state.selectedRunPath = run.filePath;
-  fillRunDetailsContent(run);
   els.runModal.classList.remove("hidden");
+  if (run.catalogueOnly && !run.fullDetails) {
+    fillRunDetailsContent(run);
+    if (!run.detailsRequest) {
+      const warnings = [];
+      run.detailsRequest = loadRunFromServerCandidates(run.metricsSourcePath, [], warnings)
+        .then((fullRun) => {
+          if (!fullRun) throw new Error(warningSummary(warnings, 1) || "Metrics file unavailable.");
+          run.fullDetails = fullRun;
+          return fullRun;
+        })
+        .finally(() => { run.detailsRequest = null; });
+    }
+    const isCurrentRun = () => getRunModalIsOpen() &&
+      state.selectedRunPath === run.filePath && findRunByPath(run.filePath) === run;
+    run.detailsRequest.then((fullRun) => {
+      if (isCurrentRun()) fillRunDetailsContent(fullRun);
+    }).catch((error) => {
+      if (isCurrentRun()) fillRunDetailsContent(run, `Unable to load full metrics details. ${error.message}`);
+    });
+  } else {
+    fillRunDetailsContent(run.fullDetails || run);
+  }
   if (options.syncUrl !== false) {
     updateUrlFromState();
   }
@@ -10139,7 +10381,10 @@ function render() {
 }
 
 function renderError(message, preserveExisting = false) {
-  els.heroSubtitle.innerHTML = `<span class="warn">${message}</span>`;
+  const warning = document.createElement("span");
+  warning.className = "warn";
+  warning.textContent = message;
+  els.heroSubtitle.replaceChildren(warning);
   if (!preserveExisting) {
     modelLeaderboardResizeObserver?.disconnect();
     modelLeaderboardResizeObserver = null;
@@ -10190,6 +10435,7 @@ function applyLoadedResult(result) {
   state.runs = result.runs;
   state.agreementSummary = result.agreementSummary || null;
   state.agreementClusters = result.agreementClusters || null;
+  state.deferredAgreementClusters = result.deferredAgreementClusters || null;
   rebuildAgreementLookups(state.agreementSummary);
   state.tasks = [...new Set(result.runs.map((run) => run.task))].sort((a, b) => a.localeCompare(b));
   state.models = [...new Set(result.runs.map((run) => run.model))].sort((a, b) => a.localeCompare(b));
@@ -10197,6 +10443,8 @@ function applyLoadedResult(result) {
   indexModelFacets(result.runs);
   state.sourceMode = result.mode;
   state.sourceFileCount = result.fileCount;
+  state.sourceCatalogue = Boolean(result.sourceCatalogue);
+  state.catalogueNotice = result.catalogueNotice || "";
   state.warnings = result.warnings;
   state.expandedLeaderboardGroups = new Set();
   state.bestByTaskVisibleCount = BEST_BY_TASK_PAGE_SIZE;
@@ -10213,12 +10461,17 @@ function applyLoadedResult(result) {
   state.modelFilters.producers = sanitizeSelections(state.modelFilters.producers, state.modelFacetOptions.producers);
   state.modelFilters.providers = sanitizeSelections(state.modelFilters.providers, state.modelFacetOptions.providers);
   state.selectedTags = sanitizeSelections(state.selectedTags, state.tags);
-  if (state.selectedRunPath && !findRunByPath(state.selectedRunPath)) {
+  const selectedRun = findRunByPath(state.selectedRunPath);
+  if (state.selectedRunPath && !selectedRun) {
     state.selectedRunPath = null;
+    if (getRunModalIsOpen()) closeRunModal();
   }
 
   render();
   updateSourceStatus();
+  if (selectedRun && getRunModalIsOpen() && !state.pendingSharedRunPath) {
+    openRunModal(selectedRun, { syncUrl: false });
+  }
   applyPendingSharedDetailViews();
 }
 
@@ -10226,7 +10479,7 @@ async function activateServerSource() {
   try {
     const result = await runWithLoadingNotice(
       state.runs.length ? "Refreshing metrics from server source..." : "Loading metrics from server source...",
-      (onProgress) => loadFromServer(onProgress)
+      (onProgress, onStatus) => loadFromServer(onProgress, onStatus)
     );
     state.activeDirectoryHandle = null;
     state.activeFiles = [];

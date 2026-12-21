@@ -16,6 +16,7 @@ config_models.js
 !/tests/test_web_tag_filters.py
 !/tests/test_web_task_adjusted.py
 !/tests/test_request_duration.py
+!/tests/test_metrics_catalogue.py
 /*.sh
 /verification_tmp/*
 # Local support tools and analysis artifacts; share only pricing tools.
