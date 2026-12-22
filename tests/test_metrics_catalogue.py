@@ -58,6 +58,35 @@ def write_run(directory: Path, model: str, *, legacy: bool = False,
 
 
 class MetricsCatalogueTests(unittest.TestCase):
+    def test_all_run_agreement_pairs_respect_comparable_variants(self):
+        def snapshot(stem, model, fingerprint, tags, predictions):
+            return ba.AgreementRunSnapshot(
+                run_stem=stem, metrics_file_name=f"{stem}__metrics.json", task_name="A",
+                task_fingerprint=fingerprint, normalized_tag_key=tags, tags_display=tags,
+                provider="fixture", model=model, model_key=f"fixture::{model}", timestamp="",
+                timestamp_sort_key=0, accuracy=None, cohen_kappa=None,
+                prediction_by_id=predictions, rated_item_count=len(predictions),
+            )
+
+        runs = [
+            snapshot("a1", "a", "same", "v1", {"1": "X", "2": "Y"}),
+            snapshot("a2", "a", "same", "v1", {"1": "Y", "2": "Y"}),
+            snapshot("b1", "b", "same", "v1", {"1": "X", "2": "Y"}),
+            snapshot("b2", "b", "same", "v1", {"1": "X", "2": "X"}),
+            snapshot("c-other-tags", "c", "same", "v2", {"1": "X"}),
+            snapshot("c-other-dataset", "c", "different", "v1", {"1": "X"}),
+        ]
+        artifact = ba.build_agreement_clusters_payload(runs)
+        self.assertEqual(len(artifact["all_runs"]), 1)
+        group = artifact["all_runs"][0]
+        stems = [item["run_stem"] for item in group["representatives"]]
+        self.assertEqual(stems, ["a1", "a2", "b1", "b2"])
+        self.assertEqual(group["comparable_pair_count"], 4)
+        distances = {(stems[pair["a"]], stems[pair["b"]]): pair["distance"] for pair in group["pairwise"]}
+        self.assertEqual(distances, {("a1", "b1"): 0, ("a1", "b2"): .5, ("a2", "b1"): .5, ("a2", "b2"): 1})
+        self.assertEqual(len(artifact["cross_model"]["latest"][0]["representatives"]), 2)
+        self.assertEqual(len(artifact["repeat_groups"]), 2)
+
     def test_projection_preserves_legacy_kappa_and_comparison_inputs(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)

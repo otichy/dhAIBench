@@ -429,6 +429,7 @@ Shared controls include:
 - grouped model points use the same task-adjusted comparison, eligible task requirements, and rank order as the model leaderboard. Filled markers show ranked models at their adjusted scores, and hollow dashed markers show unranked models at their observed task means. `Task-adjusted` switches between this view and observed means in both the scatter plot and leaderboard
 - grouped price and speed averages weight tasks equally for model groups and models equally for task groups, using recorded values. Grouped dates use the latest scored run timestamp for the group
 - the Pareto frontier connects nondominated ranked models with known x-axis values. It favours lower cost, shorter request duration or earlier scored run dates, together with the preferred direction of the selected metric. The frontier follows the active filters and stays consistent when zooming
+- the model legend tables show the selected x-axis value (total price, average price per prediction, latest scored run date or mean request duration), the observed score and the task-adjusted score when available
 - `Intervals` in the task-adjusted model view toggles the regression's 95% prediction ranges and approximate confidence intervals for measured scores. Other views have a `CI` toggle when the metric supports approximate confidence intervals
 - `Labels` toggle for point labels
 - `Auto Zoom` fits all points and their displayed confidence intervals; while zoomed, this becomes `Reset Zoom`
@@ -460,10 +461,11 @@ The `Agreement` tab reads the precomputed `agreement_summary.json` artifact.
 - `Same model` shows Krippendorff's alpha across repeated runs of one provider/model on the same comparable task variant
 - `Cross-Model` shows Krippendorff's alpha across one representative run per provider/model on the same comparable task variant
 - `Compare by` appears only in `Cross-Model` mode and switches between the `Latest` and `Best Accuracy` representative policies
-- the tab only shows groups fully represented inside the current filter, so restrictive time/model filters can hide otherwise valid agreement groups
-- when `agreement_clusters.json` is present, both `Same model` and `Cross-Model` also show similarity trees built from pairwise disagreement distances
+- sort the tables by task name (A–Z by default), model or run count, and alpha. Alpha is displayed for fully represented groups, while rows with filtered similarity data remain accessible through their tree buttons
+- when `agreement_clusters.json` is present, both `Same model` and `Cross-Model` provide clickable similarity trees in the table. Cross-model rows also display a miniature tree preview on wider screens
 - same-model trees cluster repeated runs of one provider/model on the same comparable task variant
 - cross-model trees cluster one representative run per provider/model, and they are recomputed in the browser for the currently visible representative models so filters can redraw the clustering even when the full-group alpha row is hidden
+- `Overall model tree` combines pairwise disagreement across the currently filtered tasks. It averages comparable run pairs within each dataset and tag variant, variants within each task, and shared tasks equally. Model names are combined across providers. Updated clustering artifacts include all comparable run pairs, while older artifacts use the selected representative policy. The tree uses average linkage over available model pairs and reports shared-task coverage and disconnected model groups
 
 ### Radar Tab
 

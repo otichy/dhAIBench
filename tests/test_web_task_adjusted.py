@@ -262,6 +262,25 @@ class TaskAdjustedBrowserTests(unittest.TestCase):
                 self.assertIn("Adjusted 70% · Observed 85% · 3/6 eligible tasks", partial_point.get_attribute("aria-label"))
                 self.assertIn("95% prediction range", partial_point.get_attribute("aria-label"))
                 self.assertIn("Unranked · Observed 93% · 2/6 eligible tasks", low_coverage_point.get_attribute("aria-label"))
+                ranked_legend = page.locator(".time-series-legend-table tbody tr").filter(has_text="#1 partial")
+                legend_axis_header = page.locator(".time-series-legend-table").first.locator("th").nth(1)
+                self.assertEqual(legend_axis_header.inner_text(), "Total price")
+                self.assertEqual(ranked_legend.locator("td").all_inner_texts(), ["#1 partial", "N/A", "85%", "70%"])
+                other_legend = page.locator(".time-series-legend-table tbody tr").filter(has_text="low-coverage")
+                self.assertEqual(other_legend.locator("td").all_inner_texts(), ["low-coverage", "N/A", "93%", "73%"])
+                page.evaluate("""() => {
+                    state.runs.filter(run => run.model === 'partial').forEach(run => { run.estimatedCostUsd = 2; });
+                    renderLeaderboard(state.filtered);
+                }""")
+                self.assertEqual(ranked_legend.locator("td").nth(1).inner_text(), "$2")
+                page.get_by_role("button", name="Avg Price", exact=True).click()
+                self.assertEqual(legend_axis_header.inner_text(), "Avg $/pred.")
+                self.assertEqual(ranked_legend.locator("td").nth(1).inner_text(), page.evaluate("'$' + (0.02).toLocaleString()"))
+                page.evaluate("""() => {
+                    state.runs.filter(run => run.model === 'partial').forEach(run => { run.estimatedCostUsd = null; });
+                    renderLeaderboard(state.filtered);
+                }""")
+                page.get_by_role("button", name="Total", exact=True).click()
                 self.assertEqual(partial_point.locator(":scope > :first-child").get_attribute("fill"),
                                  partial_point.locator(":scope > :first-child").get_attribute("stroke"))
                 self.assertIsNotNone(low_coverage_point.locator(":scope > :first-child").get_attribute("stroke-dasharray"))
@@ -286,10 +305,15 @@ class TaskAdjustedBrowserTests(unittest.TestCase):
                 self.assertEqual(pareto_line.count(), 0)
                 page.get_by_role("button", name="Time", exact=True).click()
                 self.assertIn("Latest scored run date", page.locator(".time-series-svg").get_attribute("aria-label"))
+                self.assertEqual(legend_axis_header.inner_text(), "Latest date")
+                self.assertEqual(ranked_legend.locator("td").nth(1).inner_text(), page.evaluate(
+                    "formatTs(Math.max(...state.filtered.filter(run => run.model === 'partial').map(parseRunTimestampMs)))"))
                 self.assertAlmostEqual(point_y(partial_point), 18 + 384 * .30, places=4)
                 self.assertEqual(pareto_points.evaluate_all("nodes => nodes.map(node => node.dataset.model)"), ["partial"])
                 self.assertEqual(page.locator(".scatter-pareto-marker").count(), 1)
                 page.get_by_role("button", name="Avg speed", exact=True).click()
+                self.assertEqual(legend_axis_header.inner_text(), "Avg speed (s)")
+                self.assertEqual(ranked_legend.locator("td").nth(1).inner_text(), page.evaluate("formatNum(1.4, 3)"))
                 self.assertAlmostEqual(point_y(partial_point), 18 + 384 * .30, places=4)
                 self.assertEqual(pareto_points.evaluate_all("nodes => nodes.map(node => node.dataset.model)"), ["complete", "partial"])
                 self.assertEqual(pareto_line.count(), 1)
@@ -657,6 +681,112 @@ class TaskAdjustedBrowserTests(unittest.TestCase):
                 page.goto(base_url)
                 page.reload()
                 self.assertEqual(page.get_by_role("button", name="Model", exact=True).get_attribute("aria-pressed"), "true")
+                self.assertEqual(errors, [])
+                browser.close()
+        finally:
+            server.shutdown()
+            server.server_close()
+
+    def test_agreement_tables_and_overall_similarity(self):
+        fixtures = {}
+
+        def run(task, model):
+            name = f"agreement-fixture{len(fixtures)}__fixture__{model}__2026-12-01-00-00__metrics.json"
+            fixtures[name] = {"model_details": {"provider": "fixture", "model_requested": model},
+                              "run_config": {"task_name": task}, "accuracy": .8}
+            return {"provider": "fixture", "model": model, "run_stem": name.removesuffix("__metrics.json"),
+                    "metrics_file": name, "accuracy": .8, "timestamp": "2026-12-01T00:00:00Z"}
+
+        def group(group_id, task, reps, alpha, distances):
+            summary = {"group_id": group_id, "task_name_display": task, "task_fingerprint": group_id,
+                       "normalized_tag_key": "v1", "tags_display": "v1", "model_count": len(reps),
+                       "alpha_nominal": alpha, "pairable_item_count": 10, "representatives": reps,
+                       "representative_run_stems": [rep["run_stem"] for rep in reps]}
+            cluster = {**summary, "cluster_scope": "cross_model", "pairwise": [
+                {"a": a, "b": b, "distance": distance, "overlap_count": 10}
+                for a, b, distance in distances], "linkage": []}
+            return summary, cluster
+
+        za, zb, za_repeat = run("Zulu", "a"), run("Zulu", "b"), run("Zulu", "a")
+        aa, ab, ac = run("Alpha", "a"), run("Alpha", "b"), run("Alpha", "c")
+        aa2, ac2 = run("Alpha", "a"), run("Alpha", "c")
+        bb, bc = run("Beta", "b"), run("Beta", "c")
+        run("Gamma", "isolated")
+        zulu = group("zulu", "Zulu", [za, zb], .3, [(0, 1, .1)])
+        alpha = group("alpha", "Alpha", [aa, ab, ac], .8, [(0, 1, .4), (0, 2, .2), (1, 2, .6)])
+        alpha2 = group("alpha2", "Alpha", [aa2, ac2], .6, [(0, 1, .6)])
+        beta = group("beta", "Beta", [bb, bc], .5, [(0, 1, .2)])
+        groups = [zulu, alpha, alpha2, beta]
+        all_zulu = group("all-zulu", "Zulu", [za, zb, za_repeat], .3, [(0, 1, .1), (2, 1, .3)])[1]
+        summaries = {"repeat_groups": [], "cross_model": {"latest": [g[0] for g in groups]}}
+        clusters = {"repeat_groups": [], "cross_model": {"latest": [g[1] for g in groups]},
+                    "all_runs": [all_zulu, alpha[1], alpha2[1], beta[1]]}
+        server = ThreadingHTTPServer(("127.0.0.1", 0), partial(QuietHandler, directory=str(ROOT)))
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            with sync_playwright() as p:
+                launch_options = {"headless": True}
+                if os.environ.get("DHAIBENCH_BROWSER_CHANNEL"):
+                    launch_options["channel"] = os.environ["DHAIBENCH_BROWSER_CHANNEL"]
+                browser = p.chromium.launch(**launch_options)
+                page = browser.new_page(viewport={"width": 1440, "height": 960})
+                errors = []
+                page.on("pageerror", lambda error: errors.append(str(error)))
+                page.route("**/metrics-manifest.json", lambda route: route.fulfill(json={
+                    "metrics_files": ["../data/metrics/" + name for name in fixtures]}))
+                page.route("**/data/metrics/", lambda route: route.fulfill(
+                    body="".join(f'<a href="{name}">{name}</a>' for name in fixtures), content_type="text/html"))
+                page.route("**/agreement-fixture*__metrics.json", lambda route: route.fulfill(
+                    json=fixtures[route.request.url.rsplit("/", 1)[-1]]))
+                page.route("**/agreement_summary.json", lambda route: route.fulfill(json=summaries))
+                page.route("**/agreement_clusters.json", lambda route: route.fulfill(json=clusters))
+                page.goto(f"http://127.0.0.1:{server.server_port}/web/#tab=agreement&v=3")
+                table = page.locator(".agreement-table")
+                table.wait_for()
+
+                def task_names():
+                    return table.locator('td[data-label="Task"] .agreement-cell-primary').all_inner_texts()
+
+                self.assertEqual(task_names(), ["Alpha", "Alpha", "Beta", "Zulu"])
+                self.assertEqual(table.locator(".agreement-tree-preview").count(), 4)
+                self.assertEqual(page.locator(".agreement-clusters-section").count(), 0)
+                self.assertEqual(table.locator(".agreement-models-cell .agreement-cell-primary").first.inner_text(), "a, b, c")
+                table.locator('[data-sort-key="count"]').click()
+                self.assertEqual(table.locator('td[data-label="Models"]').all_inner_texts(), ["3", "2", "2", "2"])
+                table.locator('[data-sort-key="alpha"]').click()
+                self.assertEqual(task_names(), ["Alpha", "Alpha", "Beta", "Zulu"])
+                table.locator('[data-sort-key="alpha"]').click()
+                self.assertEqual(task_names(), ["Zulu", "Beta", "Alpha", "Alpha"])
+                table.locator(".agreement-tree-preview").first.click()
+                self.assertEqual(page.locator("#clusterModalTitle").inner_text(), "Zulu")
+                page.locator("#clusterModalClose").click()
+
+                overall = page.evaluate("buildOverallAgreementClusterEntry(state.filtered)")
+                self.assertEqual(overall["policy"], "all_runs")
+                pairs = {(overall["visibleRepresentatives"][p["a"]]["model"], overall["visibleRepresentatives"][p["b"]]["model"]): p
+                         for p in overall["visiblePairwise"]}
+                self.assertAlmostEqual(pairs[("a", "b")]["distance"], .3)
+                self.assertEqual(pairs[("a", "b")]["runPairCount"], 3)
+                self.assertAlmostEqual(pairs[("a", "c")]["distance"], .4)
+                self.assertEqual(pairs[("a", "c")]["taskCount"], 1)
+                self.assertAlmostEqual(pairs[("b", "c")]["distance"], .4)
+                page.get_by_role("button", name="Overall model tree", exact=True).click()
+                self.assertEqual(page.locator("#clusterModalTitle").inner_text(), "Overall model similarity")
+                self.assertEqual(page.locator("#clusterModalContent .agreement-cluster-svg").count(), 1)
+                self.assertIn("isolated", page.locator("#clusterModalContent").inner_text())
+                page.locator("#clusterModalClose").click()
+
+                page.locator("#modelPickerToggle").click()
+                page.locator("#modelChoices input[value='a']").check()
+                page.locator("#modelChoices input[value='b']").check()
+                self.assertEqual(task_names(), ["Zulu", "Alpha"])
+                self.assertEqual(table.locator(".agreement-tree-preview").count(), 2)
+                self.assertEqual(table.locator('td[data-label="Cross-Model α"]').last.inner_text(), "N/A")
+                page.set_viewport_size({"width": 390, "height": 844})
+                page.locator("#agreementSortSelect").select_option("task:asc")
+                self.assertEqual(task_names(), ["Alpha", "Zulu"])
+                self.assertTrue(table.locator(".agreement-tree-preview").first.is_hidden())
+                self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 390)
                 self.assertEqual(errors, [])
                 browser.close()
         finally:

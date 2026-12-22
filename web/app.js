@@ -71,6 +71,8 @@ const state = {
   customLeaderboard: window.DHAIBenchCustomLeaderboard.normalizeSettings(),
   customWeightsExpanded: false,
   agreementViewMode: DEFAULT_AGREEMENT_VIEW_MODE,
+  agreementSortKey: "task",
+  agreementSortDirection: "asc",
   leaderboardChartGroupBy: "model",
   leaderboardScatterGroupBy: DEFAULT_SCATTER_GROUP_BY,
   leaderboardChartBestByTask: false,
@@ -223,6 +225,7 @@ const RADAR_AXIS_KEYS = new Set(["task", "tag"]);
 const RADAR_SCALE_KEYS = new Set(["linear", "contrast"]);
 const LEADERBOARD_TAB_KEYS = new Set(["chart", "scatter", "table", "radar", "agreement", "custom"]);
 const AGREEMENT_VIEW_MODE_KEYS = new Set(["same_model", "cross_model"]);
+const AGREEMENT_SORT_KEYS = new Set(["task", "count", "alpha"]);
 const LEADERBOARD_CHART_GROUP_BY_KEYS = new Set(["none", "model", "task"]);
 const MODEL_LEADERBOARD_LAYOUT_KEYS = new Set(["auto", "table", "chart"]);
 const MODEL_LEADERBOARD_FILTER_KEYS = new Set(["all", "ranked", "other", "missing"]);
@@ -1263,6 +1266,8 @@ function normalizeAgreementGroupEntry(rawEntry, policy = "") {
     groupId: asTrimmedString(rawEntry.group_id),
     policy: asTrimmedString(rawEntry.representative_policy) || policy,
     taskNameDisplay: normalizeDashboardTaskName(rawEntry.task_name_display),
+    taskFingerprint: asTrimmedString(rawEntry.task_fingerprint),
+    normalizedTagKey: asTrimmedString(rawEntry.normalized_tag_key),
     taskNamesSeen: uniqueNonEmptyStrings((rawEntry.task_names_seen || []).map(normalizeDashboardTaskName)),
     tagsDisplay: asTrimmedString(rawEntry.tags_display),
     provider: asTrimmedString(rawEntry.provider),
@@ -1361,6 +1366,8 @@ function normalizeAgreementClusterEntry(rawEntry, policy = "", scope = "") {
     clusterScope: asTrimmedString(rawEntry.cluster_scope) || scope,
     policy: asTrimmedString(rawEntry.representative_policy) || policy,
     taskNameDisplay: normalizeDashboardTaskName(rawEntry.task_name_display),
+    taskFingerprint: asTrimmedString(rawEntry.task_fingerprint),
+    normalizedTagKey: asTrimmedString(rawEntry.normalized_tag_key),
     taskNamesSeen: uniqueNonEmptyStrings((rawEntry.task_names_seen || []).map(normalizeDashboardTaskName)),
     tagsDisplay: asTrimmedString(rawEntry.tags_display),
     provider: asTrimmedString(rawEntry.provider),
@@ -1398,6 +1405,9 @@ function normalizeAgreementClusters(payload) {
     runCount: safeNum(payload.run_count),
     repeatGroups,
     crossModel,
+    allRuns: Array.isArray(payload.all_runs)
+      ? payload.all_runs.map((entry) => normalizeAgreementClusterEntry(entry, "", "all_runs")).filter(Boolean)
+      : null,
   };
 }
 
@@ -2235,6 +2245,8 @@ function persistUiState() {
     leaderboardTab: state.leaderboardTab,
     customLeaderboard: state.customLeaderboard,
     agreementViewMode: state.agreementViewMode,
+    agreementSortKey: state.agreementSortKey,
+    agreementSortDirection: state.agreementSortDirection,
     leaderboardChartGroupBy: state.leaderboardChartGroupBy,
     leaderboardScatterGroupBy: state.leaderboardScatterGroupBy,
     leaderboardChartBestByTask: state.leaderboardChartBestByTask,
@@ -2338,6 +2350,10 @@ function restoreUiState() {
         (currentViewDefaults || payload.agreementViewMode !== "same_model")
       ) {
         state.agreementViewMode = payload.agreementViewMode;
+      }
+      if (AGREEMENT_SORT_KEYS.has(payload.agreementSortKey) && SORT_DIRECTIONS.has(payload.agreementSortDirection)) {
+        state.agreementSortKey = payload.agreementSortKey;
+        state.agreementSortDirection = payload.agreementSortDirection;
       }
       if (
         typeof payload.leaderboardChartGroupBy === "string" &&
@@ -2543,6 +2559,11 @@ function findAgreementClusterByShareKey(shareKey) {
   if (!normalized) {
     return null;
   }
+  if (normalized.startsWith("overall|")) {
+    const [, policy] = normalized.split("|");
+    const overall = buildOverallAgreementClusterEntry(state.filtered, policy);
+    return getAgreementClusterShareKey(overall) === normalized ? overall : null;
+  }
   return (
     getVisibleAgreementClusterEntriesForCurrentState().find(
       (entry) => getAgreementClusterShareKey(entry) === normalized
@@ -2599,6 +2620,9 @@ function buildShareSearchParams() {
   }
   if (state.agreementViewMode !== DEFAULT_AGREEMENT_VIEW_MODE) {
     params.set("agreement", state.agreementViewMode);
+  }
+  if (state.agreementSortKey !== "task" || state.agreementSortDirection !== "asc") {
+    params.set("agreementSort", `${state.agreementSortKey}:${state.agreementSortDirection}`);
   }
   if (state.agreementRepresentativePolicy !== "latest") {
     params.set("rep", state.agreementRepresentativePolicy);
@@ -2719,6 +2743,7 @@ function applyShareStateFromUrl() {
     "tableSort",
     "tableColumns",
     "agreement",
+    "agreementSort",
     "rep",
     "chartGroup",
     "scatterGroup",
@@ -2769,6 +2794,8 @@ function applyShareStateFromUrl() {
   // Keep the original display mode for old links to an Agreement view or tree.
   state.agreementViewMode = legacyViewLink && (tab === "agreement" || params.has("cluster"))
     ? "same_model" : DEFAULT_AGREEMENT_VIEW_MODE;
+  state.agreementSortKey = "task";
+  state.agreementSortDirection = "asc";
   state.leaderboardChartGroupBy = "model";
   // Older scatter links omitted the group parameter for individual runs.
   state.leaderboardScatterGroupBy = tab === "scatter" && ["1", "2"].includes(params.get("v"))
@@ -2845,6 +2872,11 @@ function applyShareStateFromUrl() {
   const agreementMode = asTrimmedString(params.get("agreement"));
   if (AGREEMENT_VIEW_MODE_KEYS.has(agreementMode)) {
     state.agreementViewMode = agreementMode;
+  }
+  const [agreementSortKey, agreementSortDirection] = asTrimmedString(params.get("agreementSort")).split(":", 2);
+  if (AGREEMENT_SORT_KEYS.has(agreementSortKey) && SORT_DIRECTIONS.has(agreementSortDirection)) {
+    state.agreementSortKey = agreementSortKey;
+    state.agreementSortDirection = agreementSortDirection;
   }
   const representativePolicy = asTrimmedString(params.get("rep"));
   if (AGREEMENT_REPRESENTATIVE_POLICY_KEYS.has(representativePolicy)) {
@@ -6239,55 +6271,85 @@ function formatTimeSeriesTick(ms, spanMs) {
   return dt.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
 }
 
-function createTimeSeriesLegend(title, rows) {
+function createTimeSeriesLegendRow(row) {
+  const entry = document.createElement("div");
+  entry.className = "time-series-legend-row";
+  if (row.tooltip) {
+    entry.title = row.tooltip;
+  }
+  if (row.type === "task") {
+    const swatch = document.createElement("span");
+    swatch.className = "time-series-task-swatch";
+    swatch.style.background = row.color;
+    entry.appendChild(swatch);
+  } else {
+    const icon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    icon.setAttribute("viewBox", "0 0 16 16");
+    icon.setAttribute("class", "time-series-shape-icon");
+    appendTimeSeriesPointGlyph(icon, {
+      shape: row.shape,
+      cx: 8,
+      cy: 8,
+      size: 9,
+      fillColor: row.fillColor || "var(--paper-strong)",
+      fillOpacity: row.fillOpacity != null ? row.fillOpacity : 0.72,
+      outlineColor: row.strokeColor || row.color || "var(--ink)",
+      strokeWidth: row.strokeWidth ?? 1.4,
+      strokeDasharray: row.strokeDasharray,
+      innerDotColor: row.innerDotColor || "",
+      innerDotRadius: 2.2,
+    });
+    entry.appendChild(icon);
+  }
+
+  const label = document.createElement("span");
+  label.textContent = row.label;
+  if (row.tooltip) {
+    label.title = row.tooltip;
+  }
+  entry.appendChild(label);
+  return entry;
+}
+
+function createTimeSeriesLegend(title, rows, columns = []) {
   const wrap = document.createElement("section");
   wrap.className = "time-series-legend";
   const heading = document.createElement("h4");
   heading.textContent = title;
   wrap.appendChild(heading);
 
-  const grid = document.createElement("div");
-  grid.className = "time-series-legend-grid";
-  rows.forEach((row) => {
-    const entry = document.createElement("div");
-    entry.className = "time-series-legend-row";
-    if (row.tooltip) {
-      entry.title = row.tooltip;
-    }
-    if (row.type === "task") {
-      const swatch = document.createElement("span");
-      swatch.className = "time-series-task-swatch";
-      swatch.style.background = row.color;
-      entry.appendChild(swatch);
-    } else {
-      const icon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-      icon.setAttribute("viewBox", "0 0 16 16");
-      icon.setAttribute("class", "time-series-shape-icon");
-      appendTimeSeriesPointGlyph(icon, {
-        shape: row.shape,
-        cx: 8,
-        cy: 8,
-        size: 9,
-        fillColor: row.fillColor || "var(--paper-strong)",
-        fillOpacity: row.fillOpacity != null ? row.fillOpacity : 0.72,
-        outlineColor: row.strokeColor || row.color || "var(--ink)",
-        strokeWidth: row.strokeWidth ?? 1.4,
-        strokeDasharray: row.strokeDasharray,
-        innerDotColor: row.innerDotColor || "",
-        innerDotRadius: 2.2,
-      });
-      entry.appendChild(icon);
-    }
+  if (!columns.length) {
+    const grid = document.createElement("div");
+    grid.className = "time-series-legend-grid";
+    grid.append(...rows.map(createTimeSeriesLegendRow));
+    wrap.appendChild(grid);
+    return wrap;
+  }
 
-    const label = document.createElement("span");
-    label.textContent = row.label;
-    if (row.tooltip) {
-      label.title = row.tooltip;
-    }
-    entry.appendChild(label);
-    grid.appendChild(entry);
+  const tableWrap = document.createElement("div");
+  tableWrap.className = "time-series-legend-table-wrap";
+  const table = document.createElement("table");
+  table.className = "time-series-legend-table";
+  const header = table.createTHead().insertRow();
+  [{ label: "Model" }, ...columns].forEach((column) => {
+    const th = document.createElement("th");
+    th.scope = "col";
+    th.textContent = column.label;
+    if (column.title) th.title = column.title;
+    header.appendChild(th);
   });
-  wrap.appendChild(grid);
+  const body = table.createTBody();
+  rows.forEach((row) => {
+    const tr = body.insertRow();
+    tr.insertCell().appendChild(createTimeSeriesLegendRow(row));
+    columns.forEach((column) => {
+      const td = tr.insertCell();
+      td.textContent = row[column.key] ?? "N/A";
+      if (row.tooltip) td.title = row.tooltip;
+    });
+  });
+  tableWrap.appendChild(table);
+  wrap.appendChild(tableWrap);
   return wrap;
 }
 
@@ -8050,11 +8112,23 @@ function renderLeaderboardValueScatter(container, runs, options = {}) {
         }))
       )
     );
-  } else if (comparison) {
-    const ranked = source.filter((entry) => entry.modelResult?.rank != null)
-      .sort((a, b) => a.modelResult.rank - b.modelResult.rank || a.label.localeCompare(b.label));
-    const unranked = source.filter((entry) => entry.modelResult?.rank == null)
-      .sort((a, b) => compareMetricNumbers(a.metricValue, b.metricValue, metricKey) || a.label.localeCompare(b.label));
+  } else {
+    legends.classList.add("time-series-model-legends");
+    const xColumnLabel = groupDates ? "Latest date" : averageSpeed ? "Avg speed (s)"
+      : priceScatterCostMode === "per_prompt" ? "Avg $/pred." : "Total price";
+    const xColumnTitle = groupDates ? xAxisTitle
+      : `${xAxisTitle}, with equal weight for tasks with recorded values.`;
+    const formatLegendX = (value) => {
+      if (!Number.isFinite(value)) return "N/A";
+      if (groupDates) return formatValue(value);
+      if (averageSpeed) return formatNum(value, 3);
+      return `$${value.toLocaleString(undefined, { maximumSignificantDigits: 3 })}`;
+    };
+    const columns = [
+      { key: "axisValue", label: xColumnLabel, title: xColumnTitle },
+      { key: "observedScore", label: "Observed", title: `Observed ${metricLabel}` },
+      { key: "adjustedScore", label: "Adjusted", title: `Task-adjusted ${metricLabel}. Unranked models may have an estimate below the ranking coverage requirement.` },
+    ];
     const legendRow = (entry) => {
       const model = entry.groupKey;
       const color = modelColorByName.get(model);
@@ -8064,29 +8138,28 @@ function renderLeaderboardValueScatter(container, runs, options = {}) {
         strokeColor: color,
         ...(entry.modelResult ? getScatterRankGlyphStyle(entry.modelResult, color) : {}),
         label: entry.modelResult?.rank != null ? `#${entry.modelResult.rank} ${entry.label}` : entry.label,
+        axisValue: formatLegendX(entry.xValue),
+        observedScore: formatMetric(metricKey, entry.modelResult?.observed ?? entry.metricValue),
+        adjustedScore: formatMetric(metricKey, entry.modelResult?.adjustment?.score),
         tooltip: [
+          `${xAxisTitle}: ${entry.hasKnownValue ? valueKind === "price" ? formatDetailedUsd(entry.xValue) : formatValue(entry.xValue) : "N/A"}`,
           entry.modelResult ? getScatterModelScoreText(entry, comparison, metricKey) : "",
           paretoEntries.has(entry) ? "Pareto frontier" : "",
           buildModelLegendPricingTooltip(model, entry.runs),
         ].filter(Boolean).join("\n"),
       };
     };
-    if (ranked.length) legends.appendChild(createTimeSeriesLegend("Ranked models · adjusted score", ranked.map(legendRow)));
-    if (unranked.length) legends.appendChild(createTimeSeriesLegend("Unranked models · observed mean", unranked.map(legendRow)));
-  } else {
-    legends.appendChild(
-      createTimeSeriesLegend(
-        "Models (shape + outline, hover to see pricing)",
-        models.map((model) => ({
-          type: "model",
-          shape: modelShapeByName.get(model),
-          fillOpacity: 0.72,
-          strokeColor: modelColorByName.get(model),
-          label: model,
-          tooltip: buildModelLegendPricingTooltip(model, modelRunsByName.get(model) || []),
-        }))
-      )
-    );
+    if (comparison) {
+      const ranked = source.filter((entry) => entry.modelResult?.rank != null)
+        .sort((a, b) => a.modelResult.rank - b.modelResult.rank || a.label.localeCompare(b.label));
+      const unranked = source.filter((entry) => entry.modelResult?.rank == null)
+        .sort((a, b) => compareMetricNumbers(a.metricValue, b.metricValue, metricKey) || a.label.localeCompare(b.label));
+      if (ranked.length) legends.appendChild(createTimeSeriesLegend("Ranked models · adjusted score", ranked.map(legendRow), columns));
+      if (unranked.length) legends.appendChild(createTimeSeriesLegend("Unranked models · observed mean", unranked.map(legendRow), columns));
+    } else {
+      const orderedModels = [...source].sort((a, b) => a.label.localeCompare(b.label));
+      legends.appendChild(createTimeSeriesLegend("Models", orderedModels.map(legendRow), columns));
+    }
   }
   container.appendChild(legends);
 }
@@ -8454,6 +8527,115 @@ function getVisibleCrossModelClusterEntries(runs, policy = state.agreementRepres
   return buildVisibleAgreementClusterEntries(source, visibleRunStems);
 }
 
+function buildOverallAgreementClusterEntry(runs, requestedPolicy = "") {
+  if (!state.agreementClusters) return null;
+  const allRunsAvailable = Array.isArray(state.agreementClusters.allRuns);
+  const policy = requestedPolicy || (allRunsAvailable ? "all_runs" : state.agreementRepresentativePolicy);
+  const source = policy === "all_runs" ? state.agreementClusters.allRuns : state.agreementClusters.crossModel?.[policy];
+  if (!Array.isArray(source)) return null;
+
+  const runsByStem = new Map((runs || []).map((run) => [run.runStem, run]));
+  const models = uniqueNonEmptyStrings((runs || []).map((run) => run.model)).sort((a, b) => a.localeCompare(b));
+  const modelIndex = new Map(models.map((model, index) => [model, index]));
+  const tasks = new Map();
+  const contributingRuns = new Set();
+  let variantCount = 0;
+
+  for (const variant of source) {
+    const variantPairs = new Map();
+    for (const pair of variant.pairwise || []) {
+      if (!Number.isFinite(pair.distance)) continue;
+      const left = runsByStem.get(variant.representatives[pair.a]?.runStem);
+      const right = runsByStem.get(variant.representatives[pair.b]?.runStem);
+      if (!left || !right || left.model === right.model) continue;
+      const a = modelIndex.get(left.model);
+      const b = modelIndex.get(right.model);
+      if (a == null || b == null) continue;
+      const key = `${Math.min(a, b)}|${Math.max(a, b)}`;
+      if (!variantPairs.has(key)) variantPairs.set(key, { sum: 0, count: 0 });
+      const aggregate = variantPairs.get(key);
+      aggregate.sum += pair.distance;
+      aggregate.count += 1;
+      contributingRuns.add(left.runStem);
+      contributingRuns.add(right.runStem);
+    }
+    if (!variantPairs.size) continue;
+    variantCount += 1;
+    const taskKey = variant.taskNameDisplay || variant.taskFingerprint || variant.groupId;
+    if (!tasks.has(taskKey)) tasks.set(taskKey, new Map());
+    const taskPairs = tasks.get(taskKey);
+    for (const [key, variantPair] of variantPairs) {
+      if (!taskPairs.has(key)) taskPairs.set(key, { sum: 0, count: 0, runPairs: 0 });
+      const aggregate = taskPairs.get(key);
+      aggregate.sum += variantPair.sum / variantPair.count;
+      aggregate.count += 1;
+      aggregate.runPairs += variantPair.count;
+    }
+  }
+
+  const overallPairs = new Map();
+  for (const taskPairs of tasks.values()) {
+    for (const [key, taskPair] of taskPairs) {
+      if (!overallPairs.has(key)) overallPairs.set(key, { sum: 0, taskCount: 0, variantCount: 0, runPairCount: 0 });
+      const aggregate = overallPairs.get(key);
+      aggregate.sum += taskPair.sum / taskPair.count;
+      aggregate.taskCount += 1;
+      aggregate.variantCount += taskPair.count;
+      aggregate.runPairCount += taskPair.runPairs;
+    }
+  }
+  const pairwise = Array.from(overallPairs.entries(), ([key, pair]) => {
+    const [a, b] = key.split("|").map(Number);
+    return { a, b, distance: pair.sum / pair.taskCount, taskCount: pair.taskCount,
+      variantCount: pair.variantCount, runPairCount: pair.runPairCount };
+  });
+  const representatives = models.map((model) => ({ model, provider: "" }));
+  return {
+    groupId: "overall-models",
+    clusterScope: "overall",
+    policy,
+    taskNameDisplay: "Overall model similarity",
+    modelCount: models.length,
+    runCount: contributingRuns.size,
+    taskCount: tasks.size,
+    variantCount,
+    visibleRepresentatives: representatives,
+    visiblePairwise: pairwise,
+    visibleRepresentativeCount: models.length,
+    fullVisible: true,
+  };
+}
+
+function getOverallAgreementComponents(entry) {
+  const neighbors = entry.visibleRepresentatives.map(() => []);
+  entry.visiblePairwise.forEach((pair) => {
+    neighbors[pair.a].push(pair.b);
+    neighbors[pair.b].push(pair.a);
+  });
+  const remaining = new Set(neighbors.map((_, index) => index));
+  const components = [];
+  while (remaining.size) {
+    const first = remaining.values().next().value;
+    remaining.delete(first);
+    const indices = [first];
+    for (let i = 0; i < indices.length; i += 1) {
+      for (const neighbor of neighbors[indices[i]]) {
+        if (remaining.delete(neighbor)) indices.push(neighbor);
+      }
+    }
+    indices.sort((a, b) => a - b);
+    const indexMap = new Map(indices.map((index, i) => [index, i]));
+    components.push({
+      ...entry,
+      visibleRepresentatives: indices.map((index) => entry.visibleRepresentatives[index]),
+      visiblePairwise: entry.visiblePairwise.filter((pair) => indexMap.has(pair.a) && indexMap.has(pair.b))
+        .map((pair) => ({ ...pair, a: indexMap.get(pair.a), b: indexMap.get(pair.b) })),
+      visibleRepresentativeCount: indices.length,
+    });
+  }
+  return components.sort((a, b) => b.visibleRepresentativeCount - a.visibleRepresentativeCount);
+}
+
 function computeAverageLinkageDendrogram(leafCount, pairwiseEntries) {
   if (!Number.isInteger(leafCount) || leafCount < 2) {
     return [];
@@ -8707,16 +8889,22 @@ function createAgreementClusterSvg(entry, linkage, options = {}) {
   const leafYByIndex = new Map();
   const branchXByClusterId = new Map();
   const branchYByClusterId = new Map();
+  const preview = Boolean(options.preview);
+  const overall = entry.clusterScope === "overall";
+  const membersByCluster = overall ? new Map() : null;
+  const overallPairLookup = overall ? new Map(entry.visiblePairwise.map((pair) => [
+    `${Math.min(pair.a, pair.b)}|${Math.max(pair.a, pair.b)}`, pair,
+  ])) : null;
 
-  const top = Number.isFinite(options.top) ? options.top : 20;
-  const bottom = Number.isFinite(options.bottom) ? options.bottom : 42;
-  const rowGap = Number.isFinite(options.rowGap) ? options.rowGap : 26;
-  const width = Number.isFinite(options.width) ? options.width : 980;
-  const leftLabelWidth = Number.isFinite(options.leftLabelWidth) ? options.leftLabelWidth : 370;
-  const rightPadding = Number.isFinite(options.rightPadding) ? options.rightPadding : 32;
+  const top = preview ? 5 : Number.isFinite(options.top) ? options.top : 20;
+  const bottom = preview ? 5 : Number.isFinite(options.bottom) ? options.bottom : 42;
+  const rowGap = preview ? Math.min(12, 72 / Math.max(leafCount - 1, 1)) : Number.isFinite(options.rowGap) ? options.rowGap : 26;
+  const width = preview ? 200 : Number.isFinite(options.width) ? options.width : 980;
+  const leftLabelWidth = preview ? 0 : Number.isFinite(options.leftLabelWidth) ? options.leftLabelWidth : 370;
+  const rightPadding = preview ? 6 : Number.isFinite(options.rightPadding) ? options.rightPadding : 32;
   const tickSteps = Number.isInteger(options.tickSteps) && options.tickSteps > 0 ? options.tickSteps : 4;
-  const branchStartX = leftLabelWidth + 16;
-  const branchWidth = Math.max(220, width - branchStartX - rightPadding);
+  const branchStartX = leftLabelWidth + (preview ? 6 : 16);
+  const branchWidth = Math.max(preview ? 1 : 220, width - branchStartX - rightPadding);
   const labelOffsetX = 12;
   const labelX = branchStartX - labelOffsetX;
   const height = top + bottom + Math.max(leafCount - 1, 0) * rowGap;
@@ -8729,6 +8917,7 @@ function createAgreementClusterSvg(entry, linkage, options = {}) {
     leafYByIndex.set(leafIndex, y);
     branchXByClusterId.set(leafIndex, branchStartX);
     branchYByClusterId.set(leafIndex, y);
+    if (membersByCluster) membersByCluster.set(leafIndex, [leafIndex]);
   });
 
   const svg = createSvgNode("svg", {
@@ -8736,10 +8925,11 @@ function createAgreementClusterSvg(entry, linkage, options = {}) {
     class: "agreement-cluster-svg",
     "aria-label": `${entry.taskNameDisplay || "Agreement"} similarity tree`,
   });
+  if (preview) svg.setAttribute("aria-hidden", "true");
   const leafAreaBottomY = top + Math.max(leafCount - 1, 0) * rowGap;
   const tickLabelY = leafAreaBottomY + 16;
 
-  for (let stepIndex = 0; stepIndex <= tickSteps; stepIndex += 1) {
+  for (let stepIndex = 0; !preview && stepIndex <= tickSteps; stepIndex += 1) {
     const tickDistance = (maxDistance * stepIndex) / tickSteps;
     const tickX = toBranchX(tickDistance);
     const similarity = Math.max(0, 1 - tickDistance);
@@ -8813,22 +9003,38 @@ function createAgreementClusterSvg(entry, linkage, options = {}) {
       })
     );
 
-    const mergeSimilarity = Math.max(0, 1 - Math.max(0, distance));
-    const mergeDot = createSvgNode("circle", {
-      cx: mergeX,
-      cy: mergeY,
-      r: 5.6,
-      class: "agreement-cluster-merge-dot",
-      tabindex: "0",
-    });
-    const mergeTitle = createSvgNode("title");
-    mergeTitle.textContent = [
-      `Merge similarity: ${formatNum(mergeSimilarity * 100, 1)}%`,
-      `Disagreement distance: ${formatNum(distance, 3)}`,
-      `Merged leaves: ${formatNum(mergedLeafCount, 0)}`,
-    ].join("\n");
-    mergeDot.appendChild(mergeTitle);
-    svg.appendChild(mergeDot);
+    if (!preview) {
+      const mergeSimilarity = Math.max(0, 1 - Math.max(0, distance));
+      const mergeDot = createSvgNode("circle", {
+        cx: mergeX,
+        cy: mergeY,
+        r: 5.6,
+        class: "agreement-cluster-merge-dot",
+        tabindex: "0",
+      });
+      const mergeTitle = createSvgNode("title");
+      mergeTitle.textContent = [
+        `Merge similarity: ${formatNum(mergeSimilarity * 100, 1)}%`,
+        `Disagreement distance: ${formatNum(distance, 3)}`,
+        `Merged leaves: ${formatNum(mergedLeafCount, 0)}`,
+      ].join("\n");
+      if (membersByCluster) {
+        const leftMembers = membersByCluster.get(leftClusterId);
+        const rightMembers = membersByCluster.get(rightClusterId);
+        const taskCounts = [];
+        for (const a of leftMembers) {
+          for (const b of rightMembers) {
+            const pair = overallPairLookup.get(`${Math.min(a, b)}|${Math.max(a, b)}`);
+            if (pair) taskCounts.push(pair.taskCount);
+          }
+        }
+        membersByCluster.set(clusterId, [...leftMembers, ...rightMembers]);
+        mergeTitle.textContent += `\nCompared model pairs: ${taskCounts.length}/${leftMembers.length * rightMembers.length}`;
+        if (taskCounts.length) mergeTitle.textContent += `\nShared tasks per pair: ${Math.min(...taskCounts)}–${Math.max(...taskCounts)}`;
+      }
+      mergeDot.appendChild(mergeTitle);
+      svg.appendChild(mergeDot);
+    }
 
     branchXByClusterId.set(clusterId, mergeX);
     branchYByClusterId.set(clusterId, mergeY);
@@ -8842,26 +9048,24 @@ function createAgreementClusterSvg(entry, linkage, options = {}) {
       createSvgNode("circle", {
         cx: branchStartX,
         cy: y,
-        r: 4.5,
+        r: preview ? Math.min(1.8, rowGap / 2) : 4.5,
         class: "agreement-cluster-leaf-dot",
         fill: style.color,
       })
     );
 
+    if (preview) return;
     const label = createSvgNode("text", {
       x: labelX,
       y: y + 4,
       "text-anchor": "end",
       class: "agreement-cluster-label",
     });
-    const labelParts = [buildAgreementProviderModelLabel(representative.provider, representative.model)];
-    if (representative.cohenKappa != null) {
-      labelParts.push(`κ ${formatNum(representative.cohenKappa, 3)}`);
-    }
     label.textContent = buildAgreementClusterLeafLabel(entry, representative);
     svg.appendChild(label);
   });
 
+  if (preview) return svg;
   const axisLabel = createSvgNode("text", {
     x: branchStartX + branchWidth / 2,
     y: height - 4,
@@ -8874,289 +9078,201 @@ function createAgreementClusterSvg(entry, linkage, options = {}) {
   return svg;
 }
 
-function createAgreementClusterCard(entry) {
-  const card = document.createElement("section");
-  card.className = "agreement-cluster-card";
-
-  const heading = document.createElement("h4");
-  heading.textContent = entry.taskNameDisplay || "Similarity";
-  card.appendChild(heading);
-
-  const subtitle = document.createElement("p");
-  subtitle.className = "agreement-cluster-subtitle muted";
-  const subsetNote = buildAgreementClusterSubsetNote(entry);
-  subtitle.textContent = [
-    entry.tagsDisplay,
-    entry.clusterScope === "repeat" ? buildAgreementProviderModelLabel(entry.provider, entry.model) : "",
-    subsetNote,
-    "Distance = disagreement rate on overlapping rated items.",
-    "Cut labels show similarity at that threshold.",
-    "Hover merge dots for exact merge similarity.",
-    "Label suffix = run Cohen's kappa."
-  ]
-    .filter(Boolean)
-    .join(" ");
-  card.appendChild(subtitle);
-
-  const linkage = computeAverageLinkageDendrogram(entry.visibleRepresentatives.length, entry.visiblePairwise);
-  if (!Array.isArray(linkage) || linkage.length !== entry.visibleRepresentatives.length - 1) {
-    const empty = document.createElement("p");
-    empty.className = "muted";
-    empty.textContent = `Unable to build a similarity tree for the visible ${getAgreementClusterEntityLabel(entry)}s because the pairwise distance graph is incomplete.`;
-    card.appendChild(empty);
-    return card;
-  }
-
-  const svg = createAgreementClusterSvg(entry, linkage);
-  if (!svg) {
-    const empty = document.createElement("p");
-    empty.className = "muted";
-    empty.textContent = "Unable to build a similarity tree for this group.";
-    card.appendChild(empty);
-    return card;
-  }
-  card.appendChild(svg);
-  return card;
+function getAgreementEntryLinkage(entry) {
+  return entry.fullVisible && entry.linkage?.length === entry.visibleRepresentatives.length - 1
+    ? entry.linkage : computeAverageLinkageDendrogram(entry.visibleRepresentatives.length, entry.visiblePairwise);
 }
 
-function createAgreementTreeButton(clusterEntry) {
+function createAgreementTreeButton(clusterEntry, previewSvg = null) {
   const button = document.createElement("button");
   button.type = "button";
-  button.className = "btn icon-btn agreement-tree-btn";
+  button.className = previewSvg ? "btn agreement-tree-preview" : "btn icon-btn agreement-tree-btn";
   button.title = "Open similarity tree";
-  button.setAttribute("aria-label", "Open similarity tree");
-  button.innerHTML = `
-    <svg viewBox="0 0 24 24" aria-hidden="true">
-      <path d="M6 4v8"></path>
-      <path d="M6 12h6"></path>
-      <path d="M12 12v8"></path>
-      <path d="M12 20h6"></path>
-      <circle cx="6" cy="4" r="1.7"></circle>
-      <circle cx="6" cy="12" r="1.7"></circle>
-      <circle cx="12" cy="20" r="1.7"></circle>
-      <circle cx="18" cy="20" r="1.7"></circle>
-    </svg>
-  `;
-  button.addEventListener("click", (event) => {
-    event.preventDefault();
-    event.stopPropagation();
-    openAgreementClusterModal(clusterEntry);
-  });
+  button.setAttribute("aria-label", previewSvg ? "Open similarity tree preview" : "Open similarity tree");
+  if (previewSvg) {
+    button.appendChild(previewSvg);
+  } else {
+    button.innerHTML = `
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M6 4v8"></path>
+        <path d="M6 12h6"></path>
+        <path d="M12 12v8"></path>
+        <path d="M12 20h6"></path>
+        <circle cx="6" cy="4" r="1.7"></circle>
+        <circle cx="6" cy="12" r="1.7"></circle>
+        <circle cx="12" cy="20" r="1.7"></circle>
+        <circle cx="18" cy="20" r="1.7"></circle>
+      </svg>
+    `;
+  }
+  button.addEventListener("click", () => openAgreementClusterModal(clusterEntry));
   return button;
 }
 
-function createAgreementClustersSection(entries) {
-  const section = document.createElement("section");
-  section.className = "agreement-section agreement-clusters-section";
-
-  const heading = document.createElement("h4");
-  heading.textContent = "Similarity Trees";
-  section.appendChild(heading);
-
-  entries.forEach((entry) => {
-    section.appendChild(createAgreementClusterCard(entry));
-  });
-
-  return section;
+function mergeAgreementTableEntries(summaryEntries, clusterEntries) {
+  const clustersById = new Map(clusterEntries.map((entry) => [entry.groupId, entry]));
+  const rows = summaryEntries.map((entry) => ({ ...entry, clusterEntry: clustersById.get(entry.groupId) || null }));
+  const summarizedIds = new Set(rows.map((entry) => entry.groupId));
+  for (const cluster of clusterEntries) {
+    if (summarizedIds.has(cluster.groupId)) continue;
+    // Keep filtered trees accessible even when the full-group alpha is unavailable.
+    rows.push({
+      ...cluster,
+      clusterEntry: cluster,
+      representatives: cluster.visibleRepresentatives,
+      modelCount: cluster.visibleRepresentativeCount,
+      runCount: cluster.visibleRepresentativeCount,
+      alphaNominal: null,
+      pairableItemCount: null,
+    });
+  }
+  return rows;
 }
 
-function createAgreementTable(title, entries, mode, options = {}) {
+function compareAgreementEntries(left, right, mode) {
+  const taskOrder = left.taskNameDisplay.localeCompare(right.taskNameDisplay);
+  const tieOrder = taskOrder || left.tagsDisplay.localeCompare(right.tagsDisplay)
+    || left.taskFingerprint.localeCompare(right.taskFingerprint)
+    || left.model.localeCompare(right.model) || left.provider.localeCompare(right.provider)
+    || left.groupId.localeCompare(right.groupId);
+  const direction = state.agreementSortDirection === "asc" ? 1 : -1;
+  if (state.agreementSortKey === "task") return direction * taskOrder || tieOrder;
+
+  const key = state.agreementSortKey === "alpha" ? "alphaNominal" : mode === "repeat" ? "runCount" : "modelCount";
+  const a = left[key];
+  const b = right[key];
+  if (!Number.isFinite(a)) return Number.isFinite(b) ? 1 : tieOrder;
+  if (!Number.isFinite(b)) return -1;
+  return direction * (a - b) || tieOrder;
+}
+
+function setAgreementTableSort(key, direction = null) {
+  if (!AGREEMENT_SORT_KEYS.has(key)) return;
+  const mobile = document.activeElement?.id === "agreementSortSelect";
+  state.agreementSortDirection = direction || (
+    state.agreementSortKey === key ? state.agreementSortDirection === "asc" ? "desc" : "asc"
+      : key === "task" ? "asc" : "desc"
+  );
+  state.agreementSortKey = key;
+  persistUiState();
+  renderLeaderboard(state.filtered);
+  els.leaderboardChart.querySelector(mobile ? "#agreementSortSelect" : `.agreement-table [data-sort-key="${key}"]`)?.focus({ preventScroll: true });
+}
+
+function createAgreementMobileSort(mode) {
+  const field = document.createElement("label");
+  field.className = "field agreement-mobile-sort";
+  const label = document.createElement("span");
+  label.textContent = "Sort by";
+  const select = document.createElement("select");
+  select.id = "agreementSortSelect";
+  const count = mode === "repeat" ? "runs" : "models";
+  [
+    ["task:asc", "Task (A–Z)"], ["task:desc", "Task (Z–A)"],
+    ["count:desc", `Most ${count}`], ["count:asc", `Fewest ${count}`],
+    ["alpha:desc", "Highest alpha"], ["alpha:asc", "Lowest alpha"],
+  ].forEach(([value, name]) => select.add(new Option(name, value)));
+  select.value = `${state.agreementSortKey}:${state.agreementSortDirection}`;
+  select.addEventListener("change", () => {
+    const [key, direction] = select.value.split(":");
+    setAgreementTableSort(key, direction);
+  });
+  field.append(label, select);
+  return field;
+}
+
+function createAgreementTable(title, entries, mode) {
   const section = document.createElement("section");
   section.className = "agreement-section";
 
   const heading = document.createElement("h4");
   heading.textContent = title;
-  section.appendChild(heading);
+  section.append(heading, createAgreementMobileSort(mode));
+
+  const datasetsByVariant = new Map();
+  entries.forEach((entry) => {
+    const variant = `${entry.taskNameDisplay}|${entry.normalizedTagKey}`;
+    if (!datasetsByVariant.has(variant)) datasetsByVariant.set(variant, new Set());
+    if (entry.taskFingerprint) datasetsByVariant.get(variant).add(entry.taskFingerprint);
+  });
 
   const wrap = document.createElement("div");
   wrap.className = "table-wrap agreement-table-wrap";
   const table = document.createElement("table");
   table.className = "agreement-table";
-  const thead = document.createElement("thead");
-  const headRow = document.createElement("tr");
-  const columns =
-    mode === "repeat"
-      ? ["Task", "Model", "Runs", "Repeat α", "Pairable Items"]
-      : ["Task", "Models", "Cross-Model α", "Pairable Items", "Representatives"];
-  if (mode !== "repeat") {
-    columns.push("Tree");
-  }
-  columns.forEach((labelText) => {
+  const headRow = table.createTHead().insertRow();
+  const columns = mode === "repeat"
+    ? [["Tree"], ["Task", "task"], ["Model"], ["Runs", "count"], ["Repeat α", "alpha"], ["Pairable Items"]]
+    : [["Tree"], ["Task", "task"], ["Models", "count"], ["Cross-Model α", "alpha"], ["Pairable Items"], ["Model names"]];
+  for (const [label, key] of columns) {
     const th = document.createElement("th");
-    th.textContent = labelText;
-    if (labelText === "Tree") {
-      th.className = "agreement-tree-col";
-    }
-    headRow.appendChild(th);
-  });
-  thead.appendChild(headRow);
-  table.appendChild(thead);
-
-  const tbody = document.createElement("tbody");
-  entries.forEach((entry) => {
-    const tr = document.createElement("tr");
-    tr.appendChild(createAgreementCell("Task", entry.taskNameDisplay, entry.tagsDisplay));
-
-    if (mode === "repeat") {
-      tr.appendChild(
-        createAgreementCell(
-          "Model",
-          buildAgreementProviderModelLabel(entry.provider, entry.model),
-          entry.taskNamesSeen && entry.taskNamesSeen.length > 1
-            ? `Names seen: ${entry.taskNamesSeen.join(" | ")}`
-            : ""
-        )
-      );
-      tr.appendChild(createAgreementCountCell("Runs", entry.runCount));
-      tr.appendChild(createAgreementMetricCell("Repeat α", entry.alphaNominal));
-      tr.appendChild(createAgreementCountCell("Pairable Items", entry.pairableItemCount));
+    th.scope = "col";
+    if (label === "Tree") th.className = "agreement-tree-col";
+    if (!key) {
+      th.textContent = label;
     } else {
-      const clusterEntry =
-        options.clusterEntriesByGroupId instanceof Map ? options.clusterEntriesByGroupId.get(entry.groupId) || null : null;
-      tr.appendChild(createAgreementCountCell("Models", entry.modelCount));
-      tr.appendChild(createAgreementMetricCell("Cross-Model α", entry.alphaNominal));
-      tr.appendChild(createAgreementCountCell("Pairable Items", entry.pairableItemCount));
-      tr.appendChild(
-        createAgreementCell(
-          "Representatives",
-          (entry.representatives || [])
-            .map((representative) =>
-              buildAgreementProviderModelLabel(representative.provider, representative.model)
-            )
-            .join(", "),
-          (entry.representatives || [])
-            .map((representative) => {
-              const parts = [representative.model || "Unknown model"];
-              if (representative.accuracy != null) {
-                parts.push(`${formatNum(representative.accuracy, 2)}%`);
-              }
-              if (representative.timestamp) {
-                parts.push(formatDateOnly(representative.timestamp));
-              }
-              return parts.join(" | ");
-            })
-            .join(" ; ")
-        )
-      );
-      const actionCell = document.createElement("td");
-      actionCell.className = "agreement-tree-col";
-      actionCell.dataset.label = "Tree";
-      if (clusterEntry) {
-        actionCell.appendChild(createAgreementTreeButton(clusterEntry));
-      } else {
-        actionCell.innerHTML = '<span class="muted">N/A</span>';
-      }
-      tr.appendChild(actionCell);
-    }
-
-    tbody.appendChild(tr);
-  });
-  table.appendChild(tbody);
-  wrap.appendChild(table);
-  section.appendChild(wrap);
-  return section;
-}
-
-function createAgreementTableV2(title, entries, mode, options = {}) {
-  const section = document.createElement("section");
-  section.className = "agreement-section";
-
-  const heading = document.createElement("h4");
-  heading.textContent = title;
-  section.appendChild(heading);
-
-  const wrap = document.createElement("div");
-  wrap.className = "table-wrap agreement-table-wrap";
-  const table = document.createElement("table");
-  table.className = "agreement-table";
-  const thead = document.createElement("thead");
-  const headRow = document.createElement("tr");
-  const columns =
-    mode === "repeat"
-      ? ["Task", "Model", "Runs", "Repeat α", "Pairable Items"]
-      : ["Tree", "Task", "Models", "Cross-Model α", "Pairable Items", "Representatives"];
-  if (mode === "repeat") {
-    columns.unshift("Tree");
-  }
-  columns.forEach((labelText) => {
-    const th = document.createElement("th");
-    th.textContent = labelText;
-    if (labelText === "Tree") {
-      th.className = "agreement-tree-col";
+      const active = state.agreementSortKey === key;
+      th.setAttribute("aria-sort", active ? state.agreementSortDirection === "asc" ? "ascending" : "descending" : "none");
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = `sort-head${active ? " active" : ""}`;
+      button.dataset.sortKey = key;
+      button.textContent = label + (active ? state.agreementSortDirection === "asc" ? " ↑" : " ↓" : "");
+      button.setAttribute("aria-label", `Sort by ${label}`);
+      button.addEventListener("click", () => setAgreementTableSort(key));
+      th.appendChild(button);
     }
     headRow.appendChild(th);
-  });
-  thead.appendChild(headRow);
-  table.appendChild(thead);
+  }
 
-  const tbody = document.createElement("tbody");
-  entries.forEach((entry) => {
-    const tr = document.createElement("tr");
-    const clusterEntry =
-      options.clusterEntriesByGroupId instanceof Map ? options.clusterEntriesByGroupId.get(entry.groupId) || null : null;
-    const actionCell = document.createElement("td");
+  const tbody = table.createTBody();
+  for (const entry of [...entries].sort((a, b) => compareAgreementEntries(a, b, mode))) {
+    const tr = tbody.insertRow();
+    const clusterEntry = entry.clusterEntry;
+    const actionCell = tr.insertCell();
     actionCell.className = "agreement-tree-col";
     actionCell.dataset.label = "Tree";
-    if (clusterEntry) {
-      actionCell.appendChild(createAgreementTreeButton(clusterEntry));
-    } else {
-      actionCell.innerHTML = '<span class="muted">N/A</span>';
-    }
+    if (clusterEntry) actionCell.appendChild(createAgreementTreeButton(clusterEntry));
+    else actionCell.textContent = "N/A";
+
+    const variant = `${entry.taskNameDisplay}|${entry.normalizedTagKey}`;
+    const dataset = entry.taskFingerprint ? `Dataset ${entry.taskFingerprint.slice(0, 8)}` : "";
+    const taskCell = createAgreementCell("Task", entry.taskNameDisplay, [
+      entry.tagsDisplay, datasetsByVariant.get(variant)?.size > 1 ? dataset : "",
+    ].filter(Boolean).join(" · "));
+    if (dataset) taskCell.title = `${dataset} · Comparable rows share the dataset fingerprint and normalized tags.`;
+    tr.appendChild(taskCell);
 
     if (mode === "repeat") {
-      tr.appendChild(actionCell);
-      tr.appendChild(createAgreementCell("Task", entry.taskNameDisplay, entry.tagsDisplay));
-      tr.appendChild(
-        createAgreementCell(
-          "Model",
-          buildAgreementProviderModelLabel(entry.provider, entry.model),
-          entry.taskNamesSeen && entry.taskNamesSeen.length > 1
-            ? `Names seen: ${entry.taskNamesSeen.join(" | ")}`
-            : ""
-        )
-      );
-      tr.appendChild(createAgreementCountCell("Runs", entry.runCount));
-      tr.appendChild(createAgreementMetricCell("Repeat α", entry.alphaNominal));
-      tr.appendChild(createAgreementCountCell("Pairable Items", entry.pairableItemCount));
-    } else {
-      tr.appendChild(actionCell);
-      tr.appendChild(createAgreementCell("Task", entry.taskNameDisplay, entry.tagsDisplay));
-      tr.appendChild(createAgreementCountCell("Models", entry.modelCount));
-      tr.appendChild(createAgreementMetricCell("Cross-Model α", entry.alphaNominal));
-      tr.appendChild(createAgreementCountCell("Pairable Items", entry.pairableItemCount));
-      tr.appendChild(
-        createAgreementCell(
-          "Representatives",
-          (entry.representatives || [])
-            .map((representative) =>
-              buildAgreementProviderModelLabel(representative.provider, representative.model)
-            )
-            .join(", "),
-          (entry.representatives || [])
-            .map((representative) => {
-              const parts = [representative.model || "Unknown model"];
-              if (representative.accuracy != null) {
-                parts.push(`${formatNum(representative.accuracy, 2)}%`);
-              }
-              if (representative.timestamp) {
-                parts.push(formatDateOnly(representative.timestamp));
-              }
-              return parts.join(" | ");
-            })
-            .join(" ; ")
-        )
-      );
+      tr.appendChild(createAgreementCell("Model", buildAgreementProviderModelLabel(entry.provider, entry.model)));
     }
+    tr.appendChild(createAgreementCountCell(mode === "repeat" ? "Runs" : "Models", mode === "repeat" ? entry.runCount : entry.modelCount));
+    const alphaCell = createAgreementMetricCell(mode === "repeat" ? "Repeat α" : "Cross-Model α", entry.alphaNominal);
+    if (entry.alphaNominal == null) alphaCell.title = "Alpha is available for the full precomputed agreement group.";
+    tr.appendChild(alphaCell);
+    tr.appendChild(createAgreementCountCell("Pairable Items", entry.pairableItemCount));
 
-    tbody.appendChild(tr);
-  });
-  table.appendChild(tbody);
+    if (mode !== "repeat") {
+      const names = uniqueNonEmptyStrings((entry.representatives || []).map((representative) => representative.model || "Unknown model"))
+        .sort((a, b) => a.localeCompare(b));
+      const namesCell = createAgreementCell("Model names", names.join(", "));
+      namesCell.className = "agreement-models-cell table-cell-full";
+      if (names.length !== entry.modelCount) {
+        namesCell.title = `${formatNum(entry.modelCount, 0)} provider/model representatives · ${names.length} distinct model names`;
+      }
+      if (clusterEntry) {
+        const preview = createAgreementClusterSvg(clusterEntry, getAgreementEntryLinkage(clusterEntry), { preview: true });
+        if (preview) namesCell.prepend(createAgreementTreeButton(clusterEntry, preview));
+      }
+      tr.appendChild(namesCell);
+    }
+  }
   wrap.appendChild(table);
   section.appendChild(wrap);
   return section;
 }
 
-function renderAgreementControls(container) {
+function renderAgreementControls(container, overallEntry) {
   if (!container) {
     return;
   }
@@ -9203,6 +9319,17 @@ function renderAgreementControls(container) {
     controls.appendChild(representativeControls);
   }
 
+  const overallButton = document.createElement("button");
+  overallButton.type = "button";
+  overallButton.className = "btn compact-control agreement-overall-btn";
+  overallButton.textContent = "Overall model tree";
+  overallButton.disabled = !overallEntry?.visiblePairwise.length;
+  overallButton.title = overallButton.disabled ? "Comparable model pairs are required"
+    : overallEntry.policy === "all_runs" ? "Similarity across all comparable runs in the current filter"
+      : "Similarity across the available representative runs in the current filter";
+  overallButton.addEventListener("click", () => openAgreementClusterModal(overallEntry));
+  controls.appendChild(overallButton);
+
   container.appendChild(controls);
 }
 
@@ -9210,17 +9337,18 @@ function renderAgreement(container, runs) {
   if (!container) {
     return;
   }
+  container.classList.add("agreement-panel");
   container.innerHTML = "";
 
-  if (!state.agreementSummary) {
+  if (!state.agreementSummary && !state.agreementClusters && !state.deferredAgreementClusters) {
     container.innerHTML =
-      '<p class="muted">Agreement summary not loaded. Recalculate metrics locally so <code>agreement_summary.json</code> is published with the metrics artifacts.</p>';
+      '<p class="muted">Agreement data unavailable. Recalculate metrics locally to generate the agreement summary and clustering artifacts.</p>';
     return;
   }
 
-  renderAgreementControls(container);
   const clustersLoading = Boolean(state.deferredAgreementClusters);
   if (clustersLoading) requestDeferredAgreementClusters();
+  renderAgreementControls(container, buildOverallAgreementClusterEntry(runs));
 
   const showCrossModel = state.agreementViewMode === "cross_model";
   const repeatEntries = showCrossModel ? [] : getVisibleRepeatAgreementEntries(runs);
@@ -9230,17 +9358,17 @@ function renderAgreement(container, runs) {
   const clusterEntries = showCrossModel
     ? getVisibleCrossModelClusterEntries(runs, state.agreementRepresentativePolicy)
     : getVisibleRepeatClusterEntries(runs);
-  const clusterEntriesByGroupId = new Map((clusterEntries || []).map((entry) => [entry.groupId, entry]));
+  const entries = mergeAgreementTableEntries(showCrossModel ? crossEntries : repeatEntries, clusterEntries);
 
   const meta = document.createElement("p");
   meta.className = "agreement-note muted";
-  const generatedText = state.agreementSummary.generatedAt
+  const generatedText = state.agreementSummary?.generatedAt
     ? ` Generated ${formatTs(state.agreementSummary.generatedAt)}.`
     : "";
   meta.textContent =
     showCrossModel
-      ? `Cross-model agreement uses one representative run per provider/model (${AGREEMENT_REPRESENTATIVE_POLICY_LABELS[state.agreementRepresentativePolicy]}). Similarity trees are recomputed from the currently visible representatives.${generatedText}`
-      : `Same-model agreement uses all repeated runs inside a comparable task variant. Similarity trees are recomputed from the currently visible runs.${generatedText}`;
+      ? `Cross-model alpha uses one representative per provider/model (${AGREEMENT_REPRESENTATIVE_POLICY_LABELS[state.agreementRepresentativePolicy]}). Rows distinguish dataset fingerprints and experiment tags.${generatedText}`
+      : `Same-model alpha uses repeated runs within a comparable dataset and tag variant.${generatedText}`;
   container.appendChild(meta);
 
   if (clustersLoading) {
@@ -9250,43 +9378,22 @@ function renderAgreement(container, runs) {
     container.appendChild(loading);
   }
 
-  if (!repeatEntries.length && !crossEntries.length && !clusterEntries.length) {
+  if (!entries.length) {
     if (clustersLoading) return;
     const empty = document.createElement("p");
     empty.className = "muted";
-    empty.textContent =
-      "No agreement groups are fully represented in the current filter. Expand the visible run set or switch the representative policy.";
+    empty.textContent = "No comparable agreement groups in the current filter.";
     container.appendChild(empty);
     return;
   }
 
-  if (repeatEntries.length) {
-    container.appendChild(
-      createAgreementTableV2("Same model", repeatEntries, "repeat", { clusterEntriesByGroupId })
-    );
-  }
-  if (crossEntries.length) {
-    container.appendChild(
-      createAgreementTableV2("Cross-Model", crossEntries, "cross", { clusterEntriesByGroupId })
-    );
-  }
-  if (showCrossModel && !crossEntries.length && clusterEntries.length) {
+  if (entries.some((entry) => entry.alphaNominal == null)) {
     const note = document.createElement("p");
     note.className = "muted";
-    note.textContent =
-      "No full cross-model alpha groups are fully represented in the current filter. The similarity trees below still use the visible representatives.";
+    note.textContent = "Alpha is available for fully represented agreement groups. Tree previews also show filtered groups using their visible runs.";
     container.appendChild(note);
   }
-  if (!showCrossModel && !repeatEntries.length && clusterEntries.length) {
-    const note = document.createElement("p");
-    note.className = "muted";
-    note.textContent =
-      "No full repeat-run alpha groups are fully represented in the current filter. The similarity trees below still use the visible repeated runs.";
-    container.appendChild(note);
-  }
-  if (clusterEntries.length) {
-    container.appendChild(createAgreementClustersSection(clusterEntries));
-  }
+  container.appendChild(createAgreementTable(showCrossModel ? "Cross-Model" : "Same model", entries, showCrossModel ? "cross" : "repeat"));
 }
 
 function requestDeferredAgreementClusters() {
@@ -10474,6 +10581,56 @@ function closeRunModal() {
   updateUrlFromState();
 }
 
+function appendAgreementDetailTree(container, svg) {
+  const wrap = document.createElement("div");
+  wrap.className = "agreement-tree-detail-wrap";
+  wrap.appendChild(svg);
+  container.appendChild(wrap);
+}
+
+function fillOverallAgreementClusterModal(entry) {
+  els.clusterModalTitle.textContent = entry.taskNameDisplay;
+  els.clusterModalMeta.textContent = `${entry.modelCount} models · ${entry.taskCount} tasks · ${entry.variantCount} comparable variants · ${entry.runCount} contributing runs`;
+  els.clusterModalContent.replaceChildren();
+  const note = document.createElement("p");
+  note.className = "muted";
+  const source = entry.policy === "all_runs" ? "All comparable run pairs are used."
+    : `The loaded artifact supplies ${AGREEMENT_REPRESENTATIVE_POLICY_LABELS[entry.policy]} representatives. Refresh agreement artifacts for all-run comparisons.`;
+  note.textContent = `${source} Run-pair disagreement rates are averaged within each dataset and tag variant, variants within each task, and shared tasks equally. Model names are combined across providers. Average linkage uses available model-pair distances. Hover a merge dot for its pair and task coverage.`;
+  els.clusterModalContent.appendChild(note);
+
+  if (entry.visiblePairwise.length) {
+    const coverage = document.createElement("p");
+    coverage.className = "muted";
+    const taskCounts = entry.visiblePairwise.map((pair) => pair.taskCount);
+    const possiblePairs = entry.modelCount * (entry.modelCount - 1) / 2;
+    coverage.textContent = `${formatNum(entry.visiblePairwise.length, 0)}/${formatNum(possiblePairs, 0)} model pairs have comparisons. Shared tasks per compared pair range from ${Math.min(...taskCounts)} to ${Math.max(...taskCounts)}.`;
+    els.clusterModalContent.appendChild(coverage);
+  }
+
+  const components = getOverallAgreementComponents(entry);
+  const trees = components.filter((component) => component.visibleRepresentativeCount > 1);
+  trees.forEach((component, index) => {
+    if (trees.length > 1) {
+      const heading = document.createElement("h4");
+      heading.textContent = `Connected group ${index + 1} · ${component.visibleRepresentativeCount} models`;
+      els.clusterModalContent.appendChild(heading);
+    }
+    const svg = createAgreementClusterSvg(component, getAgreementEntryLinkage(component), {
+      width: 1280, leftLabelWidth: 350, rightPadding: 36, rowGap: 25, bottom: 48,
+    });
+    if (svg) appendAgreementDetailTree(els.clusterModalContent, svg);
+  });
+  const isolated = components.filter((component) => component.visibleRepresentativeCount === 1)
+    .map((component) => component.visibleRepresentatives[0].model);
+  if (isolated.length) {
+    const note = document.createElement("p");
+    note.className = "muted";
+    note.textContent = `Models without comparable pairs in this filter: ${isolated.join(", ")}.`;
+    els.clusterModalContent.appendChild(note);
+  }
+}
+
 function fillAgreementClusterModalContent(entry) {
   if (!entry) {
     els.clusterModalTitle.textContent = "Similarity Tree";
@@ -10482,7 +10639,12 @@ function fillAgreementClusterModalContent(entry) {
     return;
   }
 
-  const linkage = computeAverageLinkageDendrogram(entry.visibleRepresentatives.length, entry.visiblePairwise);
+  if (entry.clusterScope === "overall") {
+    fillOverallAgreementClusterModal(entry);
+    return;
+  }
+
+  const linkage = getAgreementEntryLinkage(entry);
   const subsetNote = buildAgreementClusterSubsetNote(entry);
 
   els.clusterModalTitle.textContent = entry.taskNameDisplay || "Similarity Tree";
@@ -10523,7 +10685,7 @@ function fillAgreementClusterModalContent(entry) {
     els.clusterModalContent.appendChild(empty);
     return;
   }
-  els.clusterModalContent.appendChild(svg);
+  appendAgreementDetailTree(els.clusterModalContent, svg);
 }
 
 function openAgreementClusterModal(entry, options = {}) {

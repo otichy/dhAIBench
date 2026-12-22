@@ -135,6 +135,7 @@ It stores privacy-safe similarity data for the Agreement tab:
 - one representative run per provider/model for each comparable task variant and representative policy
 - pairwise disagreement distances over overlapping rated items
 - average-linkage dendrogram merges for the full visible group
+- cross-model distances for all comparable run pairs within each dataset and tag variant (`all_runs`), used to build the overall model similarity tree
 
 The dashboard can use the stored pairwise distances to redraw the dendrogram for a filtered subset of visible runs or models without requiring access to the original output CSVs.
 
