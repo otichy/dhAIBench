@@ -42,9 +42,25 @@ RUN_CONFIG_FIELDS = {
 }
 
 
+def normalize_run_model_name(model: str) -> str:
+    """Use a shared run identity while retaining provider request identifiers."""
+    name = str(model or "").strip()
+    if name in {"claude-haiku-5.5", "anthropic/claude-haiku-5.5", "anthropic/claude-haiku-5-5"}:
+        return "claude-haiku-5-5"
+    return name
+
+
 def compact_metrics_payload(payload: dict[str, Any]) -> dict[str, Any]:
     """Keep the saved values needed to reproduce dashboard comparisons."""
     summary = {key: value for key, value in payload.items() if key in SUMMARY_FIELDS}
+    details = payload.get("model_details")
+    details = details if isinstance(details, dict) else {}
+    model = normalize_run_model_name(
+        payload.get("model") or details.get("model_requested")
+        or details.get("model_for_requests") or payload.get("model_requested")
+    )
+    if model == "claude-haiku-5-5":
+        summary["model"] = model
 
     config = summary.get("run_config")
     if isinstance(config, dict):

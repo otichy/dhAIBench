@@ -44,6 +44,18 @@ try {
       run_config: {task_name: task, tags}, accuracy: .8, macro_f1: .8,
       prediction_count: 10, evaluated_example_count: 10, truth_label_count: 10,
     });
+  for (const model of ['claude-haiku-5.5', 'anthropic/claude-haiku-5.5',
+                       'anthropic/claude-haiku-5-5', 'claude-haiku-5-5']) {
+    const run = fixture('haiku', model, 'A', 'red');
+    assert(run.model === 'claude-haiku-5-5', `Haiku run identity: ${model}`);
+    assert(run.modelDetails.model_requested === model, 'Provider identifier changed');
+    const topLevel = normalizeRun(run.filePath, {model, model_details: run.modelDetails});
+    assert(topLevel.model === run.model, 'Top-level model must use the same identity');
+    assert(normalizeAgreementRepresentative({model}).model === run.model,
+      'Agreement representative identity differs');
+    assert(normalizeAgreementGroupEntry({model}).model === run.model,
+      'Agreement group identity differs');
+  }
   state.runs = [fixture('one', 'M1', 'A', 'red'), fixture('two', 'M1', 'A', 'blue'),
     fixture('three', 'M1', 'B', 'green'), fixture('four', 'M2', 'B', 'red;green')];
   state.models = ['M1', 'M2']; state.tasks = ['A', 'B']; state.tags = ['red', 'blue', 'green'];

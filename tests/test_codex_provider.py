@@ -144,8 +144,53 @@ class CodexDiscoveryTests(unittest.TestCase):
             package.mkdir(parents=True)
             executable = package / "codex-x86_64-pc-windows-msvc.exe"
             executable.touch(mode=0o755)
-            with patch.dict(os.environ, {"LOCALAPPDATA": directory, "ProgramFiles": "", "PATH": ""}):
+            with (
+                patch.object(Path, "home", return_value=local),
+                patch.dict(os.environ, {"LOCALAPPDATA": directory, "APPDATA": directory,
+                                        "ProgramFiles": "", "PATH": ""}),
+            ):
                 self.assertEqual(codex._find_windows_codex(local / "bin"), str(executable))
+
+    def test_finds_npm_binary_without_using_shell_launcher(self):
+        for layout in ("vendor", "sibling_package", "nested_package"):
+            with self.subTest(layout=layout), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                scope = root / "npm" / "node_modules" / "@openai"
+                package = {
+                    "vendor": scope / "codex",
+                    "sibling_package": scope / "codex-win32-x64",
+                    "nested_package": scope / "codex" / "node_modules" / "@openai" / "codex-win32-x64",
+                }[layout]
+                executable = package / "vendor" / "x86_64-pc-windows-msvc" / "codex" / "codex.exe"
+                executable.parent.mkdir(parents=True)
+                executable.touch(mode=0o755)
+                with (
+                    patch.object(Path, "home", return_value=root),
+                    patch.object(codex.platform, "machine", return_value="AMD64"),
+                    patch.object(codex, "_read_version", return_value="0.174.0") as version,
+                    patch.dict(os.environ, {"PATH": str(root / "npm"), "APPDATA": directory,
+                                            "LOCALAPPDATA": directory, "ProgramFiles": ""}),
+                ):
+                    self.assertEqual(codex._find_windows_codex(root / "bin"), str(executable))
+                    self.assertEqual(version.call_args.args[0], str(executable))
+
+    def test_newer_editor_binary_is_found_without_editor_path_entry(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            older = root / "standalone" / "codex.exe"
+            newest = root / ".vscode" / "extensions" / "openai.chatgpt-test" / "bin" / "windows-x86_64" / "codex.exe"
+            for path in (older, newest):
+                path.parent.mkdir(parents=True)
+                path.touch(mode=0o755)
+            with (
+                patch.object(Path, "home", return_value=root),
+                patch.object(codex.platform, "machine", return_value="AMD64"),
+                patch.object(codex, "_read_version", side_effect=lambda executable, *_:
+                             "0.46.0" if executable == str(older) else "0.179.0-alpha.5.1"),
+                patch.dict(os.environ, {"PATH": str(older.parent), "APPDATA": directory,
+                                        "LOCALAPPDATA": directory, "ProgramFiles": ""}),
+            ):
+                self.assertEqual(codex._find_windows_codex(root / "bin"), str(newest))
 
     def test_winget_rechecks_discovery_when_no_upgrade_is_available(self):
         executable = "installed-codex.exe"

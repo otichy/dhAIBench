@@ -1070,6 +1070,9 @@ function normalizeDashboardTaskName(task) {
 
 function normalizeDashboardModelName(model) {
   const name = asTrimmedString(model);
+  if (["claude-haiku-5.5", "anthropic/claude-haiku-5.5", "anthropic/claude-haiku-5-5"].includes(name)) {
+    return "claude-haiku-5-5";
+  }
   if (name === "gpt-oss-120b:free" || name === "openai/gpt-oss-120b:free") {
     return "gpt-oss-120b";
   }

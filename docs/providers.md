@@ -40,6 +40,11 @@ browser sign-in. When the checks pass, the original command continues. Use
 Anthropic's installer instructions on Linux, macOS, or Windows without WinGet.
 [Claude Code installation](https://code.claude.com/docs/en/setup#install-claude-code)
 
+On Windows, discovery also recognizes npm's native `claude.exe` behind its
+`.cmd` launcher, following PATH order. This prevents an older WinGet copy
+from supplying a different model list than the npm installation in your terminal.
+Model refresh logs the selected executable and version.
+
 On a remote Jupyter server, install Claude Code on the server and run
 `claude auth login` from JupyterLab's Terminal or SSH under the same Linux
 account and environment as the notebook kernel. Open the link in your own
@@ -99,6 +104,11 @@ package directory when the launcher is unavailable. In interactive terminals
 it can also launch the Codex browser sign-in. For Jupyter or SSH, sign in under the same
 user as the benchmark with `codex login --device-auth`. Use `--no-codex-setup`
 to check the prerequisites without interactive setup.
+
+On Windows, discovery checks native CLI, WinGet, npm, and installed VS Code
+Codex extension binaries. When several copies exist, it uses the newest
+working CLI version. The model refresh log identifies the executable and version;
+its sign-in must belong to the same user and credential directory as Python.
 
 ```bash
 python benchmark_agent.py --update --models-providers codex

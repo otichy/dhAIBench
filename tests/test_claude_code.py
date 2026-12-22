@@ -134,6 +134,26 @@ with (
 
 
 class ClaudeCodeSetupTests(unittest.TestCase):
+    def test_prefers_npm_native_binary_before_older_executable_on_path(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            npm = root / "npm"
+            binary = npm / "node_modules" / "@anthropic-ai" / "claude-code" / "bin" / "claude.exe"
+            binary.parent.mkdir(parents=True)
+            binary.touch(mode=0o755)
+            older = root / "winget" / "claude.exe"
+            older.parent.mkdir()
+            older.touch(mode=0o755)
+            with (
+                patch.object(cc, "os", wraps=os) as operating_system,
+                patch.object(Path, "home", return_value=root),
+                patch.dict(os.environ, {"PATH": os.pathsep.join((str(npm), str(older.parent))),
+                                        "APPDATA": directory, "LOCALAPPDATA": directory,
+                                        "ProgramFiles": ""}),
+            ):
+                operating_system.name = "nt"
+                self.assertEqual(cc.find_claude_code(), str(binary))
+
     def test_finds_winget_package_without_launcher_or_path_entry(self):
         with tempfile.TemporaryDirectory() as directory:
             local = Path(directory)

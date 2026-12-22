@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 from pathlib import Path
 import re
@@ -68,6 +69,12 @@ def _find_executable(name: str, extra_dirs: tuple[Path, ...] = ()) -> Optional[s
             path = shutil.which(str(directory / name))
             if path:
                 return path
+            # npm puts a .cmd/.ps1 launcher on PATH rather than claude.exe.
+            # Use its native binary directly, preserving the PATH order.
+            if name == "claude.exe":
+                binary = directory / "node_modules" / "@anthropic-ai" / "claude-code" / "bin" / name
+                if binary.is_file():
+                    return str(binary)
     return None
 
 
@@ -87,7 +94,8 @@ def find_claude_code() -> Optional[str]:
         for root in winget_roots
         for directory in sorted((root / "Packages").glob(f"{WINGET_PACKAGE}_*"))
     )
-    return _find_executable("claude.exe", (native_dir, *winget_links, *winget_packages))
+    npm_dirs = (Path(os.environ["APPDATA"]) / "npm",) if os.environ.get("APPDATA") else ()
+    return _find_executable("claude.exe", (native_dir, *npm_dirs, *winget_links, *winget_packages))
 
 
 def _child_environment() -> dict[str, str]:
@@ -358,6 +366,7 @@ def _restricted_cli_args(directory: Path) -> list[str]:
 
 def fetch_claude_code_models(installation: ClaudeCodeInstallation) -> list[str]:
     """Read Claude Code's SDK initialization metadata without a model turn."""
+    logging.info("Reading Claude Code models with version %s at %s.", installation.version, installation.executable)
     request_id = "dhaibench-models"
     request = {
         "type": "control_request",

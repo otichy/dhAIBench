@@ -14,7 +14,7 @@ from urllib.parse import urlsplit
 from unittest.mock import patch
 
 import benchmark_agent as ba
-from metrics_catalogue import CATALOGUE_FILENAME, generate_metrics_catalogue
+from metrics_catalogue import CATALOGUE_FILENAME, compact_metrics_payload, generate_metrics_catalogue
 
 try:
     from playwright.sync_api import sync_playwright
@@ -58,6 +58,31 @@ def write_run(directory: Path, model: str, *, legacy: bool = False,
 
 
 class MetricsCatalogueTests(unittest.TestCase):
+    def test_haiku_run_identity_preserves_provider_identifiers(self):
+        for model in ("claude-haiku-5.5", "anthropic/claude-haiku-5.5",
+                      "anthropic/claude-haiku-5-5", "claude-haiku-5-5"):
+            for top_level in (False, True):
+                with self.subTest(model=model, top_level=top_level):
+                    payload = {
+                        "model_details": {"provider": "openrouter", "model_requested": model,
+                                          "model_for_requests": model},
+                    }
+                    if top_level:
+                        payload["model"] = model
+                    original = json.loads(json.dumps(payload))
+                    summary = compact_metrics_payload(payload)
+                    self.assertEqual(summary["model"], "claude-haiku-5-5")
+                    self.assertEqual(payload, original)
+                    normalized = ba.ensure_metrics_metadata_fields(
+                        payload, "task__openrouter__claudehaiku55__2026-12-22-12-00__metrics.json"
+                    )
+                    self.assertEqual(normalized["model"], "claude-haiku-5-5")
+                    self.assertEqual(normalized["model_details"]["model_requested"], model)
+                    self.assertEqual(normalized["model_details"]["model_for_requests"], model)
+        self.assertNotIn("model", compact_metrics_payload({
+            "model_details": {"model_requested": "claude-haiku-4-5"},
+        }))
+
     def test_all_run_agreement_pairs_respect_comparable_variants(self):
         def snapshot(stem, model, fingerprint, tags, predictions):
             return ba.AgreementRunSnapshot(

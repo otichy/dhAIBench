@@ -276,7 +276,11 @@ service tiers and generation settings, matching `Group By: Model` in the Chart
 tab. The leaderboard lists providers under each model, and run details show
 the provider and configuration. The OpenRouter `gpt-oss-120b:free` route is
 grouped under `gpt-oss-120b` with its original request identifier and free
-pricing available in the run details. Costs are calculated for each run before
+pricing available in the run details. Claude Haiku 5.5 runs use
+`claude-haiku-5-5` as their shared model name, including historical
+`claude-haiku-5.5` and `anthropic/claude-haiku-5.5` identifiers. Original
+provider request identifiers are retained for routing and pricing.
+Costs are calculated for each run before
 averaging within tasks. The dashboard estimates subscription runs at standard
 native API rates, with OpenRouter and Requesty as fallbacks for the same
 model. It uses saved token totals and prices reported cache writes at the rate

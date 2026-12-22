@@ -6,8 +6,10 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from itertools import chain
 import json
+import logging
 import os
 from pathlib import Path
+import platform
 import re
 import shutil
 import subprocess
@@ -99,13 +101,10 @@ def _find_executable(name: str, extra_dirs: tuple[Path, ...] = ()) -> Optional[s
 def _find_windows_codex(native_dir: Path) -> Optional[str]:
     winget_roots = tuple(
         Path(base) / suffix / "WinGet"
-        for key, suffix in (("LOCALAPPDATA", "Microsoft"), ("ProgramFiles", ""))
+        for key, suffix in (("LOCALAPPDATA", "Microsoft"), ("LOCALAPPDATA", ""), ("ProgramFiles", ""))
         if (base := os.environ.get(key))
     )
     links = tuple(root / "Links" for root in winget_roots)
-    if executable := _find_executable("codex.exe", (native_dir, *links)):
-        return executable
-
     # WinGet can leave the architecture-specific binary in its package directory
     # without creating the codex.exe launcher.
     packages = tuple(
@@ -113,10 +112,51 @@ def _find_windows_codex(native_dir: Path) -> Optional[str]:
         for root in winget_roots
         for directory in sorted((root / "Packages").glob(f"{WINGET_PACKAGE}_*"))
     )
-    for name in WINDOWS_EXECUTABLES:
-        if executable := _find_executable(name, (native_dir, *packages)):
-            return executable
-    return None
+    npm_dirs = (Path(os.environ["APPDATA"]) / "npm",) if os.environ.get("APPDATA") else ()
+    architecture = "arm64" if platform.machine().lower() in {"arm64", "aarch64"} else "x64"
+    target = "aarch64-pc-windows-msvc" if architecture == "arm64" else "x86_64-pc-windows-msvc"
+    editor_dirs = tuple(
+        directory / "bin" / f"windows-{'aarch64' if architecture == 'arm64' else 'x86_64'}"
+        for editor in (".vscode", ".vscode-insiders")
+        for directory in sorted((Path.home() / editor / "extensions").glob("openai.chatgpt-*"))
+    )
+    directories = (
+        *os.get_exec_path(), native_dir, *links, *packages, *npm_dirs, *editor_dirs,
+    )
+    candidates = []
+    for entry in directories:
+        directory = Path(os.path.expandvars(str(entry).strip('"')))
+        if not directory.is_absolute():
+            continue
+        paths = [directory / name for name in WINDOWS_EXECUTABLES]
+        npm_root = directory / "node_modules" / "@openai"
+        paths.extend((
+            npm_root / "codex" / "vendor" / target / "codex" / "codex.exe",
+            npm_root / f"codex-win32-{architecture}" / "vendor" / target / "codex" / "codex.exe",
+            npm_root / "codex" / "node_modules" / "@openai" / f"codex-win32-{architecture}"
+            / "vendor" / target / "codex" / "codex.exe",
+        ))
+        for path in paths:
+            if path.is_file() and str(path) not in candidates:
+                candidates.append(str(path))
+    if not candidates:
+        return None
+    # The npm launcher and an editor can ship very different CLI releases.
+    # Choose the newest working native copy without invoking a shell launcher.
+    best = candidates[0]
+    best_version = (-1, -1, -1, False)
+    with tempfile.TemporaryDirectory(prefix="dhaibench-codex-discovery-") as cwd:
+        for executable in candidates:
+            try:
+                version = _read_version(executable, _child_environment(), cwd)
+            except (CodexSetupError, OSError, subprocess.TimeoutExpired):
+                continue
+            parts = re.match(r"(\d+)\.(\d+)\.(\d+)", version)
+            if parts:
+                rank = (*map(int, parts.groups()), "-" not in version)
+                if rank > best_version:
+                    best, best_version = executable, rank
+    return best
 
 
 def find_codex() -> Optional[str]:
@@ -360,6 +400,7 @@ def fetch_codex_model_catalog() -> dict[str, Any]:
     try:
         with tempfile.TemporaryDirectory(prefix="dhaibench-codex-models-") as cwd:
             installation = _locate_codex(False, cwd)
+            logging.info("Reading Codex models with version %s at %s.", installation.version, installation.executable)
             with _app_server(installation, cwd, 30) as server:
                 signed_in = server.has_subscription()
                 cursor = None

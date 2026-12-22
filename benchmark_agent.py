@@ -68,7 +68,7 @@ from codex_provider import (
     prepare_codex,
     run_codex,
 )
-from metrics_catalogue import CATALOGUE_FILENAME, generate_metrics_catalogue
+from metrics_catalogue import CATALOGUE_FILENAME, generate_metrics_catalogue, normalize_run_model_name
 from validator_client import ValidatorClient, ValidatorError, ValidatorRunInfo
 
 
@@ -3413,6 +3413,9 @@ def ensure_metrics_metadata_fields(metrics: Dict[str, Any], metrics_output_path:
     model_details["api_base_url"] = api_base_url
     model_details["chat_completions_endpoint"] = chat_completions_endpoint
     payload["model_details"] = model_details
+    model = normalize_run_model_name(payload.get("model") or model_requested_value or model_for_requests_value)
+    if model == "claude-haiku-5-5":
+        payload["model"] = model
     return payload
 
 
