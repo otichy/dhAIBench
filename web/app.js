@@ -7,16 +7,16 @@ const AGREEMENT_SUMMARY_FILENAME = "agreement_summary.json";
 const AGREEMENT_CLUSTERS_FILENAME = "agreement_clusters.json";
 const METRICS_SERVER_DIR = "../data/metrics";
 const METRICS_SERVER_DIR_CANDIDATES = [METRICS_SERVER_DIR, "./metrics", "./data/metrics"];
-const DESKTOP_LAYOUT_BREAKPOINT = 1100;
-const MOBILE_LAYOUT_BREAKPOINT = 900;
+const MOBILE_LAYOUT_BREAKPOINT = 1100;
 const DESKTOP_SIDEBAR_EXPANDED_WIDTH = 420;
-const DESKTOP_SIDEBAR_COLLAPSED_WIDTH = 78;
+const DESKTOP_SIDEBAR_COLLAPSED_WIDTH = 32;
 const MODEL_LEADERBOARD_SPLIT_MIN_WIDTH = 860;
 const BEST_BY_TASK_PAGE_SIZE = 16;
 const RADAR_MODEL_PAGE_SIZE = 8;
 const DEFAULT_RADAR_AXIS = "task";
 const DEFAULT_AGREEMENT_VIEW_MODE = "cross_model";
-const VIEW_SETTINGS_VERSION = 2;
+const DEFAULT_SCATTER_GROUP_BY = "model";
+const VIEW_SETTINGS_VERSION = 3;
 const mobileLayoutQuery =
   typeof window.matchMedia === "function"
     ? window.matchMedia(`(max-width: ${MOBILE_LAYOUT_BREAKPOINT}px)`)
@@ -72,7 +72,7 @@ const state = {
   customWeightsExpanded: false,
   agreementViewMode: DEFAULT_AGREEMENT_VIEW_MODE,
   leaderboardChartGroupBy: "model",
-  leaderboardScatterGroupBy: "none",
+  leaderboardScatterGroupBy: DEFAULT_SCATTER_GROUP_BY,
   leaderboardChartBestByTask: false,
   leaderboardChartTaskAdjusted: true,
   leaderboardModelLayout: "auto",
@@ -165,8 +165,8 @@ const els = {
   hideNoAccuracy: document.querySelector("#hideNoAccuracy"),
   themeToggle: document.querySelector("#themeToggle"),
   tagChips: document.querySelector("#tagChips"),
-  heroTitle: document.querySelector("#heroTitle"),
-  heroSubtitle: document.querySelector("#heroSubtitle"),
+  heroSummary: document.querySelector("#heroSummary"),
+  sourceMessage: document.querySelector("#sourceMessage"),
   sourceMenu: document.querySelector("#sourceMenu"),
   sourceBadge: document.querySelector("#sourceBadge"),
   loadingNotice: document.querySelector("#loadingNotice"),
@@ -244,6 +244,7 @@ const DEFAULT_LEADERBOARD_TABLE_COLUMNS = ["run", "timestamp", ...LEADERBOARD_TA
 const SORT_DIRECTIONS = new Set(["asc", "desc"]);
 let leaderboardMetricsScrollCleanup = null;
 let modelLeaderboardResizeObserver = null;
+let scatterLayoutResizeObserver = null;
 let urlStateSyncEnabled = false;
 let shareButtonResetTimer = null;
 
@@ -883,7 +884,7 @@ function getSelectionAwareScatterRunLabel(run) {
   return parts.join(" | ");
 }
 
-function getSelectionAwarePriceScatterBaseLabel(entry, groupBy) {
+function getSelectionAwareGroupedScatterBaseLabel(entry, groupBy) {
   if (!entry) {
     return "";
   }
@@ -902,15 +903,15 @@ function getSelectionAwarePriceScatterBaseLabel(entry, groupBy) {
   return asTrimmedString(entry.label);
 }
 
-function buildPriceScatterPointLabelText(entry, groupBy, priceLabelText) {
-  const baseLabel = getSelectionAwarePriceScatterBaseLabel(entry, groupBy);
+function buildGroupedScatterPointLabelText(entry, groupBy, valueLabelText) {
+  const baseLabel = getSelectionAwareGroupedScatterBaseLabel(entry, groupBy);
   if (baseLabel) {
-    return `${baseLabel}${entry.count > 1 ? ` (${entry.count})` : ""} | ${priceLabelText}`;
+    return `${baseLabel}${entry.count > 1 ? ` (${entry.count})` : ""} | ${valueLabelText}`;
   }
   if (entry.count > 1) {
-    return `${formatNum(entry.count, 0)} run(s) | ${priceLabelText}`;
+    return `${formatNum(entry.count, 0)} run(s) | ${valueLabelText}`;
   }
-  return priceLabelText;
+  return valueLabelText;
 }
 
 function normalizeLeaderboardTableColumns(selection) {
@@ -2272,7 +2273,7 @@ function restoreUiState() {
     }
     const payload = JSON.parse(raw);
     if (payload && typeof payload === "object") {
-      const currentViewDefaults = payload.viewSettingsVersion === VIEW_SETTINGS_VERSION;
+      const currentViewDefaults = payload.viewSettingsVersion >= 2;
       state.customLeaderboard = window.DHAIBenchCustomLeaderboard.normalizeSettings(payload.customLeaderboard);
       if (Array.isArray(payload.selectedTasks)) {
         state.selectedTasks = uniqueNonEmptyStrings(payload.selectedTasks);
@@ -2344,9 +2345,11 @@ function restoreUiState() {
       ) {
         state.leaderboardChartGroupBy = payload.leaderboardChartGroupBy;
       }
+      // Older saved settings used individual runs as the scatterplot default.
       if (
         typeof payload.leaderboardScatterGroupBy === "string" &&
-        LEADERBOARD_CHART_GROUP_BY_KEYS.has(payload.leaderboardScatterGroupBy)
+        LEADERBOARD_CHART_GROUP_BY_KEYS.has(payload.leaderboardScatterGroupBy) &&
+        (payload.viewSettingsVersion >= 3 || payload.leaderboardScatterGroupBy !== "none")
       ) {
         state.leaderboardScatterGroupBy = payload.leaderboardScatterGroupBy;
       }
@@ -2603,7 +2606,7 @@ function buildShareSearchParams() {
   if (state.leaderboardChartGroupBy !== "model") {
     params.set("chartGroup", state.leaderboardChartGroupBy);
   }
-  if (state.leaderboardScatterGroupBy !== "none") {
+  if (state.leaderboardScatterGroupBy !== DEFAULT_SCATTER_GROUP_BY) {
     params.set("scatterGroup", state.leaderboardScatterGroupBy);
   }
   if (state.leaderboardChartBestByTask) {
@@ -2767,7 +2770,9 @@ function applyShareStateFromUrl() {
   state.agreementViewMode = legacyViewLink && (tab === "agreement" || params.has("cluster"))
     ? "same_model" : DEFAULT_AGREEMENT_VIEW_MODE;
   state.leaderboardChartGroupBy = "model";
-  state.leaderboardScatterGroupBy = "none";
+  // Older scatter links omitted the group parameter for individual runs.
+  state.leaderboardScatterGroupBy = tab === "scatter" && ["1", "2"].includes(params.get("v"))
+    ? "none" : DEFAULT_SCATTER_GROUP_BY;
   state.leaderboardChartBestByTask = false;
   state.leaderboardChartTaskAdjusted = parseBoolParam(params, "taskAdjusted", true);
   state.leaderboardModelLayout = "auto";
@@ -2970,6 +2975,7 @@ function applyUiStateToControls() {
 
 function applyTheme() {
   document.documentElement.setAttribute("data-theme", state.theme);
+  els.themeToggle.closest("label").title = state.theme === "dark" ? "Switch to light theme" : "Switch to dark theme";
 }
 
 function isMobileLayout() {
@@ -2977,11 +2983,11 @@ function isMobileLayout() {
 }
 
 function supportsDesktopSidebarCollapse() {
-  return window.innerWidth > DESKTOP_LAYOUT_BREAKPOINT;
+  return !isMobileLayout();
 }
 
 function shouldUseDesktopSidebarScrollAffordances() {
-  return supportsDesktopSidebarCollapse() && !isMobileLayout() && !state.desktopSidebarCollapsed;
+  return supportsDesktopSidebarCollapse() && !state.desktopSidebarCollapsed;
 }
 
 function updateSidebarScrollAffordances() {
@@ -3019,8 +3025,11 @@ function scrollSidebarByPage(direction) {
 }
 
 function applySidebarLayoutState() {
-  const collapsed = supportsDesktopSidebarCollapse() && state.desktopSidebarCollapsed;
+  const mobile = isMobileLayout();
+  const collapsed = !mobile && state.desktopSidebarCollapsed;
+  const mobileOpen = mobile && state.mobileSidebarOpen;
   document.body.classList.toggle("desktop-sidebar-collapsed", collapsed);
+  document.body.classList.toggle("mobile-sidebar-open", mobileOpen);
   document.documentElement.style.setProperty(
     "--sidebar-width",
     `${collapsed ? DESKTOP_SIDEBAR_COLLAPSED_WIDTH : DESKTOP_SIDEBAR_EXPANDED_WIDTH}px`
@@ -3032,9 +3041,10 @@ function applySidebarLayoutState() {
     els.sidebarCollapseBtn.title = collapsed ? "Expand filters" : "Collapse filters";
   }
 
-  if (!isMobileLayout()) {
-    els.dashboardSidebar.setAttribute("aria-hidden", "false");
-  }
+  els.mobileSidebarToggle.setAttribute("aria-expanded", String(mobileOpen));
+  const sidebarHidden = collapsed || (mobile && !mobileOpen);
+  els.dashboardSidebar.setAttribute("aria-hidden", String(sidebarHidden));
+  els.dashboardSidebar.inert = sidebarHidden;
 
   requestAnimationFrame(() => {
     updateSidebarScrollAffordances();
@@ -3048,17 +3058,17 @@ function setDesktopSidebarCollapsed(nextCollapsed) {
 }
 
 function setMobileSidebarOpen(nextOpen) {
+  const wasOpen = state.mobileSidebarOpen;
   const shouldOpen = isMobileLayout() && Boolean(nextOpen);
   state.mobileSidebarOpen = shouldOpen;
-  document.body.classList.toggle("mobile-sidebar-open", shouldOpen);
-  els.mobileSidebarToggle.setAttribute("aria-expanded", shouldOpen ? "true" : "false");
-  els.dashboardSidebar.setAttribute("aria-hidden", shouldOpen ? "false" : String(isMobileLayout()));
+  applySidebarLayoutState();
 
   if (shouldOpen) {
     requestAnimationFrame(() => {
       els.sidebarCloseBtn.focus();
     });
-    return;
+  } else if (wasOpen && isMobileLayout()) {
+    els.mobileSidebarToggle.focus({ preventScroll: true });
   }
 }
 
@@ -3324,7 +3334,7 @@ function setLeaderboardChartTaskAdjusted(nextValue) {
   state.leaderboardChartTaskAdjusted = Boolean(nextValue);
   persistUiState();
   renderLeaderboard(state.filtered);
-  els.leaderboardChartToggle.querySelector(".task-adjusted-toggle")?.focus({ preventScroll: true });
+  document.querySelector(".task-adjusted-toggle")?.focus({ preventScroll: true });
 }
 
 function setLeaderboardScatterXAxis(nextAxis) {
@@ -3761,14 +3771,8 @@ function setupResponsiveShell() {
   }
 
   const handleViewportChange = () => {
-    if (!isMobileLayout()) {
-      setMobileSidebarOpen(false);
-      applySidebarLayoutState();
-      return;
-    }
+    if (!isMobileLayout()) state.mobileSidebarOpen = false;
     applySidebarLayoutState();
-    els.dashboardSidebar.setAttribute("aria-hidden", state.mobileSidebarOpen ? "false" : "true");
-    updateSidebarScrollAffordances();
   };
 
   if (mobileLayoutQuery) {
@@ -3782,6 +3786,7 @@ function setupResponsiveShell() {
   }
   window.addEventListener("resize", () => {
     updateSidebarScrollAffordances();
+    keepActiveLeaderboardTabVisible();
   });
 
   document.addEventListener("keydown", (event) => {
@@ -4362,8 +4367,8 @@ function waitForNextPaint() {
 
 async function runWithLoadingNotice(message, loader) {
   const normalizedMessage = String(message || "").trim() || "Loading metrics data...";
+  els.sourceMessage.hidden = true;
   setLoadingState(true, normalizedMessage);
-  els.heroSubtitle.textContent = normalizedMessage;
   await waitForNextPaint();
   try {
     return await loader(
@@ -4536,25 +4541,21 @@ function renderTagControls() {
 function renderComparisonSummary(runs) {
   const modelCount = new Set(runs.map((run) => run.model)).size;
   const taskCount = new Set(runs.map((run) => run.task)).size;
-  const inspectableRuns = getMatchingRuns({ includeTemperatureOverrides: true });
-  const inspectableModelCount = new Set(inspectableRuns.map((run) => run.model)).size;
-  const taskScope = state.selectedTasks.length
-    ? `${formatNum(state.selectedTasks.length, 0)} selected ${state.selectedTasks.length === 1 ? "task" : "tasks"}`
-    : `${formatNum(taskCount, 0)} ${taskCount === 1 ? "task" : "tasks"}`;
-  const chartTitle = state.leaderboardChartBestByTask ? "Best run per task" : {
-    model: "Model leaderboard",
-    task: "Task leaderboard",
-    none: "Run leaderboard",
-  }[state.leaderboardChartGroupBy];
-  const titles = { chart: chartTitle, custom: "Custom leaderboard", table: "Run table" };
-  els.heroTitle.textContent = titles[state.leaderboardTab] || "Benchmark results";
-  const modelScope = modelCount === inspectableModelCount ? formatNum(modelCount, 0) : `${formatNum(modelCount, 0)} of ${formatNum(inspectableModelCount, 0)}`;
-  const runScope = runs.length === inspectableRuns.length ? formatNum(runs.length, 0) : `${formatNum(runs.length, 0)} of ${formatNum(inspectableRuns.length, 0)}`;
-  els.heroSubtitle.textContent = `${taskScope} · ${modelScope} ${inspectableModelCount === 1 ? "model" : "models"} · ${runScope} ${inspectableRuns.length === 1 ? "run" : "runs"}`;
-  els.heroSubtitle.title = state.leaderboardTab === "table" ? "All runs matching the sidebar filters, including explicit-temperature runs."
+  const counts = [
+    ["tasks", taskCount, state.tasks.length],
+    ["models", modelCount, state.models.length],
+    ["runs", runs.length, state.runs.length],
+  ];
+  counts.forEach(([key, current, total]) => {
+    const value = els.heroSummary.querySelector(`[data-summary-key="${key}"] .comparison-summary-value`);
+    value.querySelector("strong").textContent = formatNum(current, 0);
+    value.querySelector("span").textContent = `/${formatNum(total, 0)}`;
+  });
+  const temperaturePolicy = state.leaderboardTab === "table" ? "All runs matching the sidebar filters, including explicit-temperature runs."
     : hasSelectedTemperatureTag()
     ? "Selected temperature tags include explicit-temperature runs in comparisons."
     : "Explicit-temperature runs are excluded from comparisons unless a temperature tag is selected.";
+  els.heroSummary.title = `Current view / all loaded metrics. ${temperaturePolicy}`;
 }
 
 function createBarRow(
@@ -4953,6 +4954,15 @@ function createLeaderboardTabIcon(tabKey) {
   return svg;
 }
 
+function keepActiveLeaderboardTabVisible() {
+  const active = els.leaderboardTabs.querySelector(".active");
+  if (!active) return;
+  const bounds = els.leaderboardTabs.getBoundingClientRect();
+  const tabBounds = active.getBoundingClientRect();
+  if (tabBounds.right > bounds.right) els.leaderboardTabs.scrollLeft += tabBounds.right - bounds.right;
+  if (tabBounds.left < bounds.left) els.leaderboardTabs.scrollLeft -= bounds.left - tabBounds.left;
+}
+
 function renderLeaderboardTabControls() {
   if (!els.leaderboardTabs) {
     return;
@@ -5011,14 +5021,7 @@ function renderLeaderboardTabControls() {
     button.addEventListener("click", () => setLeaderboardTab(tab.key));
     els.leaderboardTabs.appendChild(button);
   });
-  requestAnimationFrame(() => {
-    const active = els.leaderboardTabs.querySelector(".active");
-    if (!active) return;
-    const bounds = els.leaderboardTabs.getBoundingClientRect();
-    const tabBounds = active.getBoundingClientRect();
-    if (tabBounds.right > bounds.right) els.leaderboardTabs.scrollLeft += tabBounds.right - bounds.right;
-    if (tabBounds.left < bounds.left) els.leaderboardTabs.scrollLeft -= bounds.left - tabBounds.left;
-  });
+  requestAnimationFrame(keepActiveLeaderboardTabVisible);
 }
 
 function appendTaskAdjustedMethodology(container, comparison, metricKey) {
@@ -6014,6 +6017,7 @@ function appendTimeSeriesPointGlyph(parent, options) {
     fillOpacity = 0.78,
     outlineColor,
     strokeWidth = 1.5,
+    strokeDasharray = "",
     innerDotColor = "",
     innerDotRadius = null,
     isSelected = false,
@@ -6047,6 +6051,7 @@ function appendTimeSeriesPointGlyph(parent, options) {
     strokeWidth
   );
   point.setAttribute("fill-opacity", String(fillOpacity));
+  if (strokeDasharray) point.setAttribute("stroke-dasharray", strokeDasharray);
   parent.appendChild(point);
 
   const dotColor = asTrimmedString(innerDotColor);
@@ -6266,7 +6271,8 @@ function createTimeSeriesLegend(title, rows) {
         fillColor: row.fillColor || "var(--paper-strong)",
         fillOpacity: row.fillOpacity != null ? row.fillOpacity : 0.72,
         outlineColor: row.strokeColor || row.color || "var(--ink)",
-        strokeWidth: 1.4,
+        strokeWidth: row.strokeWidth ?? 1.4,
+        strokeDasharray: row.strokeDasharray,
         innerDotColor: row.innerDotColor || "",
         innerDotRadius: 2.2,
       });
@@ -6555,12 +6561,12 @@ function createTimeSeriesToggleControl(label, checked, onToggle) {
   return button;
 }
 
-function appendScatterCiToggleControl(controls, showControl) {
+function appendScatterCiToggleControl(controls, showControl, taskAdjusted = false) {
   if (!controls || !showControl) {
     return;
   }
 
-  controls.appendChild(createTimeSeriesToggleControl("CI", state.scatterShowCi, () => setScatterShowCi(!state.scatterShowCi)));
+  controls.appendChild(createTimeSeriesToggleControl(taskAdjusted ? "Intervals" : "CI", state.scatterShowCi, () => setScatterShowCi(!state.scatterShowCi)));
 }
 
 function appendTimeSeriesLabelsToggleControl(controls) {
@@ -6580,6 +6586,15 @@ function createTimeSeriesResetButton(label, onClick, disabled = false) {
   button.disabled = disabled;
   button.addEventListener("click", onClick);
   return button;
+}
+
+function createTaskAdjustedToggle(title) {
+  const toggle = createTimeSeriesToggleControl("Task-adjusted", state.leaderboardChartTaskAdjusted, () =>
+    setLeaderboardChartTaskAdjusted(!state.leaderboardChartTaskAdjusted)
+  );
+  toggle.classList.add("task-adjusted-toggle");
+  toggle.title = title;
+  return toggle;
 }
 
 function renderChartTabControls(container, open = false) {
@@ -6622,12 +6637,7 @@ function renderChartTabControls(container, open = false) {
   }
 
   if (state.leaderboardChartGroupBy === "model" && !state.leaderboardChartBestByTask && metricsAggregationApi?.buildTaskAdjustedComparison) {
-    const toggle = createTimeSeriesToggleControl("Task-adjusted", state.leaderboardChartTaskAdjusted, () =>
-      setLeaderboardChartTaskAdjusted(!state.leaderboardChartTaskAdjusted)
-    );
-    toggle.classList.add("task-adjusted-toggle");
-    toggle.title = "Order model rows by their task-adjusted scores. Turn off to order by observed task means.";
-    group.appendChild(toggle);
+    group.appendChild(createTaskAdjustedToggle("Order model rows by their task-adjusted scores. Turn off to order by observed task means."));
   }
   const bestByTask = createTimeSeriesToggleControl("Best run per task", state.leaderboardChartBestByTask, () =>
     setLeaderboardChartBestByTask(!state.leaderboardChartBestByTask)
@@ -6637,6 +6647,21 @@ function renderChartTabControls(container, open = false) {
 
   options.append(summary, group);
   container.appendChild(options);
+}
+
+function setupScatterLayout(container, wideLeftMargin) {
+  const compact = container.clientWidth < 540;
+  if (typeof ResizeObserver === "function") {
+    scatterLayoutResizeObserver = new ResizeObserver(() => {
+      if (container.isConnected && (container.clientWidth < 540) !== compact) {
+        renderLeaderboard(state.filtered);
+      }
+    });
+    scatterLayoutResizeObserver.observe(container);
+  }
+  return compact
+    ? { compact, width: 360, height: 340, margin: { top: 18, right: 16, bottom: 56, left: 56 } }
+    : { compact, width: 960, height: 460, margin: { top: 18, right: 26, bottom: 58, left: wideLeftMargin } };
 }
 
 function renderLeaderboardTimeSeries(container, runs, options = {}) {
@@ -6669,11 +6694,6 @@ function renderLeaderboardTimeSeries(container, runs, options = {}) {
       return compareMetricNumbers(a.metricValue, b.metricValue, metricKey);
     });
 
-  if (!source.length) {
-    container.innerHTML = `<p class="muted">No runs with both timestamp and ${metricLabel.toLowerCase()} in current filter.</p>`;
-    return;
-  }
-
   const tasks = [...new Set(source.map((entry) => asTrimmedString(entry.run.task)).filter(Boolean))].sort((a, b) =>
     a.localeCompare(b)
   );
@@ -6701,7 +6721,8 @@ function renderLeaderboardTimeSeries(container, runs, options = {}) {
   secondaryControls.appendChild(
     createTimeSeriesResetButton(
       state.timeSeriesViewport ? "Reset Zoom" : "Auto Zoom",
-      () => state.timeSeriesViewport ? resetTimeSeriesZoom() : setTimeSeriesViewport({ ...autoViewport, auto: true })
+      () => state.timeSeriesViewport ? resetTimeSeriesZoom() : setTimeSeriesViewport({ ...autoViewport, auto: true }),
+      !state.timeSeriesViewport && !source.length
     )
   );
 
@@ -6710,6 +6731,14 @@ function renderLeaderboardTimeSeries(container, runs, options = {}) {
   }
   header.appendChild(secondaryControls);
   container.appendChild(header);
+
+  if (!source.length) {
+    const empty = document.createElement("p");
+    empty.className = "muted";
+    empty.textContent = `No runs with both timestamp and ${metricLabel.toLowerCase()} in current filter.`;
+    container.appendChild(empty);
+    return;
+  }
 
   const noteWrap = document.createElement("div");
   noteWrap.className = "time-series-notes";
@@ -6739,9 +6768,7 @@ function renderLeaderboardTimeSeries(container, runs, options = {}) {
   chartWrap.className = "time-series-wrap";
   container.appendChild(chartWrap);
 
-  const width = 960;
-  const height = 460;
-  const margin = { top: 18, right: 26, bottom: 58, left: 68 };
+  const { compact, width, height, margin } = setupScatterLayout(container, 68);
   const innerWidth = width - margin.left - margin.right;
   const innerHeight = height - margin.top - margin.bottom;
   const svg = createSvgNode("svg", {
@@ -6782,7 +6809,7 @@ function renderLeaderboardTimeSeries(container, runs, options = {}) {
   const pxToX = (px) => xMin + ((px - margin.left) / innerWidth) * xSpan;
   const pxToY = (px) => yMin + ((margin.top + innerHeight - px) / innerHeight) * ySpan;
   const yTicks = isPercentMetric(metricKey) && !clampedViewport ? [0, 25, 50, 75, 100] : buildNumericTicks(yMin, yMax, 5);
-  const xTicks = buildNumericTicks(xMin, xMax, Math.min(6, Math.max(2, source.length)));
+  const xTicks = buildNumericTicks(xMin, xMax, Math.min(compact ? 3 : 6, Math.max(2, source.length)));
 
   yTicks.forEach((tickValue) => {
     const y = yToPx(tickValue);
@@ -6834,9 +6861,9 @@ function renderLeaderboardTimeSeries(container, runs, options = {}) {
   svg.appendChild(xAxisLabel);
 
   const yAxisLabel = createSvgNode("text", {
-    x: 18,
+    x: compact ? 11 : 18,
     y: margin.top + innerHeight / 2,
-    transform: `rotate(-90 18 ${margin.top + innerHeight / 2})`,
+    transform: `rotate(-90 ${compact ? 11 : 18} ${margin.top + innerHeight / 2})`,
     "text-anchor": "middle",
     class: "time-series-axis-label",
   });
@@ -6929,7 +6956,7 @@ function renderLeaderboardTimeSeries(container, runs, options = {}) {
         y: pointY - 8,
         class: "time-series-point-label",
       });
-      label.textContent = truncateTimeSeriesLabel(visibleLabelText, 26);
+      label.textContent = truncateTimeSeriesLabel(visibleLabelText, compact ? 18 : 26);
       svg.appendChild(label);
     }
 
@@ -7104,7 +7131,7 @@ function expandNumericDomain(minValue, maxValue, options = {}) {
 }
 
 function getScatterMetricDomains(source, metricKey) {
-  // Entries only contain CIs when displayed. Fit both endpoints before padding.
+  // Entries only contain intervals when displayed. Fit both endpoints before padding.
   const values = source.flatMap((entry) => [entry.metricValue, entry.ci?.low, entry.ci?.high])
     .filter(Number.isFinite);
   const auto = expandNumericDomain(Math.min(...values), Math.max(...values), {
@@ -7171,47 +7198,156 @@ function getPriceScatterValueForRun(run, mode = state.priceScatterCostMode) {
   return predictions > 0 ? estimatedCostUsd / predictions : null;
 }
 
-function renderLeaderboardPriceScatter(container, runs, options = {}) {
-  const { includeScatterAxisSwitch = false, averageSpeed = false } = options;
-  const scatterViewport = averageSpeed ? state.speedScatterViewport : state.priceScatterViewport;
+function getRankedScatterInterval(row, metricKey) {
+  return row.adjustment.predictionRange || combineApproximateConfidenceRows(
+    row.adjustment.breakdown.map((unit) => getMeanMetricConfidence(unit.items, metricKey, unit.score)),
+    row.adjustment.score
+  );
+}
+
+function getScatterModelScoreText(entry, comparison, metricKey) {
+  const row = entry.modelResult;
+  const ranked = row.rank !== null;
+  const score = formatMetric(metricKey, entry.metricValue);
+  const details = ranked
+    ? [`#${row.rank} ranked`, `Adjusted ${score}`, `Observed ${formatMetric(metricKey, row.observed)}`]
+    : ["Unranked", `Observed ${score}`];
+  details.push(comparison.tasks.length ? `${row.coverage}/${comparison.tasks.length} eligible tasks` : "No eligible tasks");
+  if (entry.ci) {
+    const intervalType = ranked && row.adjustment.predictionRange ? "prediction range" : "confidence interval";
+    details.push(`95% ${intervalType} ${formatMetric(metricKey, entry.ci.low)}–${formatMetric(metricKey, entry.ci.high)}`);
+  }
+  if (!ranked) details.push(row.adjustment?.reason || "No eligible completed scores for the regression");
+  return details.join(" · ");
+}
+
+function getScatterRankGlyphStyle(row, color) {
+  return row.rank !== null
+    ? { fillColor: color, fillOpacity: 0.94, strokeWidth: 1.8 }
+    : { fillColor: "var(--paper-strong)", fillOpacity: 1, strokeWidth: 1.6, strokeDasharray: "2.5 1.5" };
+}
+
+function getRankedScatterParetoFrontier(entries, metricKey) {
+  const ranked = entries.filter((entry) =>
+    entry.modelResult?.rank != null && Number.isFinite(entry.xValue) && Number.isFinite(entry.metricValue)
+  ).sort((a, b) => a.xValue - b.xValue || compareMetricNumbers(a.metricValue, b.metricValue, metricKey));
+
+  const frontier = [];
+  for (const entry of ranked) {
+    const best = frontier[frontier.length - 1];
+    // At increasing x values, only a better score can extend the frontier.
+    // Models at identical nondominated coordinates are all Pareto-optimal.
+    if (!best || compareMetricNumbers(entry.metricValue, best.metricValue, metricKey) < 0 ||
+        (entry.xValue === best.xValue && entry.metricValue === best.metricValue)) {
+      frontier.push(entry);
+    }
+  }
+  return frontier;
+}
+
+function appendScatterParetoFrontier(svg, frontier, xToPx, yToPx, plotBounds) {
+  if (!frontier.length) return;
+
+  const clip = createSvgNode("clipPath", { id: "leaderboard-pareto-clip" });
+  clip.appendChild(createSvgNode("rect", plotBounds));
+  const defs = createSvgNode("defs");
+  defs.appendChild(clip);
+  svg.appendChild(defs);
+
+  const layer = createSvgNode("g", {
+    class: "scatter-pareto-frontier",
+    "clip-path": "url(#leaderboard-pareto-clip)",
+    "aria-hidden": "true",
+  });
+  const vertices = frontier.map((entry) => ({ x: xToPx(entry.xValue), y: yToPx(entry.metricValue) }));
+  if (vertices.length > 1) {
+    layer.appendChild(createSvgNode("polyline", {
+      class: "scatter-pareto-line",
+      points: vertices.map(({ x, y }) => `${x},${y}`).join(" "),
+    }));
+  }
+  vertices.forEach(({ x, y }) => {
+    layer.appendChild(createSvgNode("circle", { cx: x, cy: y, r: 8.5, class: "scatter-pareto-marker" }));
+  });
+  svg.appendChild(layer);
+}
+
+function appendScatterRankingNotes(container, comparison, source, paretoCount, paretoTitle) {
+  const rankedCount = source.filter((entry) => entry.modelResult?.rank != null).length;
+  const key = document.createElement("p");
+  key.className = "scatter-ranking-key";
+  const ranked = document.createElement("span");
+  ranked.className = "scatter-key-ranked";
+  ranked.textContent = `Ranked (${rankedCount}) · adjusted score`;
+  const unranked = document.createElement("span");
+  unranked.className = "scatter-key-unranked";
+  unranked.textContent = `Unranked (${source.length - rankedCount}) · observed mean`;
+  key.append(ranked, unranked);
+  if (paretoCount) {
+    const pareto = document.createElement("span");
+    pareto.className = "scatter-key-pareto";
+    pareto.textContent = `Pareto frontier (${paretoCount} ranked)`;
+    pareto.title = paretoTitle;
+    key.appendChild(pareto);
+  }
+  container.appendChild(key);
+  const note = document.createElement("p");
+  note.className = "muted";
+  note.textContent = comparison.tasks.length
+    ? `Task-adjusted ranking requires at least ${comparison.minimumObservedTasks}/${comparison.tasks.length} eligible tasks.`
+    : "No eligible completed scores for the regression.";
+  container.appendChild(note);
+}
+
+function renderLeaderboardValueScatter(container, runs, options = {}) {
+  const { includeScatterAxisSwitch = false, averageSpeed = false, groupDates = false } = options;
+  const scatterViewport = groupDates ? state.timeSeriesViewport
+    : averageSpeed ? state.speedScatterViewport : state.priceScatterViewport;
   const setViewport = (viewport) => {
+    if (groupDates) return setTimeSeriesViewport(viewport);
     if (!averageSpeed) return setPriceScatterViewport(viewport);
     state.speedScatterViewport = normalizeTimeSeriesViewport(viewport);
     persistUiState();
     renderLeaderboard(state.filtered);
   };
-  const resetZoom = () => averageSpeed ? setViewport(null) : resetPriceScatterZoom();
-  const valueKind = averageSpeed ? "speed" : "price";
-  const formatValue = averageSpeed ? (value) => `${formatNum(value, 3)} s/request` : formatUsd;
+  const resetZoom = () => {
+    if (groupDates) return resetTimeSeriesZoom();
+    return averageSpeed ? setViewport(null) : resetPriceScatterZoom();
+  };
+  const valueKind = groupDates ? "date" : averageSpeed ? "speed" : "price";
+  const formatValue = groupDates ? (value) => formatTs(new Date(value).toISOString())
+    : averageSpeed ? (value) => `${formatNum(value, 3)} s/request` : formatUsd;
   const metricKey = state.sortBy;
   const metricLabel = METRIC_LABELS[metricKey] || metricKey;
   const supportsCi = supportsApproximateCi(metricKey);
   const showApproximateCi = supportsCi && state.scatterShowCi;
   const priceScatterCostMode = state.priceScatterCostMode;
-  const priceAxisLabel = averageSpeed ? "Mean Successful Request Duration (seconds; lower is faster)" : getPriceScatterCostModeLabel(priceScatterCostMode);
-  const unknownBandLabelText = averageSpeed ? "Unknown Speed" : getPriceScatterUnknownLabel(priceScatterCostMode);
-  const unknownValueText = averageSpeed ? "Unknown speed" : getPriceScatterUnknownValueText(priceScatterCostMode);
-  const averagedCostLabel = averageSpeed ? "speed" : priceScatterCostMode === "per_prompt" ? "avg/prediction cost" : "cost";
+  const xAxisTitle = groupDates ? "Latest scored run date"
+    : averageSpeed ? "Mean Successful Request Duration (seconds; lower is faster)" : getPriceScatterCostModeLabel(priceScatterCostMode);
+  const unknownBandLabelText = groupDates ? "Unknown Date" : averageSpeed ? "Unknown Speed" : getPriceScatterUnknownLabel(priceScatterCostMode);
+  const unknownValueText = groupDates ? "Unknown date" : averageSpeed ? "Unknown speed" : getPriceScatterUnknownValueText(priceScatterCostMode);
+  const averagedValueLabel = averageSpeed ? "speed" : priceScatterCostMode === "per_prompt" ? "avg/prediction cost" : "cost";
+  const groupBy = state.leaderboardScatterGroupBy;
+  const noGrouping = groupBy === "none";
+  const comparison = groupBy === "model" ? getLeaderboardTaskAdjustment(metricKey) : null;
+  const modelResults = new Map(comparison ? buildModelLeaderboardRows(runs, comparison, metricKey).map((row) => [row.model, row]) : []);
   const entriesWithMetric = runs
     .map((run) => {
       const metricValue = getMetricValueForRun(run, metricKey);
       if (typeof metricValue !== "number" || !Number.isFinite(metricValue)) {
         return null;
       }
-      const knownPriceValue = averageSpeed ? getAverageSpeedForRun(run) : getPriceScatterValueForRun(run, priceScatterCostMode);
-      const hasKnownPrice = typeof knownPriceValue === "number" && Number.isFinite(knownPriceValue);
+      const xValue = groupDates ? parseRunTimestampMs(run)
+        : averageSpeed ? getAverageSpeedForRun(run) : getPriceScatterValueForRun(run, priceScatterCostMode);
+      const hasKnownValue = Number.isFinite(xValue);
       return {
         run,
         metricValue,
-        priceValue: hasKnownPrice ? knownPriceValue : null,
-        hasKnownPrice,
+        xValue: hasKnownValue ? xValue : null,
+        hasKnownValue,
       };
     })
     .filter(Boolean);
-  if (!entriesWithMetric.length) {
-    container.innerHTML = `<p class="muted">No runs with ${metricLabel.toLowerCase()} in current filter.</p>`;
-    return;
-  }
 
   const tasks = [...new Set(entriesWithMetric.map((entry) => asTrimmedString(entry.run.task)).filter(Boolean))].sort((a, b) =>
     a.localeCompare(b)
@@ -7230,8 +7366,6 @@ function renderLeaderboardPriceScatter(container, runs, options = {}) {
     }
     modelRunsByName.get(modelName).push(entry.run);
   });
-  const groupBy = state.leaderboardScatterGroupBy;
-  const noGrouping = groupBy === "none";
   const taskColorByName = new Map(tasks.map((task) => [task, getTaskSeriesColor(task)]));
   const modelColorByName = new Map(models.map((model) => [model, getModelSeriesColor(model)]));
   const modelShapeByName = new Map(models.map((model) => [model, getModelSeriesShape(model)]));
@@ -7257,10 +7391,7 @@ function renderLeaderboardPriceScatter(container, runs, options = {}) {
         }
         return parseRunTimestampMs(b.run) - parseRunTimestampMs(a.run);
       })[0];
-      const knownPriceEntries = groupEntries.filter((entry) => entry.hasKnownPrice);
-      const averagePrice = knownPriceEntries.length
-        ? knownPriceEntries.reduce((sum, entry) => sum + entry.priceValue, 0) / knownPriceEntries.length
-        : null;
+      const knownValues = groupEntries.filter((entry) => entry.hasKnownValue).map((entry) => entry.xValue);
       const groupRuns = groupEntries.map((entry) => entry.run);
       const aggregationUnitKey =
         noGrouping
@@ -7274,14 +7405,26 @@ function renderLeaderboardPriceScatter(container, runs, options = {}) {
           : buildBalancedGroupAggregate(groupEntries, {
               getUnitKey: aggregationUnitKey,
               getMetricValue: (entry) => entry.metricValue,
-              getPriceValue: (entry) => entry.priceValue,
+              getPriceValue: (entry) => entry.xValue,
               getConfidenceRows: (unitEntries) =>
                 unitEntries.map((entry) => getRunMetricConfidence(entry.run, metricKey)),
             });
-      const averageMetric = noGrouping
-        ? groupEntries.reduce((sum, entry) => sum + entry.metricValue, 0) / Math.max(groupEntries.length, 1)
+      const modelResult = modelResults.get(groupKey);
+      const ranked = modelResult?.rank != null;
+      const observedMetric = modelResult ? modelResult.observed : noGrouping
+        ? groupEntries.reduce((sum, entry) => sum + entry.metricValue, 0) / groupEntries.length
         : balancedAggregate.metricValue;
-      const groupUnknownPriceCount = groupEntries.filter((entry) => !entry.hasKnownPrice).length;
+      let interval = null;
+      if (state.scatterShowCi && ranked) {
+        interval = getRankedScatterInterval(modelResult, metricKey);
+      } else if (showApproximateCi) {
+        interval = modelResult ? modelResult.ci
+          : groupEntries.length === 1 ? getRunMetricConfidence(representative.run, metricKey)
+          : noGrouping ? getMeanMetricConfidence(groupRuns, metricKey, observedMetric) : balancedAggregate.ci;
+      }
+      const xValue = groupDates
+        ? knownValues.length ? Math.max(...knownValues) : null
+        : noGrouping ? averageFiniteNumbers(knownValues) : balancedAggregate.priceValue;
       const sharedSuffix = groupBy === "model" ? getSharedRunEffortSuffix(groupRuns) : "";
       const label =
         noGrouping
@@ -7293,29 +7436,23 @@ function renderLeaderboardPriceScatter(container, runs, options = {}) {
         groupKey,
         label,
         count: groupEntries.length,
-        priceValue: noGrouping ? averagePrice : balancedAggregate.priceValue,
-        hasKnownPrice: knownPriceEntries.length > 0,
-        metricValue: averageMetric,
-        ci:
-          showApproximateCi && groupEntries.length === 1
-            ? getRunMetricConfidence(representative.run, metricKey)
-            : showApproximateCi
-            ? noGrouping
-              ? getMeanMetricConfidence(groupRuns, metricKey, averageMetric)
-              : balancedAggregate.ci
-            : null,
-        unknownPriceCount: groupUnknownPriceCount,
+        xValue,
+        hasKnownValue: knownValues.length > 0,
+        modelResult,
+        metricValue: ranked ? modelResult.adjustment.score : observedMetric,
+        ci: interval,
+        unknownValueCount: groupEntries.length - knownValues.length,
         representativeRun: representative.run,
         unitCount: noGrouping ? groupEntries.length : balancedAggregate.unitCount,
         runs: groupRuns,
       };
     })
     .sort((a, b) => {
-      if (a.hasKnownPrice !== b.hasKnownPrice) {
-        return a.hasKnownPrice ? 1 : -1;
+      if (a.hasKnownValue !== b.hasKnownValue) {
+        return a.hasKnownValue ? 1 : -1;
       }
-      if (a.priceValue !== b.priceValue) {
-        return a.priceValue - b.priceValue;
+      if (a.xValue !== b.xValue) {
+        return a.xValue - b.xValue;
       }
       const diff = compareMetricNumbers(a.metricValue, b.metricValue, metricKey);
       if (diff !== 0) {
@@ -7323,8 +7460,13 @@ function renderLeaderboardPriceScatter(container, runs, options = {}) {
       }
       return a.label.localeCompare(b.label);
     });
-  const numericSource = source.filter((entry) => entry.hasKnownPrice);
-  const unknownBandSource = source.filter((entry) => !entry.hasKnownPrice);
+  const numericSource = source.filter((entry) => entry.hasKnownValue);
+  const unknownBandSource = source.filter((entry) => !entry.hasKnownValue);
+  const paretoFrontier = getRankedScatterParetoFrontier(numericSource, metricKey);
+  const paretoEntries = new Set(paretoFrontier);
+  const paretoXObjective = groupDates ? "earlier scored run dates" : averageSpeed ? "shorter request duration" : "lower price";
+  const paretoYObjective = `${isLowerBetterMetric(metricKey) ? "lower" : "higher"} ${metricLabel}`;
+  const paretoTitle = `Nondominated ranked models by ${paretoXObjective} and ${paretoYObjective}.`;
 
   const header = document.createElement("div");
   header.className = "time-series-head";
@@ -7335,7 +7477,7 @@ function renderLeaderboardPriceScatter(container, runs, options = {}) {
   if (includeScatterAxisSwitch) {
     appendLeaderboardScatterAxisControls(primaryControls);
   }
-  if (averageSpeed) {
+  if (averageSpeed || groupDates) {
     appendTimeScatterModeControls(primaryControls);
   } else {
     primaryControls.appendChild(
@@ -7353,7 +7495,11 @@ function renderLeaderboardPriceScatter(container, runs, options = {}) {
       ])
     );
   }
-  appendScatterCiToggleControl(secondaryControls, supportsCi);
+  if (groupBy === "model" && metricsAggregationApi?.buildTaskAdjustedComparison) {
+    primaryControls.appendChild(createTaskAdjustedToggle("Use task-adjusted scores for ranked models and observed means for unranked models."));
+  }
+  const hasPredictionRanges = source.some((entry) => entry.modelResult?.rank != null && entry.modelResult.adjustment.predictionRange);
+  appendScatterCiToggleControl(secondaryControls, supportsCi || hasPredictionRanges, Boolean(comparison));
   appendTimeSeriesLabelsToggleControl(secondaryControls);
   secondaryControls.appendChild(
     createTimeSeriesResetButton(
@@ -7368,12 +7514,37 @@ function renderLeaderboardPriceScatter(container, runs, options = {}) {
   header.appendChild(secondaryControls);
   container.appendChild(header);
 
+  if (!source.length) {
+    const empty = document.createElement("p");
+    empty.className = "muted";
+    empty.textContent = `No runs with ${metricLabel.toLowerCase()} in current filter.`;
+    container.appendChild(empty);
+    return;
+  }
+
   const noteWrap = document.createElement("div");
   noteWrap.className = "time-series-notes";
-  if (supportsCi && showApproximateCi) {
+  if (comparison) appendScatterRankingNotes(noteWrap, comparison, source, paretoFrontier.length, paretoTitle);
+  if (isLowerBetterMetric(metricKey)) {
+    const note = document.createElement("p");
+    note.className = "muted";
+    note.textContent = `${metricLabel} is lower-is-better.`;
+    noteWrap.appendChild(note);
+  }
+  if (groupDates || comparison) {
+    const xNote = document.createElement("p");
+    xNote.className = "muted";
+    xNote.textContent = groupDates ? "Dates show the latest scored run in each group."
+      : `${averageSpeed ? "Speed" : "Price"} averages use the tasks with recorded values.`;
+    noteWrap.appendChild(xNote);
+  }
+  if (state.scatterShowCi && (showApproximateCi || hasPredictionRanges)) {
     const ciNote = document.createElement("p");
     ciNote.className = "muted";
-    ciNote.textContent = "95% CI is approximated from each run's evaluated examples.";
+    const intervals = [];
+    if (showApproximateCi) intervals.push("95% confidence intervals from evaluated example counts");
+    if (hasPredictionRanges) intervals.push("95% prediction ranges for estimated scores");
+    ciNote.textContent = `${intervals.join(" · ")}.`;
     noteWrap.appendChild(ciNote);
   }
   if (averageSpeed) {
@@ -7388,8 +7559,8 @@ function renderLeaderboardPriceScatter(container, runs, options = {}) {
   zoomNote.className = "muted";
   zoomNote.textContent = numericSource.length
     ? scatterViewport
-      ? `Drag within the numeric ${valueKind} area to zoom again. Double-click to reset zoom.`
-      : `Drag within the numeric ${valueKind} area to zoom into a selected region. Double-click to reset zoom.`
+      ? "Drag to zoom again. Double-click to reset."
+      : `Drag in the numeric ${valueKind} area to zoom. Double-click to reset.`
     : `Zoom is unavailable because none of the visible points have a known numeric ${valueKind}.`;
   noteWrap.appendChild(zoomNote);
   if (noteWrap.childElementCount) {
@@ -7400,37 +7571,43 @@ function renderLeaderboardPriceScatter(container, runs, options = {}) {
   chartWrap.className = "time-series-wrap";
   container.appendChild(chartWrap);
 
-  const width = 960;
-  const height = 460;
-  const margin = { top: 18, right: 26, bottom: 58, left: 78 };
+  const { compact, width, height, margin } = setupScatterLayout(container, 78);
   const innerWidth = width - margin.left - margin.right;
   const innerHeight = height - margin.top - margin.bottom;
   const svg = createSvgNode("svg", {
     viewBox: `0 0 ${width} ${height}`,
     class: "time-series-svg",
-    "aria-label": `${priceAxisLabel} versus ${metricLabel} scatterplot`,
+    "aria-label": `${xAxisTitle} versus ${metricLabel} scatterplot`,
   });
   chartWrap.appendChild(svg);
 
   const hasNumericAxis = numericSource.length > 0;
-  const unknownBandWidth = unknownBandSource.length ? 88 : 0;
-  const unknownBandGap = unknownBandSource.length && hasNumericAxis ? 14 : 0;
+  const unknownBandWidth = unknownBandSource.length ? compact ? 60 : 88 : 0;
+  const unknownBandGap = unknownBandSource.length && hasNumericAxis ? compact ? 8 : 14 : 0;
   const plotLeft = margin.left + unknownBandWidth + unknownBandGap;
   const numericInnerWidth = width - margin.right - plotLeft;
-  const priceValues = numericSource.map((entry) => entry.priceValue);
-  const autoXDomain = hasNumericAxis
-    ? expandNumericDomain(Math.min(...priceValues), Math.max(...priceValues), {
+  const xValues = numericSource.map((entry) => entry.xValue);
+  let autoXDomain = { min: 0, max: 1 };
+  if (hasNumericAxis && groupDates) {
+    const min = Math.min(...xValues);
+    const max = Math.max(...xValues);
+    const pad = min === max ? 30 * 60 * 1000 : 0;
+    autoXDomain = { min: min - pad, max: max + pad };
+  } else if (hasNumericAxis) {
+    autoXDomain = expandNumericDomain(Math.min(...xValues), Math.max(...xValues), {
         clampMin: 0,
         fallbackPad: 0.01,
-      })
-    : { min: 0, max: 1 };
-  const fullXDomain = { min: 0, max: autoXDomain.max };
+    });
+  }
+  const fullXDomain = groupDates ? autoXDomain : { min: 0, max: autoXDomain.max };
   const { full: fullYDomain, auto: autoYDomain } = getScatterMetricDomains(source, metricKey);
   const autoViewport = {
     xMin: autoXDomain.min, xMax: autoXDomain.max,
     yMin: autoYDomain.min, yMax: autoYDomain.max,
   };
-  const symlogConstant = hasNumericAxis ? computeSymlogConstant(priceValues) : 1;
+  const symlogConstant = hasNumericAxis && !groupDates ? computeSymlogConstant(xValues) : 1;
+  const projectX = (value) => groupDates ? value : symlogTransform(value, symlogConstant);
+  const unprojectX = (value) => groupDates ? value : symlogInverse(value, symlogConstant);
   const clampedViewport = hasNumericAxis
     ? clampTimeSeriesViewport(
         scatterViewport?.auto ? autoViewport : scatterViewport,
@@ -7441,7 +7618,7 @@ function renderLeaderboardPriceScatter(container, runs, options = {}) {
           yMax: fullYDomain.max,
         },
         {
-          x: 1e-9,
+          x: groupDates ? 1 : 1e-9,
           y: 1e-9,
         }
       )
@@ -7452,20 +7629,22 @@ function renderLeaderboardPriceScatter(container, runs, options = {}) {
   const yDomain = clampedViewport
     ? { min: clampedViewport.yMin, max: clampedViewport.yMax }
     : fullYDomain;
-  const xDomainProjectedMin = symlogTransform(xDomain.min, symlogConstant);
-  const xDomainProjectedMax = symlogTransform(xDomain.max, symlogConstant);
+  const xDomainProjectedMin = projectX(xDomain.min);
+  const xDomainProjectedMax = projectX(xDomain.max);
   const xProjectedSpan = Math.max(xDomainProjectedMax - xDomainProjectedMin, 1e-9);
   const xToPx = (value) =>
-    plotLeft + ((symlogTransform(value, symlogConstant) - xDomainProjectedMin) / xProjectedSpan) * numericInnerWidth;
+    plotLeft + ((projectX(value) - xDomainProjectedMin) / xProjectedSpan) * numericInnerWidth;
   const yToPx = (value) => margin.top + innerHeight - ((value - yDomain.min) / (yDomain.max - yDomain.min)) * innerHeight;
   const pxToX = (px) =>
-    symlogInverse(xDomainProjectedMin + ((px - plotLeft) / Math.max(numericInnerWidth, 1)) * xProjectedSpan, symlogConstant);
+    unprojectX(xDomainProjectedMin + ((px - plotLeft) / Math.max(numericInnerWidth, 1)) * xProjectedSpan);
   const pxToY = (px) => yDomain.min + ((margin.top + innerHeight - px) / innerHeight) * (yDomain.max - yDomain.min);
   const unknownBandCenterX = margin.left + unknownBandWidth / 2;
   const unknownBandJitter = Math.min(unknownBandWidth * 0.23, 18);
 
   const yTicks = buildNumericTicks(yDomain.min, yDomain.max, 5);
-  const xTicks = hasNumericAxis ? buildSymlogPriceTicks(xDomain.min, xDomain.max, symlogConstant, 6) : [];
+  const xTicks = !hasNumericAxis ? [] : groupDates
+    ? buildNumericTicks(xDomain.min, xDomain.max, Math.min(compact ? 3 : 6, Math.max(2, numericSource.length)))
+    : buildSymlogPriceTicks(xDomain.min, xDomain.max, symlogConstant, compact ? 4 : 6);
 
   yTicks.forEach((tickValue) => {
     const y = yToPx(tickValue);
@@ -7491,7 +7670,7 @@ function renderLeaderboardPriceScatter(container, runs, options = {}) {
       "text-anchor": "middle",
       class: "time-series-unknown-band-label",
     });
-    unknownBandLabel.textContent = unknownBandLabelText;
+    unknownBandLabel.textContent = compact ? "Unknown" : unknownBandLabelText;
     svg.appendChild(unknownBandLabel);
     const unknownBandTick = createSvgNode("text", {
       x: unknownBandCenterX,
@@ -7512,7 +7691,8 @@ function renderLeaderboardPriceScatter(container, runs, options = {}) {
       "text-anchor": "middle",
       class: "time-series-tick",
     });
-    label.textContent = averageSpeed ? formatNum(tickValue, 3) : formatUsdAxisTick(tickValue);
+    label.textContent = groupDates ? formatTimeSeriesTick(tickValue, xDomain.max - xDomain.min)
+      : averageSpeed ? formatNum(tickValue, 3) : formatUsdAxisTick(tickValue);
     svg.appendChild(label);
   });
 
@@ -7543,27 +7723,29 @@ function renderLeaderboardPriceScatter(container, runs, options = {}) {
     "text-anchor": "middle",
     class: "time-series-axis-label",
   });
-  xAxisLabel.textContent = priceAxisLabel;
+  xAxisLabel.textContent = compact && averageSpeed ? "Mean request duration (s)" : xAxisTitle;
   svg.appendChild(xAxisLabel);
-  const xAxisSubLabel = createSvgNode("text", {
-    x: hasNumericAxis
-      ? plotLeft + numericInnerWidth / 2
-      : margin.left + (unknownBandWidth ? unknownBandWidth / 2 : innerWidth / 2),
-    y: height - 4,
-    "text-anchor": "middle",
-    class: "time-series-tick",
-  });
-  xAxisSubLabel.textContent = "(compressed symlog scale)";
-  svg.appendChild(xAxisSubLabel);
+  if (!groupDates) {
+    const xAxisSubLabel = createSvgNode("text", {
+      x: hasNumericAxis
+        ? plotLeft + numericInnerWidth / 2
+        : margin.left + (unknownBandWidth ? unknownBandWidth / 2 : innerWidth / 2),
+      y: height - 4,
+      "text-anchor": "middle",
+      class: "time-series-tick",
+    });
+    xAxisSubLabel.textContent = "(compressed symlog scale)";
+    svg.appendChild(xAxisSubLabel);
+  }
 
   const yAxisLabel = createSvgNode("text", {
-    x: 18,
+    x: compact ? 11 : 18,
     y: margin.top + innerHeight / 2,
-    transform: `rotate(-90 18 ${margin.top + innerHeight / 2})`,
+    transform: `rotate(-90 ${compact ? 11 : 18} ${margin.top + innerHeight / 2})`,
     "text-anchor": "middle",
     class: "time-series-axis-label",
   });
-  yAxisLabel.textContent = metricLabel;
+  yAxisLabel.textContent = comparison ? `${metricLabel} (adjusted / observed)` : metricLabel;
   svg.appendChild(yAxisLabel);
 
   const selectionOverlay = createSvgNode("rect", {
@@ -7575,6 +7757,13 @@ function renderLeaderboardPriceScatter(container, runs, options = {}) {
   });
   svg.appendChild(selectionOverlay);
 
+  appendScatterParetoFrontier(svg, paretoFrontier, xToPx, yToPx, {
+    x: plotLeft,
+    y: margin.top,
+    width: numericInnerWidth,
+    height: innerHeight,
+  });
+
   const getUnknownBandX = (entry) => {
     const jitterSeed = hashOrdinalKey(`${entry.groupKey}|${entry.label}|${entry.count}`);
     const jitterRatio = (jitterSeed % 1000) / 999;
@@ -7583,37 +7772,48 @@ function renderLeaderboardPriceScatter(container, runs, options = {}) {
 
   source.forEach((entry) => {
     const isSelected = entry.runs.some((run) => run.filePath === state.selectedRunPath);
-    const priceLabelText = entry.hasKnownPrice ? formatValue(entry.priceValue) : unknownValueText;
-    const priceDetailText = [
+    const ranked = entry.modelResult?.rank != null;
+    const isPareto = paretoEntries.has(entry);
+    const valueLabelText = entry.hasKnownValue ? formatValue(entry.xValue) : unknownValueText;
+    const valueDetailText = [
       averageSpeed ? getRequestDurationSourceNote(entry.runs) : "",
-      entry.hasKnownPrice
-        ? entry.unknownPriceCount
-          ? `${formatNum(entry.unknownPriceCount, 0)} run(s) omitted from average ${averagedCostLabel}`
+      entry.hasKnownValue
+        ? entry.unknownValueCount
+          ? groupDates ? `${formatNum(entry.unknownValueCount, 0)} run(s) without a date`
+            : `${formatNum(entry.unknownValueCount, 0)} run(s) omitted from average ${averagedValueLabel}`
           : ""
         : `Shown in ${unknownBandLabelText} band`,
     ].filter(Boolean).join("; ");
+    const metricText = entry.modelResult ? getScatterModelScoreText(entry, comparison, metricKey)
+      : `${entry.count > 1 ? "avg " : ""}${formatMetric(metricKey, entry.metricValue)}${formatCiRange(entry.ci)}`;
+    const pointDetails = [
+      entry.label,
+      entry.count > 1 && entry.hasKnownValue ? `${groupDates ? "latest" : "avg"} ${valueLabelText}` : valueLabelText,
+      metricText,
+      isPareto ? "Pareto frontier" : "",
+      noGrouping
+        ? `${formatNum(entry.count, 0)} run(s)`
+        : formatGroupedAggregateCount(
+            entry.count,
+            entry.unitCount,
+            groupBy === "task" ? "model" : "task",
+            groupBy === "task" ? "models" : "tasks"
+          ),
+      valueDetailText,
+    ].filter(Boolean);
     const pointGroup = createSvgNode("g", {
       class: `time-series-point${isSelected ? " is-selected" : ""}`,
       tabindex: "0",
       role: "button",
-      "aria-label": [
-        entry.label,
-        priceLabelText,
-        `${formatMetric(metricKey, entry.metricValue)}${formatCiRange(entry.ci)}`,
-        noGrouping
-          ? `${formatNum(entry.count, 0)} run(s)`
-          : formatGroupedAggregateCount(
-              entry.count,
-              entry.unitCount,
-              groupBy === "task" ? "model" : "task",
-              groupBy === "task" ? "models" : "tasks"
-            ),
-        priceDetailText,
-      ]
-        .filter(Boolean)
-        .join(", "),
+      "aria-label": pointDetails.join(", "),
     });
-    const pointX = entry.hasKnownPrice ? xToPx(entry.priceValue) : getUnknownBandX(entry);
+    if (groupBy === "model") pointGroup.dataset.model = entry.groupKey;
+    if (entry.modelResult) {
+      pointGroup.dataset.category = ranked ? "ranked" : "other";
+      if (ranked) pointGroup.dataset.rank = String(entry.modelResult.rank);
+    }
+    if (isPareto) pointGroup.dataset.pareto = "true";
+    const pointX = entry.hasKnownValue ? xToPx(entry.xValue) : getUnknownBandX(entry);
     const pointY = yToPx(entry.metricValue);
     if (entry.ci && typeof entry.ci.low === "number" && typeof entry.ci.high === "number") {
       const lowY = yToPx(entry.ci.low);
@@ -7668,7 +7868,7 @@ function renderLeaderboardPriceScatter(container, runs, options = {}) {
       shape,
       cx: pointX,
       cy: pointY,
-      size: entry.count > 1 ? 10.5 : 8.6,
+      size: entry.modelResult ? ranked ? 12 : 9.5 : entry.count > 1 ? 10.5 : 8.6,
       fillColor,
       fillOpacity: groupBy === "task" ? 0.88 : 0.74,
       outlineColor,
@@ -7679,26 +7879,10 @@ function renderLeaderboardPriceScatter(container, runs, options = {}) {
           : "",
       innerDotRadius: noGrouping ? 2.2 : null,
       isSelected,
+      ...(entry.modelResult ? getScatterRankGlyphStyle(entry.modelResult, outlineColor) : {}),
     });
     const title = createSvgNode("title");
-    title.textContent = [
-      entry.label,
-      entry.count > 1 ? `avg ${priceLabelText}` : priceLabelText,
-      entry.count > 1
-        ? `avg ${formatMetric(metricKey, entry.metricValue)}${formatCiRange(entry.ci)}`
-        : `${formatMetric(metricKey, entry.metricValue)}${formatCiRange(entry.ci)}`,
-      noGrouping
-        ? `${entry.count} run(s)`
-        : formatGroupedAggregateCount(
-            entry.count,
-            entry.unitCount,
-            groupBy === "task" ? "model" : "task",
-            groupBy === "task" ? "models" : "tasks"
-          ),
-      priceDetailText,
-    ]
-      .filter(Boolean)
-      .join(" | ");
+    title.textContent = pointDetails.join(" | ");
     pointGroup.appendChild(title);
     pointGroup.addEventListener("click", () => openRunModal(entry.representativeRun));
     pointGroup.addEventListener("keydown", (event) => {
@@ -7710,13 +7894,13 @@ function renderLeaderboardPriceScatter(container, runs, options = {}) {
     svg.appendChild(pointGroup);
 
     if (state.timeSeriesShowLabels) {
-      const visibleLabelText = buildPriceScatterPointLabelText(entry, groupBy, priceLabelText);
+      const visibleLabelText = buildGroupedScatterPointLabelText(entry, groupBy, valueLabelText);
       const label = createSvgNode("text", {
         x: pointX + 7,
         y: pointY - 8,
         class: "time-series-point-label",
       });
-      label.textContent = truncateTimeSeriesLabel(visibleLabelText, 30);
+      label.textContent = truncateTimeSeriesLabel(ranked ? `#${entry.modelResult.rank} ${visibleLabelText}` : visibleLabelText, compact ? 20 : 30);
       svg.appendChild(label);
     }
   });
@@ -7866,6 +8050,29 @@ function renderLeaderboardPriceScatter(container, runs, options = {}) {
         }))
       )
     );
+  } else if (comparison) {
+    const ranked = source.filter((entry) => entry.modelResult?.rank != null)
+      .sort((a, b) => a.modelResult.rank - b.modelResult.rank || a.label.localeCompare(b.label));
+    const unranked = source.filter((entry) => entry.modelResult?.rank == null)
+      .sort((a, b) => compareMetricNumbers(a.metricValue, b.metricValue, metricKey) || a.label.localeCompare(b.label));
+    const legendRow = (entry) => {
+      const model = entry.groupKey;
+      const color = modelColorByName.get(model);
+      return {
+        type: "model",
+        shape: modelShapeByName.get(model),
+        strokeColor: color,
+        ...(entry.modelResult ? getScatterRankGlyphStyle(entry.modelResult, color) : {}),
+        label: entry.modelResult?.rank != null ? `#${entry.modelResult.rank} ${entry.label}` : entry.label,
+        tooltip: [
+          entry.modelResult ? getScatterModelScoreText(entry, comparison, metricKey) : "",
+          paretoEntries.has(entry) ? "Pareto frontier" : "",
+          buildModelLegendPricingTooltip(model, entry.runs),
+        ].filter(Boolean).join("\n"),
+      };
+    };
+    if (ranked.length) legends.appendChild(createTimeSeriesLegend("Ranked models · adjusted score", ranked.map(legendRow)));
+    if (unranked.length) legends.appendChild(createTimeSeriesLegend("Unranked models · observed mean", unranked.map(legendRow)));
   } else {
     legends.appendChild(
       createTimeSeriesLegend(
@@ -8061,18 +8268,22 @@ function renderLeaderboardMetricsTable(container, runs) {
 function renderLeaderboardScatter(container, runs) {
   if (state.leaderboardScatterXAxis === "time") {
     if (state.timeScatterMode === "per_prediction") {
-      renderLeaderboardPriceScatter(container, runs, { includeScatterAxisSwitch: true, averageSpeed: true });
+      renderLeaderboardValueScatter(container, runs, { includeScatterAxisSwitch: true, averageSpeed: true });
+    } else if (state.leaderboardScatterGroupBy !== "none") {
+      renderLeaderboardValueScatter(container, runs, { includeScatterAxisSwitch: true, groupDates: true });
     } else {
       renderLeaderboardTimeSeries(container, runs, { includeScatterAxisSwitch: true });
     }
     return;
   }
-  renderLeaderboardPriceScatter(container, runs, { includeScatterAxisSwitch: true });
+  renderLeaderboardValueScatter(container, runs, { includeScatterAxisSwitch: true });
 }
 
 function renderLeaderboard(runs) {
   modelLeaderboardResizeObserver?.disconnect();
   modelLeaderboardResizeObserver = null;
+  scatterLayoutResizeObserver?.disconnect();
+  scatterLayoutResizeObserver = null;
   customChartResizeObserver?.disconnect();
   customChartResizeObserver = null;
   cleanupLeaderboardMetricsScrollAffordance();
@@ -10381,13 +10592,13 @@ function render() {
 }
 
 function renderError(message, preserveExisting = false) {
-  const warning = document.createElement("span");
-  warning.className = "warn";
-  warning.textContent = message;
-  els.heroSubtitle.replaceChildren(warning);
+  els.sourceMessage.textContent = message;
+  els.sourceMessage.hidden = false;
   if (!preserveExisting) {
     modelLeaderboardResizeObserver?.disconnect();
     modelLeaderboardResizeObserver = null;
+    scatterLayoutResizeObserver?.disconnect();
+    scatterLayoutResizeObserver = null;
     customChartResizeObserver?.disconnect();
     customChartResizeObserver = null;
     els.leaderboardChart.innerHTML = "";
@@ -10545,7 +10756,8 @@ async function init() {
     setLoadingState(false);
     renderLeaderboard(state.filtered);
     updateSourceStatus();
-    els.heroSubtitle.textContent = "Choose a local data source from Data to load metrics.";
+    els.sourceMessage.textContent = "Choose a local data source from Data to load metrics.";
+    els.sourceMessage.hidden = false;
     return;
   }
 

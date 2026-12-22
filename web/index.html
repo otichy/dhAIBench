@@ -7,261 +7,267 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="./styles.css?v=20261221-metrics-catalogue">
+  <link rel="stylesheet" href="./styles.css?v=20261222-pareto-muted">
 </head>
 <body>
   <div class="app-shell">
-    <aside id="dashboardSidebar" class="sidebar" aria-label="Dashboard filters">
-      <div id="sidebarScrollUpOverlay" class="sidebar-scroll-overlay sidebar-scroll-overlay-top" hidden>
-        <button
-          id="sidebarScrollUpBtn"
-          class="btn icon-btn sidebar-scroll-btn"
-          type="button"
-          aria-label="Scroll filters up"
-          title="Scroll filters up"
-        >
-          <svg viewBox="0 0 24 24" aria-hidden="true">
-            <path d="M18 15l-6-6-6 6"></path>
-          </svg>
-        </button>
-      </div>
-      <div id="sidebarScrollDownOverlay" class="sidebar-scroll-overlay sidebar-scroll-overlay-bottom" hidden>
-        <button
-          id="sidebarScrollDownBtn"
-          class="btn icon-btn sidebar-scroll-btn"
-          type="button"
-          aria-label="Scroll filters down"
-          title="Scroll filters down"
-        >
-          <svg viewBox="0 0 24 24" aria-hidden="true">
-            <path d="M6 9l6 6 6-6"></path>
-          </svg>
-        </button>
-      </div>
-
-      <div id="dashboardSidebarScroll" class="sidebar-scroll">
-        <div class="brand">
-          <div class="brand-lockup">
-            <div class="brand-mark">DH-AI</div>
-            <div>
-              <h1>Benchmarking</h1>
-              <p>Metrics from <a href="https://github.com/otichy/dhAIBench"><code>DHAIBench</code></a></p>
-            </div>
-          </div>
-          <div class="brand-actions">
-            <button id="sidebarCollapseBtn" class="btn icon-btn sidebar-collapse-btn" type="button" aria-label="Collapse filters" aria-expanded="true">
-              <svg viewBox="0 0 24 24" aria-hidden="true">
-                <path d="M15 6l-6 6 6 6"></path>
-              </svg>
-            </button>
-            <label class="theme-icon-toggle" title="Toggle theme" aria-label="Toggle theme">
-              <input id="themeToggle" type="checkbox">
-              <span class="theme-icon" aria-hidden="true"></span>
-            </label>
-            <button id="sidebarCloseBtn" class="btn icon-btn sidebar-close-btn" type="button" aria-label="Close filters">
-              <svg viewBox="0 0 24 24" aria-hidden="true">
-                <path d="M6 6l12 12"></path>
-                <path d="M18 6L6 18"></path>
-              </svg>
-            </button>
-          </div>
-        </div>
-
-        <div class="sidebar-tools">
-          <label class="sidebar-filter-search" for="filterSearchInput">
-            <span class="sidebar-filter-search-icon" aria-hidden="true">
-              <svg viewBox="0 0 24 24">
-                <circle cx="11" cy="11" r="6"></circle>
-                <path d="M20 20l-4.2-4.2"></path>
-              </svg>
-            </span>
-            <input
-              id="filterSearchInput"
-              type="search"
-              placeholder="Search tasks or models"
-              aria-label="Search tasks and models"
-              autocomplete="off"
-              spellcheck="false"
-            >
-          </label>
+    <div class="sidebar-region">
+      <aside id="dashboardSidebar" class="sidebar" aria-label="Dashboard filters">
+        <div id="sidebarScrollUpOverlay" class="sidebar-scroll-overlay sidebar-scroll-overlay-top" hidden>
           <button
-            id="resetFiltersBtn"
-            class="btn icon-btn sidebar-reset-btn"
+            id="sidebarScrollUpBtn"
+            class="btn icon-btn sidebar-scroll-btn"
             type="button"
-            aria-label="Reset filters"
-            title="Reset filters"
+            aria-label="Scroll filters up"
+            title="Scroll filters up"
           >
             <svg viewBox="0 0 24 24" aria-hidden="true">
-              <path d="M4 7h12"></path>
-              <path d="M7 12h9"></path>
-              <path d="M10 17h6"></path>
-              <path d="M17 16l4 4"></path>
-              <path d="M21 16l-4 4"></path>
+              <path d="M18 15l-6-6-6 6"></path>
+            </svg>
+          </button>
+        </div>
+        <div id="sidebarScrollDownOverlay" class="sidebar-scroll-overlay sidebar-scroll-overlay-bottom" hidden>
+          <button
+            id="sidebarScrollDownBtn"
+            class="btn icon-btn sidebar-scroll-btn"
+            type="button"
+            aria-label="Scroll filters down"
+            title="Scroll filters down"
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M6 9l6 6 6-6"></path>
             </svg>
           </button>
         </div>
 
-        <section class="panel">
-          <h2>Filters</h2>
-          <div class="filter-selector">
-            <button id="taskPickerToggle" class="filter-picker-toggle task-picker-toggle" type="button" aria-expanded="false" aria-controls="taskPickerBody">
-              <span class="filter-picker-title">
-                <strong>Tasks</strong>
-                <span id="taskPickerCount" class="filter-picker-count" aria-live="polite">0 available</span>
+        <div id="dashboardSidebarScroll" class="sidebar-scroll">
+          <div class="sidebar-tools">
+            <label class="sidebar-filter-search" for="filterSearchInput">
+              <span class="sidebar-filter-search-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24">
+                  <circle cx="11" cy="11" r="6"></circle>
+                  <path d="M20 20l-4.2-4.2"></path>
+                </svg>
               </span>
-              <span id="taskPickerAction" class="filter-picker-action" aria-hidden="true">Show tasks</span>
+              <input
+                id="filterSearchInput"
+                type="search"
+                placeholder="Tasks or models"
+                aria-label="Search tasks and models"
+                autocomplete="off"
+                spellcheck="false"
+              >
+            </label>
+            <button
+              id="resetFiltersBtn"
+              class="btn icon-btn sidebar-reset-btn"
+              type="button"
+              aria-label="Reset filters"
+              title="Reset filters"
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M4 7h12"></path>
+                <path d="M7 12h9"></path>
+                <path d="M10 17h6"></path>
+                <path d="M17 16l4 4"></path>
+                <path d="M21 16l-4 4"></path>
+              </svg>
             </button>
-            <div id="taskPickerBody" class="filter-picker-body" hidden>
-              <div class="filter-picker-tools">
-                <div class="filter-picker-name-tools">
-                  <button id="clearTaskSelection" class="filter-clear-btn" type="button" disabled>All Tasks</button>
-                  <button id="taskNameSortToggle" class="filter-sort-toggle" type="button" data-sort-key="name" aria-label="Sort tasks alphabetically" aria-pressed="true" aria-controls="taskChoices">A–Z</button>
-                </div>
-                <button id="taskCoverageSortToggle" class="filter-sort-toggle" type="button" data-sort-key="coverageCount" aria-label="Sort tasks by model count" aria-pressed="false" aria-controls="taskChoices">
-                  <span>Models</span>
-                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h11M3 12h8M3 18h5M19 5v14m-3-3 3 3 3-3"></path></svg>
-                </button>
-                <button id="taskSortToggle" class="filter-sort-toggle" type="button" data-sort-key="runCount" aria-label="Sort tasks by run count" aria-pressed="false" aria-controls="taskChoices">
-                  <span>Runs</span>
-                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h11M3 12h8M3 18h5M19 5v14m-3-3 3 3 3-3"></path></svg>
-                </button>
-              </div>
-              <div id="taskChoices" class="filter-choices" role="group" aria-label="Available tasks"></div>
-              <p id="noTaskChoices" class="filter-empty" hidden>No tasks match your search.</p>
-            </div>
+            <button id="sidebarCloseBtn" class="btn icon-btn sidebar-close-btn" type="button" aria-label="Close filters" title="Close filters">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M6 6l12 12M18 6L6 18"></path>
+              </svg>
+            </button>
           </div>
-          <div class="filter-selector">
-            <div class="filter-picker-header">
-              <div class="filter-picker-title">
-                <strong>Models</strong>
-                <span id="modelPickerCount" class="filter-picker-count" aria-live="polite">0 available</span>
-              </div>
-              <div class="filter-picker-actions">
-                <button id="modelFiltersToggle" class="btn icon-btn filter-options-toggle" type="button" aria-label="Model filters" title="Model filters" aria-expanded="false" aria-controls="modelFiltersPanel">
-                  <svg viewBox="0 0 24 24" aria-hidden="true">
-                    <path d="M4 5h16l-6 7v5l-4 2v-7z"></path>
-                  </svg>
-                </button>
-                <button id="modelPickerToggle" class="filter-picker-toggle filter-picker-action" type="button" aria-expanded="false" aria-controls="modelPickerBody">Show models</button>
-              </div>
-            </div>
-            <div id="modelFiltersPanel" class="filter-options-panel" hidden>
-              <fieldset>
-                <legend>Producer</legend>
-                <div id="modelProducerChoices" class="model-facet-choices"></div>
-              </fieldset>
-              <fieldset>
-                <legend>API provider</legend>
-                <div id="modelProviderChoices" class="model-facet-choices"></div>
-              </fieldset>
-              <label class="checkbox model-weights-option">
-                <input id="openWeightsOnly" type="checkbox">
-                <span>Open weights only</span>
-              </label>
-            </div>
-            <div id="activeModelFilters" class="chips active-model-filters" role="group" aria-label="Active model filters" hidden></div>
-            <div id="modelPickerBody" class="filter-picker-body" hidden>
-              <div class="filter-picker-tools">
-                <div class="filter-picker-name-tools">
-                  <button id="clearModelSelection" class="filter-clear-btn" type="button" disabled>All Models</button>
-                  <button id="modelNameSortToggle" class="filter-sort-toggle" type="button" data-sort-key="name" aria-label="Sort models alphabetically" aria-pressed="true" aria-controls="modelChoices">A–Z</button>
-                </div>
-                <button id="modelCoverageSortToggle" class="filter-sort-toggle" type="button" data-sort-key="coverageCount" aria-label="Sort models by task count" aria-pressed="false" aria-controls="modelChoices">
-                  <span>Tasks</span>
-                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h11M3 12h8M3 18h5M19 5v14m-3-3 3 3 3-3"></path></svg>
-                </button>
-                <button id="modelSortToggle" class="filter-sort-toggle" type="button" data-sort-key="runCount" aria-label="Sort models by run count" aria-pressed="false" aria-controls="modelChoices">
-                  <span>Runs</span>
-                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h11M3 12h8M3 18h5M19 5v14m-3-3 3 3 3-3"></path></svg>
-                </button>
-              </div>
-              <div id="modelChoices" class="filter-choices" role="group" aria-label="Available models"></div>
-              <p id="noModelChoices" class="filter-empty" hidden>No models match your search and filters.</p>
-            </div>
-          </div>
-          <div class="filter-selector">
-            <div class="filter-picker-header">
-              <div class="filter-picker-title">
-                <strong>Runs</strong>
-                <span id="runPickerCount" class="filter-picker-count" aria-live="polite">0 available</span>
-              </div>
-              <div class="filter-picker-actions">
-                <button id="runFiltersToggle" class="btn icon-btn filter-options-toggle" type="button" aria-label="Run filters" title="Run filters" aria-expanded="false" aria-controls="runFiltersPanel">
-                  <svg viewBox="0 0 24 24" aria-hidden="true">
-                    <path d="M4 5h16l-6 7v5l-4 2v-7z"></path>
-                  </svg>
-                </button>
-              </div>
-            </div>
-            <div id="runFiltersPanel" class="filter-options-panel" hidden>
-              <div class="field">
-                <span>Time Ranges (OR)</span>
-                <div id="timeRangeList" class="time-range-list" aria-label="Time range filters"></div>
-                <div class="time-range-actions">
-                  <button id="addTimeRangeBtn" class="btn time-range-btn" type="button">Add Range</button>
-                </div>
-              </div>
-              <label class="checkbox run-accuracy-option">
-                <input id="hideNoAccuracy" type="checkbox">
-                <span>Hide runs without accuracy</span>
-              </label>
-            </div>
-          </div>
-        </section>
 
-        <section class="panel">
-          <h2>Tags</h2>
-          <div id="tagChips" class="chips"></div>
-        </section>
-      </div>
-    </aside>
+          <section class="panel">
+            <h2>Filters</h2>
+            <div class="filter-selector">
+              <button id="taskPickerToggle" class="filter-picker-toggle task-picker-toggle" type="button" aria-expanded="false" aria-controls="taskPickerBody">
+                <span class="filter-picker-title">
+                  <strong>Tasks</strong>
+                  <span id="taskPickerCount" class="filter-picker-count" aria-live="polite">0 available</span>
+                </span>
+                <span id="taskPickerAction" class="filter-picker-action" aria-hidden="true">Show tasks</span>
+              </button>
+              <div id="taskPickerBody" class="filter-picker-body" hidden>
+                <div class="filter-picker-tools">
+                  <div class="filter-picker-name-tools">
+                    <button id="clearTaskSelection" class="filter-clear-btn" type="button" disabled>All Tasks</button>
+                    <button id="taskNameSortToggle" class="filter-sort-toggle" type="button" data-sort-key="name" aria-label="Sort tasks alphabetically" aria-pressed="true" aria-controls="taskChoices">A–Z</button>
+                  </div>
+                  <button id="taskCoverageSortToggle" class="filter-sort-toggle" type="button" data-sort-key="coverageCount" aria-label="Sort tasks by model count" aria-pressed="false" aria-controls="taskChoices">
+                    <span>Models</span>
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h11M3 12h8M3 18h5M19 5v14m-3-3 3 3 3-3"></path></svg>
+                  </button>
+                  <button id="taskSortToggle" class="filter-sort-toggle" type="button" data-sort-key="runCount" aria-label="Sort tasks by run count" aria-pressed="false" aria-controls="taskChoices">
+                    <span>Runs</span>
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h11M3 12h8M3 18h5M19 5v14m-3-3 3 3 3-3"></path></svg>
+                  </button>
+                </div>
+                <div id="taskChoices" class="filter-choices" role="group" aria-label="Available tasks"></div>
+                <p id="noTaskChoices" class="filter-empty" hidden>No tasks match your search.</p>
+              </div>
+            </div>
+            <div class="filter-selector">
+              <div class="filter-picker-header">
+                <div class="filter-picker-title">
+                  <strong>Models</strong>
+                  <span id="modelPickerCount" class="filter-picker-count" aria-live="polite">0 available</span>
+                </div>
+                <div class="filter-picker-actions">
+                  <button id="modelFiltersToggle" class="btn icon-btn filter-options-toggle" type="button" aria-label="Model filters" title="Model filters" aria-expanded="false" aria-controls="modelFiltersPanel">
+                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="M4 5h16l-6 7v5l-4 2v-7z"></path>
+                    </svg>
+                  </button>
+                  <button id="modelPickerToggle" class="filter-picker-toggle filter-picker-action" type="button" aria-expanded="false" aria-controls="modelPickerBody">Show models</button>
+                </div>
+              </div>
+              <div id="modelFiltersPanel" class="filter-options-panel" hidden>
+                <fieldset>
+                  <legend>Producer</legend>
+                  <div id="modelProducerChoices" class="model-facet-choices"></div>
+                </fieldset>
+                <fieldset>
+                  <legend>API provider</legend>
+                  <div id="modelProviderChoices" class="model-facet-choices"></div>
+                </fieldset>
+                <label class="checkbox model-weights-option">
+                  <input id="openWeightsOnly" type="checkbox">
+                  <span>Open weights only</span>
+                </label>
+              </div>
+              <div id="activeModelFilters" class="chips active-model-filters" role="group" aria-label="Active model filters" hidden></div>
+              <div id="modelPickerBody" class="filter-picker-body" hidden>
+                <div class="filter-picker-tools">
+                  <div class="filter-picker-name-tools">
+                    <button id="clearModelSelection" class="filter-clear-btn" type="button" disabled>All Models</button>
+                    <button id="modelNameSortToggle" class="filter-sort-toggle" type="button" data-sort-key="name" aria-label="Sort models alphabetically" aria-pressed="true" aria-controls="modelChoices">A–Z</button>
+                  </div>
+                  <button id="modelCoverageSortToggle" class="filter-sort-toggle" type="button" data-sort-key="coverageCount" aria-label="Sort models by task count" aria-pressed="false" aria-controls="modelChoices">
+                    <span>Tasks</span>
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h11M3 12h8M3 18h5M19 5v14m-3-3 3 3 3-3"></path></svg>
+                  </button>
+                  <button id="modelSortToggle" class="filter-sort-toggle" type="button" data-sort-key="runCount" aria-label="Sort models by run count" aria-pressed="false" aria-controls="modelChoices">
+                    <span>Runs</span>
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h11M3 12h8M3 18h5M19 5v14m-3-3 3 3 3-3"></path></svg>
+                  </button>
+                </div>
+                <div id="modelChoices" class="filter-choices" role="group" aria-label="Available models"></div>
+                <p id="noModelChoices" class="filter-empty" hidden>No models match your search and filters.</p>
+              </div>
+            </div>
+            <div class="filter-selector">
+              <div class="filter-picker-header">
+                <div class="filter-picker-title">
+                  <strong>Runs</strong>
+                  <span id="runPickerCount" class="filter-picker-count" aria-live="polite">0 available</span>
+                </div>
+                <div class="filter-picker-actions">
+                  <button id="runFiltersToggle" class="btn icon-btn filter-options-toggle" type="button" aria-label="Run filters" title="Run filters" aria-expanded="false" aria-controls="runFiltersPanel">
+                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="M4 5h16l-6 7v5l-4 2v-7z"></path>
+                    </svg>
+                  </button>
+                </div>
+              </div>
+              <div id="runFiltersPanel" class="filter-options-panel" hidden>
+                <div class="field">
+                  <span>Time Ranges (OR)</span>
+                  <div id="timeRangeList" class="time-range-list" aria-label="Time range filters"></div>
+                  <div class="time-range-actions">
+                    <button id="addTimeRangeBtn" class="btn time-range-btn" type="button">Add Range</button>
+                  </div>
+                </div>
+                <label class="checkbox run-accuracy-option">
+                  <input id="hideNoAccuracy" type="checkbox">
+                  <span>Hide runs without accuracy</span>
+                </label>
+              </div>
+            </div>
+          </section>
+
+          <section class="panel">
+            <h2>Tags</h2>
+            <div id="tagChips" class="chips"></div>
+          </section>
+        </div>
+      </aside>
+      <button id="sidebarCollapseBtn" class="btn icon-btn sidebar-collapse-btn" type="button" aria-label="Collapse filters" title="Collapse filters" aria-controls="dashboardSidebar" aria-expanded="true">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <rect x="3" y="4" width="18" height="16" rx="2"></rect>
+          <path d="M9 4v16"></path>
+          <path class="sidebar-collapse-chevron" d="m16.5 9-3 3 3 3"></path>
+        </svg>
+      </button>
+    </div>
 
     <main class="main">
+      <header class="hero">
+        <div class="brand-lockup">
+          <div class="brand-mark" aria-hidden="true">DH-AI</div>
+          <div>
+            <h1>Benchmarking</h1>
+            <p>Metrics from <a href="https://github.com/otichy/dhAIBench"><code>DHAIBench</code></a></p>
+          </div>
+        </div>
+        <div class="hero-actions">
+          <div class="hero-buttons">
+            <details id="sourceMenu" class="source-panel dashboard-popover">
+              <summary class="compact-control source-trigger">Data <span id="sourceBadge" class="source-badge">No source</span></summary>
+              <div class="dashboard-popover-body source-menu">
+                <p id="sourceStatus" class="source-status">Mode: none | Files: 0 | Warnings: 0</p>
+                <p id="sourceWarnings" class="source-warnings"></p>
+                <div class="source-actions">
+                  <button id="btnOpenFolder" class="btn source-action" type="button" title="Open Metrics Folder" aria-label="Open Metrics Folder">
+                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="M3 7.5A2.5 2.5 0 0 1 5.5 5h4l2 2H18.5A2.5 2.5 0 0 1 21 9.5v7A2.5 2.5 0 0 1 18.5 19h-13A2.5 2.5 0 0 1 3 16.5z"></path>
+                    </svg>
+                    Open metrics folder
+                  </button>
+                  <button id="reloadBtn" class="btn source-action" type="button" title="Reload" aria-label="Reload">
+                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="M20 12a8 8 0 1 1-2.34-5.66"></path>
+                      <path d="M20 4v6h-6"></path>
+                    </svg>
+                    Reload
+                  </button>
+                </div>
+              </div>
+            </details>
+            <button id="shareUrlBtn" class="btn hero-share-btn" type="button" title="Copy Share Link" aria-label="Copy Share Link">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M10 13a5 5 0 0 0 7.07 0l2.12-2.12a5 5 0 0 0-7.07-7.07L10.9 5.03"></path>
+                <path d="M14 11a5 5 0 0 0-7.07 0L4.81 13.12a5 5 0 0 0 7.07 7.07l1.22-1.22"></path>
+              </svg>
+              <span id="shareButtonLabel">Share</span>
+            </button>
+            <label class="theme-icon-toggle compact-control" title="Switch to light theme">
+              <input id="themeToggle" type="checkbox" aria-label="Dark theme">
+              <svg class="theme-sun" viewBox="0 0 24 24" aria-hidden="true">
+                <circle cx="12" cy="12" r="4.2"></circle>
+                <path d="M12 2v3m0 14v3M2 12h3m14 0h3M4.93 4.93l2.12 2.12m9.9 9.9 2.12 2.12M4.93 19.07l2.12-2.12m9.9-9.9 2.12-2.12"></path>
+              </svg>
+              <svg class="theme-moon" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M20.9 13.3A9 9 0 0 1 10.7 3.1a9 9 0 1 0 10.2 10.2Z"></path>
+              </svg>
+            </label>
+          </div>
+        </div>
+      </header>
+
       <section class="metric-dock">
         <button id="mobileSidebarToggle" class="btn mobile-sidebar-toggle" type="button" aria-controls="dashboardSidebar" aria-expanded="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M4 5h16l-6 7v5l-4 2v-7z"></path>
+          </svg>
           <span>Filters</span>
           <span id="mobileFilterSummary" class="mobile-sidebar-toggle-count">All</span>
         </button>
       </section>
 
-      <header class="hero">
-        <div class="hero-copy">
-          <h2 id="heroTitle">Model leaderboard</h2>
-          <p id="heroSubtitle">Loading metrics files...</p>
-        </div>
-        <div class="hero-actions">
-          <details id="sourceMenu" class="source-panel dashboard-popover">
-            <summary class="compact-control source-trigger">Data <span id="sourceBadge" class="source-badge">No source</span></summary>
-            <div class="dashboard-popover-body source-menu">
-              <p id="sourceStatus" class="source-status">Mode: none | Files: 0 | Warnings: 0</p>
-              <p id="sourceWarnings" class="source-warnings"></p>
-              <div class="source-actions">
-                <button id="btnOpenFolder" class="btn source-action" type="button" title="Open Metrics Folder" aria-label="Open Metrics Folder">
-                  <svg viewBox="0 0 24 24" aria-hidden="true">
-                    <path d="M3 7.5A2.5 2.5 0 0 1 5.5 5h4l2 2H18.5A2.5 2.5 0 0 1 21 9.5v7A2.5 2.5 0 0 1 18.5 19h-13A2.5 2.5 0 0 1 3 16.5z"></path>
-                  </svg>
-                  Open metrics folder
-                </button>
-                <button id="reloadBtn" class="btn source-action" type="button" title="Reload" aria-label="Reload">
-                  <svg viewBox="0 0 24 24" aria-hidden="true">
-                    <path d="M20 12a8 8 0 1 1-2.34-5.66"></path>
-                    <path d="M20 4v6h-6"></path>
-                  </svg>
-                  Reload
-                </button>
-              </div>
-            </div>
-          </details>
-          <button id="shareUrlBtn" class="btn hero-share-btn" type="button" title="Copy Share Link" aria-label="Copy Share Link">
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <path d="M10 13a5 5 0 0 0 7.07 0l2.12-2.12a5 5 0 0 0-7.07-7.07L10.9 5.03"></path>
-              <path d="M14 11a5 5 0 0 0-7.07 0L4.81 13.12a5 5 0 0 0 7.07 7.07l1.22-1.22"></path>
-            </svg>
-            <span id="shareButtonLabel">Share</span>
-          </button>
-        </div>
-      </header>
-
+      <p id="sourceMessage" class="source-message" role="status" hidden></p>
       <p id="catalogueNotice" class="catalogue-notice" role="status" hidden></p>
       <section id="loadingNotice" class="loading-notice" role="status" aria-live="polite" aria-atomic="true" hidden>
         <span class="loading-notice-spinner" aria-hidden="true"></span>
@@ -291,7 +297,23 @@
 
       <section class="grid">
         <article class="card card-wide leaderboard-card">
-          <div id="leaderboardTabs" class="leaderboard-tabs"></div>
+          <div class="leaderboard-heading">
+            <div id="leaderboardTabs" class="leaderboard-tabs"></div>
+            <div id="heroSummary" class="comparison-summary" aria-live="polite" aria-atomic="true" aria-label="Current view counts">
+              <div class="comparison-summary-item" data-summary-key="tasks">
+                <span class="comparison-summary-value"><strong>0</strong><span>/0</span></span>
+                <span class="comparison-summary-label">Tasks</span>
+              </div>
+              <div class="comparison-summary-item" data-summary-key="models">
+                <span class="comparison-summary-value"><strong>0</strong><span>/0</span></span>
+                <span class="comparison-summary-label">Models</span>
+              </div>
+              <div class="comparison-summary-item" data-summary-key="runs">
+                <span class="comparison-summary-value"><strong>0</strong><span>/0</span></span>
+                <span class="comparison-summary-label">Runs</span>
+              </div>
+            </div>
+          </div>
           <div class="leaderboard-controls">
             <label class="field leaderboard-metric-field">
               <span>Metric</span>
@@ -384,6 +406,6 @@
   <script src="./custom_leaderboard.js?v=20261215-custom-coverage"></script>
   <script src="./custom_leaderboard_view.js?v=20261221-metrics-catalogue"></script>
   <script src="./analytics.local.js"></script>
-  <script src="./app.js?v=20261221-metrics-catalogue"></script>
+  <script src="./app.js?v=20261222-pareto"></script>
 </body>
 </html>

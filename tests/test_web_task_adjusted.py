@@ -158,6 +158,8 @@ class TaskAdjustedBrowserTests(unittest.TestCase):
                 "accuracy": score, "macro_f1": score, "macro_recall": score,
                 "calibration_metrics": {"available": True, "ece": 1 - score},
                 "prediction_count": 100, "evaluated_example_count": 100, "truth_label_count": 100,
+                # The fast, high-observed-score unranked models must never enter the frontier.
+                "mean_request_duration_seconds": .01 if item["model"] in ("low-coverage", "singleton", "stopped") else (i + 1) / 10,
                 **item.get("rawMetrics", {}),
             }
         fixtures["fixture_missing__fixture__no-score__2026-12-01-00-00__metrics.json"] = {
@@ -225,11 +227,105 @@ class TaskAdjustedBrowserTests(unittest.TestCase):
                     self.assertAlmostEqual(model_row.evaluate("node => parseFloat(node.style.getPropertyValue('--model-bar-width'))"), width)
                     self.assertIn("linear-gradient", model_row.evaluate("node => getComputedStyle(node).backgroundImage"))
                 self.assertEqual(compact_row("no-score").evaluate("node => node.style.getPropertyValue('--model-bar-width')"), "")
+                summary = page.locator("#heroSummary")
+                summary_values = summary.locator(".comparison-summary-value")
+                self.assertEqual(summary_values.all_inner_texts(), ["6/6", "7/8", f"{len(fixtures) - 1}/{len(fixtures)}"])
+                self.assertEqual(summary.locator(".comparison-summary-label").all_inner_texts(), ["Tasks", "Models", "Runs"])
+                self.assertEqual(page.locator(".hero h1").inner_text(), "Benchmarking")
+                self.assertTrue(page.locator(".leaderboard-heading #heroSummary").is_visible())
+                self.assertLess(page.locator("#leaderboardTabs").bounding_box()["x"], summary.bounding_box()["x"])
+                self.assertTrue(page.locator(".theme-sun").is_visible())
+                page.locator("#themeToggle").uncheck()
+                self.assertTrue(page.locator(".theme-moon").is_visible())
+                page.locator("#themeToggle").check()
+                collapse = page.locator("#sidebarCollapseBtn")
+                collapse.click()
+                self.assertTrue(page.locator("#dashboardSidebar").is_hidden())
+                self.assertEqual(collapse.get_attribute("aria-expanded"), "false")
+                collapse.click()
+                self.assertTrue(page.locator("#dashboardSidebar").is_visible())
                 page.locator("#sourceMenu summary").click()
                 self.assertTrue(page.locator("#btnOpenFolder").is_visible())
                 self.assertEqual(page.locator("#sourceMenu .source-action").all_inner_texts(), ["Open metrics folder", "Reload"])
                 page.keyboard.press("Escape")
                 self.assertFalse(page.locator("#btnOpenFolder").is_visible())
+
+                # The model scatterplot uses the same fitted scores, ranks and coverage as the leaderboard.
+                page.get_by_role("button", name="Scatter plot", exact=True).click()
+                points = page.locator(".time-series-point")
+                self.assertEqual(page.get_by_role("button", name="Model", exact=True).get_attribute("aria-pressed"), "true")
+                self.assertEqual(points.count(), 6)
+                self.assertEqual(page.locator(".time-series-point[data-category='ranked']").count(), 3)
+                partial_point = page.locator(".time-series-point[data-model='partial']")
+                low_coverage_point = page.locator(".time-series-point[data-model='low-coverage']")
+                self.assertEqual(partial_point.get_attribute("data-rank"), "1")
+                self.assertIn("Adjusted 70% · Observed 85% · 3/6 eligible tasks", partial_point.get_attribute("aria-label"))
+                self.assertIn("95% prediction range", partial_point.get_attribute("aria-label"))
+                self.assertIn("Unranked · Observed 93% · 2/6 eligible tasks", low_coverage_point.get_attribute("aria-label"))
+                self.assertEqual(partial_point.locator(":scope > :first-child").get_attribute("fill"),
+                                 partial_point.locator(":scope > :first-child").get_attribute("stroke"))
+                self.assertIsNotNone(low_coverage_point.locator(":scope > :first-child").get_attribute("stroke-dasharray"))
+
+                def point_y(point):
+                    return point.evaluate("""node => {
+                        const mark = node.firstElementChild;
+                        if (mark.tagName === 'polygon') {
+                            const points = Array.from(mark.points);
+                            return points.reduce((sum, p) => sum + p.y, 0) / points.length;
+                        }
+                        if (mark.hasAttribute('cy')) return Number(mark.getAttribute('cy'));
+                        return Number(mark.getAttribute('y')) + Number(mark.getAttribute('height')) / 2;
+                    }""")
+
+                self.assertAlmostEqual(point_y(partial_point), 18 + 384 * .30, places=4)
+                self.assertAlmostEqual(point_y(low_coverage_point), 18 + 384 * .07, places=4)
+                pareto_points = page.locator(".time-series-point[data-pareto='true']")
+                pareto_line = page.locator(".scatter-pareto-line")
+                # Unknown-price points cannot enter a numeric frontier.
+                self.assertEqual(pareto_points.count(), 0)
+                self.assertEqual(pareto_line.count(), 0)
+                page.get_by_role("button", name="Time", exact=True).click()
+                self.assertIn("Latest scored run date", page.locator(".time-series-svg").get_attribute("aria-label"))
+                self.assertAlmostEqual(point_y(partial_point), 18 + 384 * .30, places=4)
+                self.assertEqual(pareto_points.evaluate_all("nodes => nodes.map(node => node.dataset.model)"), ["partial"])
+                self.assertEqual(page.locator(".scatter-pareto-marker").count(), 1)
+                page.get_by_role("button", name="Avg speed", exact=True).click()
+                self.assertAlmostEqual(point_y(partial_point), 18 + 384 * .30, places=4)
+                self.assertEqual(pareto_points.evaluate_all("nodes => nodes.map(node => node.dataset.model)"), ["complete", "partial"])
+                self.assertEqual(pareto_line.count(), 1)
+                vertices = pareto_line.evaluate("node => Array.from(node.points, p => [p.x, p.y])")
+                self.assertEqual(len(vertices), 2)
+                self.assertLess(vertices[0][0], vertices[1][0])
+                self.assertAlmostEqual(vertices[0][1], 18 + 384 * .35, places=4)
+                self.assertAlmostEqual(vertices[1][1], 18 + 384 * .30, places=4)
+                self.assertIn("Pareto frontier", partial_point.get_attribute("aria-label"))
+                page.locator("#sortSelect").select_option("calibration_ece")
+                self.assertEqual(pareto_points.evaluate_all("nodes => nodes.map(node => node.dataset.model)"), ["complete", "partial"])
+                page.locator("#sortSelect").select_option("macro_recall")
+
+                # Equal coordinates, zero cost, dominated ties and unknown x values.
+                frontier_models = page.evaluate("""() => {
+                    const entries = [
+                        ['late', 4, 90, 1], ['tie', 2, 80, 2], ['zero', 0, 60, 3],
+                        ['same-cost-worse', 0, 50, 4], ['equal-score-later', 1, 60, 3],
+                        ['equivalent', 2, 80, 2], ['unranked', 0, 100, null], ['unknown', null, 100, 1]
+                    ].map(([model, xValue, metricValue, rank]) => ({ model, xValue, metricValue, modelResult: { rank } }));
+                    return getRankedScatterParetoFrontier(entries, 'accuracy').map(entry => entry.model);
+                }""")
+                self.assertEqual(frontier_models, ["zero", "tie", "equivalent", "late"])
+                page.get_by_role("switch", name="Task-adjusted: on", exact=True).click()
+                self.assertAlmostEqual(point_y(partial_point), 18 + 384 * .15, places=4)
+                self.assertEqual(page.locator(".time-series-point[data-category]").count(), 0)
+                self.assertEqual(pareto_line.count(), 0)
+                page.get_by_role("switch", name="Task-adjusted: off", exact=True).click()
+                page.get_by_role("button", name="No Group", exact=True).click()
+                self.assertEqual(points.count(), len(records))
+                self.assertEqual(pareto_line.count(), 0)
+                self.assertIn("scatterGroup=none", page.url)
+                page.get_by_role("button", name="Model", exact=True).click()
+                page.get_by_role("button", name="Price", exact=True).click()
+                page.get_by_role("button", name="Leaderboard", exact=True).click()
+
                 compact.locator('[data-other-sort="coverage"]').click()
                 self.assertEqual(compact_models("other"), ["low-coverage", "singleton", "stopped"])
                 compact.locator('[data-other-sort="observed"]').click()
@@ -292,6 +388,11 @@ class TaskAdjustedBrowserTests(unittest.TestCase):
                 self.assertEqual(compact_models(), ["partial"])
                 self.assertEqual(compact_row("partial").locator(".model-column-adjusted").inner_text(), "70%")
                 self.assertIn("3/6", compact_row("partial").locator(".model-column-coverage").inner_text())
+                self.assertEqual(summary_values.all_inner_texts(), ["3/6", "1/8", f"3/{len(fixtures)}"])
+                page.get_by_role("button", name="Scatter plot", exact=True).click()
+                self.assertEqual(points.count(), 1)
+                self.assertIn("Adjusted 70% · Observed 85% · 3/6 eligible tasks", partial_point.get_attribute("aria-label"))
+                page.get_by_role("button", name="Leaderboard", exact=True).click()
                 page.locator("#clearModelSelection").click()
                 page.locator("#taskPickerToggle").click()
                 page.locator("#taskChoices input[value='A']").check()
@@ -307,6 +408,19 @@ class TaskAdjustedBrowserTests(unittest.TestCase):
                 page.set_viewport_size({"width": 390, "height": 844})
                 page.locator('.model-leaderboard-content[data-layout="table"]').wait_for()
                 self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 390)
+                mobile_filters = page.locator("#mobileSidebarToggle")
+                self.assertTrue(mobile_filters.is_visible())
+                self.assertEqual(mobile_filters.locator("svg").count(), 1)
+                self.assertTrue(collapse.is_hidden())
+                mobile_filters.click()
+                self.assertEqual(mobile_filters.get_attribute("aria-expanded"), "true")
+                page.locator("#sidebarCloseBtn").click()
+                self.assertEqual(mobile_filters.get_attribute("aria-expanded"), "false")
+                self.assertEqual(page.locator("#dashboardSidebar").get_attribute("aria-hidden"), "true")
+                page.get_by_role("button", name="Scatter plot", exact=True).click()
+                self.assertEqual(page.locator(".time-series-svg").evaluate("node => node.viewBox.baseVal.width"), 360)
+                self.assertEqual(page.locator(".time-series-point[data-category='ranked']").count(), 3)
+                page.get_by_role("button", name="Leaderboard", exact=True).click()
                 compact.locator('[data-model-filter="other"]').click()
                 self.assertEqual(compact_models(), ["singleton", "stopped", "low-coverage"])
                 compact.locator('[data-model-filter="all"]').click()
@@ -512,7 +626,7 @@ class TaskAdjustedBrowserTests(unittest.TestCase):
                 self.assertEqual(cross_model.get_attribute("aria-pressed"), "true")
                 same_model.click()
                 self.assertIn("agreement=same_model", page.url)
-                self.assertIn("v=2", page.url)
+                self.assertIn("v=3", page.url)
                 page.reload()
                 self.assertEqual(same_model.get_attribute("aria-pressed"), "true")
                 page.get_by_role("button", name="Radar", exact=True).click()
@@ -534,6 +648,15 @@ class TaskAdjustedBrowserTests(unittest.TestCase):
                 page.goto(base_url + "#tab=agreement&v=1")
                 page.reload()
                 self.assertEqual(same_model.get_attribute("aria-pressed"), "true")
+                page.goto(base_url + "#tab=scatter&v=2")
+                page.reload()
+                self.assertEqual(page.get_by_role("button", name="No Group", exact=True).get_attribute("aria-pressed"), "true")
+                page.evaluate("""localStorage.setItem('dhAIBench.metricsDashboard.state.v1', JSON.stringify({
+                    viewSettingsVersion: 2, leaderboardTab: 'scatter', leaderboardScatterGroupBy: 'none'
+                }))""")
+                page.goto(base_url)
+                page.reload()
+                self.assertEqual(page.get_by_role("button", name="Model", exact=True).get_attribute("aria-pressed"), "true")
                 self.assertEqual(errors, [])
                 browser.close()
         finally:

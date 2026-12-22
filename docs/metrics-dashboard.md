@@ -211,7 +211,11 @@ Useful behavior:
 - `Open weights only` uses known model releases and publication metadata, including the benchmark's `open source` tag
 - time ranges are additive, not exclusive
 - `Reset All Filters` clears the current selection
-- the sidebar can be collapsed, reopened, and used from the mobile filter drawer
+- use the panel icon on the sidebar's edge to collapse or reopen it. On smaller screens the `Filters` button opens the filter drawer
+
+The view tabs have a compact summary of the current task, model and run counts
+over the total counts in the loaded catalogue. On smaller screens the summary
+sits above the tabs.
 
 The dashboard persists most UI state in browser storage, including filters, selected tab, grouping mode, and theme.
 
@@ -417,13 +421,15 @@ size.
 The scatter tab has two x-axis modes:
 
 - `Price`: compare the current metric against estimated total cost or average cost per prediction
-- `Time`: compare the current metric over run timestamps
+- `Time`: compare the current metric over run timestamps or mean successful request duration
 
 Shared controls include:
 
-- `Group By` for `None`, `Model`, and `Task`
-- grouped price points use the same balanced averaging rule as the leaderboard when grouping by model or task
-- `CI` toggle when the metric supports approximate confidence intervals
+- `Group By` for `No Group`, `Model`, and `Task`, with `Model` selected by default
+- grouped model points use the same task-adjusted comparison, eligible task requirements, and rank order as the model leaderboard. Filled markers show ranked models at their adjusted scores, and hollow dashed markers show unranked models at their observed task means. `Task-adjusted` switches between this view and observed means in both the scatter plot and leaderboard
+- grouped price and speed averages weight tasks equally for model groups and models equally for task groups, using recorded values. Grouped dates use the latest scored run timestamp for the group
+- the Pareto frontier connects nondominated ranked models with known x-axis values. It favours lower cost, shorter request duration or earlier scored run dates, together with the preferred direction of the selected metric. The frontier follows the active filters and stays consistent when zooming
+- `Intervals` in the task-adjusted model view toggles the regression's 95% prediction ranges and approximate confidence intervals for measured scores. Other views have a `CI` toggle when the metric supports approximate confidence intervals
 - `Labels` toggle for point labels
 - `Auto Zoom` fits all points and their displayed confidence intervals; while zoomed, this becomes `Reset Zoom`
 
