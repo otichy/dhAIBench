@@ -9066,7 +9066,10 @@ function renderRadarPanel(panel, runs) {
   const legend = document.createElement("div");
   legend.className = "radar-legend";
   const polygons = svg.querySelectorAll(".radar-series");
-  dataset.series.forEach((row, idx) => {
+  // Listed by name; idx keeps each model's colour and shape in the chart.
+  const legendRows = dataset.series.map((row, idx) => ({ row, idx }))
+    .sort((a, b) => a.row.model.localeCompare(b.row.model));
+  legendRows.forEach(({ row, idx }) => {
     const entry = document.createElement("div");
     entry.className = "radar-legend-row";
     entry.tabIndex = 0;

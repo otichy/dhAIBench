@@ -489,7 +489,7 @@ The radar view compares model profiles across multiple tasks or tags.
 - the chart plots average metric values for each model across the selected axes
 - `Scale` switches between `Linear` and `Contrast`
 - at least three axes are required to render the radar
-- all models are shown by default. `Top 8 only` limits the chart to the best models, with controls to load more or show all again. Hover over a name in the legend to highlight its shape
+- all models are shown by default. `Top 8 only` limits the chart to the best models, with controls to load more or show all again. The legend is sorted by model name. Hover over a name to highlight its shape
 
 For lower-is-better metrics, smaller shapes represent better values.
 

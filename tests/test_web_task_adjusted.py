@@ -721,6 +721,14 @@ class TaskAdjustedBrowserTests(unittest.TestCase):
                 task_axis = radar_group.get_by_role("button", name="Task", exact=True)
                 tag_axis = radar_group.get_by_role("button", name="Tag", exact=True)
                 self.assertEqual(task_axis.get_attribute("aria-pressed"), "true")
+                # The legend is sorted by name and each entry highlights its own shape.
+                legend_rows = page.locator(".radar-legend-row")
+                legend_names = [text.split(" | ")[0] for text in legend_rows.all_inner_texts()]
+                self.assertGreater(len(legend_names), 2)
+                self.assertEqual(legend_names, sorted(legend_names))
+                for index, name in enumerate(legend_names):
+                    legend_rows.nth(index).hover()
+                    self.assertIn(f"Model: {name}\n", page.locator(".radar-series-active title").text_content())
                 tag_axis.click()
                 self.assertIn("radarAxis=tag", page.url)
                 page.get_by_role("button", name="Agreement", exact=True).click()
