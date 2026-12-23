@@ -417,7 +417,7 @@ size.
 ### Scatter Tab
 
 The scatter plot compares the current metric with one of four horizontal axes:
-`Price per task`, `Price per 1,000 predictions`, `Date` (of the latest scored run)
+`Price per 1k predictions` (default), `Price per task`, `Date` (of the latest scored run)
 or `Seconds per request`. Prices and durations use a compressed scale.
 
 Points stand for `Models` (default), `Tasks` or `Single runs`. Options below the title:
@@ -446,8 +446,9 @@ tooltip adds the remaining scores and pricing details.
 
 The axes are fitted to the points. Drag across the plot to zoom, and double-click
 or select `Reset zoom` to return. `Full scale` shows the metric's full range
-(0–100% for percentage metrics) and `Fit to points` goes back. Clicking a point
-opens the details of its run, or of the best run in its group.
+(0–100% for percentage metrics) and `Fit to points` goes back. Clicking
+a model or task point keeps it highlighted, like its legend entry. With `Single runs`,
+clicking a point opens the details of that run.
 
 ### Runs Tab
 
@@ -488,7 +489,7 @@ The radar view compares model profiles across multiple tasks or tags.
 - the chart plots average metric values for each model across the selected axes
 - `Scale` switches between `Linear` and `Contrast`
 - at least three axes are required to render the radar
-- when many models are present, the dashboard shows the top subset first and lets you load more
+- all models are shown by default. `Top 8 only` limits the chart to the best models, with controls to load more or show all again. Hover over a name in the legend to highlight its shape
 
 For lower-is-better metrics, smaller shapes represent better values.
 

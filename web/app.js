@@ -14,10 +14,11 @@ const ACTIVE_FILTER_LIMIT = 12;
 const RUN_DOCK_MIN_WIDTH = 960;
 const BEST_BY_TASK_PAGE_SIZE = 16;
 const RADAR_MODEL_PAGE_SIZE = 8;
+const DEFAULT_PRICE_SCATTER_COST_MODE = "per_prompt";
 const DEFAULT_RADAR_AXIS = "task";
 const DEFAULT_AGREEMENT_VIEW_MODE = "cross_model";
 const DEFAULT_SCATTER_GROUP_BY = "model";
-const VIEW_SETTINGS_VERSION = 4;
+const VIEW_SETTINGS_VERSION = 5;
 const mobileLayoutQuery =
   typeof window.matchMedia === "function"
     ? window.matchMedia(`(max-width: ${MOBILE_LAYOUT_BREAKPOINT}px)`)
@@ -99,13 +100,13 @@ const state = {
   scatterHollowModels: new Map(),
   timeSeriesViewport: null,
   priceScatterViewport: null,
-  priceScatterCostMode: "total",
+  priceScatterCostMode: DEFAULT_PRICE_SCATTER_COST_MODE,
   timeScatterMode: "date",
   speedScatterViewport: null,
   radarAxis: DEFAULT_RADAR_AXIS,
   radarScale: "contrast",
   bestByTaskVisibleCount: BEST_BY_TASK_PAGE_SIZE,
-  radarVisibleSeriesCount: RADAR_MODEL_PAGE_SIZE,
+  radarVisibleSeriesCount: null, // null shows every model
   hideNoAccuracy: false,
   theme: "dark",
   sourceMode: "none",
@@ -356,7 +357,7 @@ const SCATTER_AXES = {
     format: (value) => formatDetailedUsd(Number(value.toPrecision(4))), short: formatScatterUsd, tick: formatUsdTick,
   },
   prediction: {
-    label: "Price per 1,000 predictions", phrase: "price per 1,000 predictions", noun: "price",
+    label: "Price per 1k predictions", phrase: "price per 1k predictions", noun: "price",
     title: "estimated price per 1,000 predictions in USD",
     note: "Estimated price per 1,000 predictions in USD, compressed scale.", missing: "–", unknown: "Unknown price",
     viewportKey: "priceScatterViewport", value: (run) => getPriceScatterValueForRun(run, "per_prompt"),
@@ -2457,14 +2458,13 @@ function restoreUiState() {
         state.timeScatterMode = payload.timeScatterMode;
       }
       state.speedScatterViewport = normalizeTimeSeriesViewport(payload.speedScatterViewport);
-      if (payload.priceScatterViewport && typeof payload.priceScatterViewport === "object") {
-        state.priceScatterViewport = payload.priceScatterViewport;
-      }
-      if (
-        typeof payload.priceScatterCostMode === "string" &&
-        PRICE_SCATTER_COST_MODE_KEYS.has(payload.priceScatterCostMode)
-      ) {
+      // Before version 5 the price per task was saved as the default, not chosen.
+      if (PRICE_SCATTER_COST_MODE_KEYS.has(payload.priceScatterCostMode)
+        && (payload.viewSettingsVersion >= 5 || payload.priceScatterCostMode !== "total")) {
         state.priceScatterCostMode = payload.priceScatterCostMode;
+        if (payload.priceScatterViewport && typeof payload.priceScatterViewport === "object") {
+          state.priceScatterViewport = payload.priceScatterViewport;
+        }
       }
       if (!(payload.viewSettingsVersion >= 4)) convertLegacyScatterViewports();
       if (RADAR_AXIS_KEYS.has(payload.radarAxis) && (currentViewDefaults || payload.radarAxis !== "tag")) {
@@ -2711,7 +2711,7 @@ function buildShareSearchParams() {
   }
   const speedZoom = encodeViewportParam(state.speedScatterViewport);
   if (speedZoom) params.set("speedZoom", speedZoom);
-  if (state.priceScatterCostMode !== "total") {
+  if (state.priceScatterCostMode !== DEFAULT_PRICE_SCATTER_COST_MODE) {
     params.set("priceMode", state.priceScatterCostMode);
   }
   if (state.radarAxis !== DEFAULT_RADAR_AXIS) {
@@ -2872,7 +2872,9 @@ function applyShareStateFromUrl() {
   state.scatterFullScale = parseBoolParam(params, "scatterFull", false);
   state.timeSeriesViewport = null;
   state.priceScatterViewport = null;
-  state.priceScatterCostMode = "total";
+  // Older scatter links omitted the price mode for the price per task.
+  state.priceScatterCostMode = !(Number(params.get("v")) >= 5) && (tab === "scatter" || params.has("priceZoom"))
+    ? "total" : DEFAULT_PRICE_SCATTER_COST_MODE;
   state.timeScatterMode = "date";
   state.speedScatterViewport = null;
   state.radarAxis = legacyViewLink && tab === "radar" ? "tag" : DEFAULT_RADAR_AXIS;
@@ -6746,7 +6748,7 @@ function drawScatterPlot(container, entries, view, scale, layout, index) {
 
   placed.forEach((point) => {
     const { entry, style, x, y } = point;
-    const selected = entry.runs.some((run) => run.filePath === state.selectedRunPath) && getRunModalIsOpen();
+    const selected = view.groupBy === "none" && entry.runs.some((run) => run.filePath === state.selectedRunPath) && getRunModalIsOpen();
     const group = createSvgNode("g", {
       class: `time-series-point${selected ? " is-selected" : ""}`,
       tabindex: "0",
@@ -6777,11 +6779,13 @@ function drawScatterPlot(container, entries, view, scale, layout, index) {
     group.addEventListener("mouseleave", () => { tooltip.hidden = true; view.highlight(null); });
     group.addEventListener("focus", () => showTooltip(point));
     group.addEventListener("blur", () => { tooltip.hidden = true; });
-    group.addEventListener("click", () => openRunModal(entry.representativeRun));
+    // Only a single run has details to open. Models and tasks are highlighted.
+    const activate = () => view.groupBy === "none" ? openRunModal(entry.representativeRun) : view.togglePin(view.keysOf(entry)[0]);
+    group.addEventListener("click", activate);
     group.addEventListener("keydown", (event) => {
       if (event.key === "Enter" || event.key === " ") {
         event.preventDefault();
-        openRunModal(entry.representativeRun);
+        activate();
       }
     });
     svg.appendChild(group);
@@ -6892,10 +6896,7 @@ function createScatterLegend(title, note, items, view) {
     score.textContent = item.score;
     button.append(createSeriesMark(item.style), name, x, score);
     button.setAttribute("aria-pressed", String(state.scatterPinnedSeries === item.key));
-    button.addEventListener("click", () => {
-      state.scatterPinnedSeries = state.scatterPinnedSeries === item.key ? null : item.key;
-      view.highlight(null);
-    });
+    button.addEventListener("click", () => view.togglePin(item.key));
     button.addEventListener("mouseenter", () => view.highlight([item.key]));
     button.addEventListener("mouseleave", () => view.highlight(null));
     button.addEventListener("focus", () => view.highlight([item.key]));
@@ -7004,7 +7005,8 @@ function renderScatterCaption(runs, entries, view, scale) {
     state.scatterShowCi && !splitTasks && entries.some((entry) => entry.ranked && entry.modelResult.adjustment.predictionRange) ? "For models with estimated task scores they are 95% prediction ranges." : "",
     axis.key === "speed" ? ["Failed retry attempts and resume gaps are excluded. Each batch counts as one request.", getRequestDurationSourceNote(runs)].filter(Boolean).join(" ") : "",
     entries.some((entry) => !entry.hasKnownValue) ? `Points without a known ${axis.noun} stand at the left, under "Unknown".` : "",
-    "Select a point for the details of its best run, or a legend entry to highlight it.",
+    groupBy === "none" ? "Select a point for the details of its run, or a legend entry to highlight it."
+      : "Select a point or a legend entry to keep it highlighted.",
   ].filter(Boolean);
   const details = document.createElement("details");
   details.className = "leaderboard-method";
@@ -7329,12 +7331,22 @@ function renderLeaderboardScatter(container, runs) {
     view.frontier = getRankedScatterParetoFrontier(entries, metricKey);
     view.frontier.forEach((entry) => { entry.pareto = true; });
   }
-  // Hovering previews one series; a selected legend entry stays highlighted.
+  view.togglePin = (key) => {
+    state.scatterPinnedSeries = state.scatterPinnedSeries === key ? null : key;
+    view.highlight(null);
+  };
+  // Hovering previews one series; a selected point or legend entry stays highlighted.
   view.highlight = (keys) => {
     const active = keys || (state.scatterPinnedSeries ? [state.scatterPinnedSeries] : null);
     container.classList.toggle("has-highlight", Boolean(active));
     const matches = (node) => active && active.some((key) => key === `model:${node.dataset.model}` || key === `task:${node.dataset.task}`);
     container.querySelectorAll(".time-series-point, .time-series-point-label").forEach((node) => node.classList.toggle("is-highlighted", Boolean(matches(node))));
+    if (groupBy !== "none") {
+      container.querySelectorAll(".time-series-point").forEach((node) => {
+        const key = groupBy === "task" ? `task:${node.dataset.task}` : `model:${node.dataset.model}`;
+        node.setAttribute("aria-pressed", String(state.scatterPinnedSeries === key));
+      });
+    }
     container.querySelectorAll(".scatter-legend-item").forEach((node) => {
       node.classList.toggle("is-highlighted", Boolean(active?.includes(node.dataset.legendKey)));
       node.setAttribute("aria-pressed", String(state.scatterPinnedSeries === node.dataset.legendKey));
@@ -8835,7 +8847,7 @@ function buildRadarAxisDataset(runs, metricKey, axisMode) {
       })
     : populatedSeries;
   const visibleCount = usesAutoRanking
-    ? getVisibleItemCount("radarVisibleSeriesCount", RADAR_MODEL_PAGE_SIZE, orderedSeries.length)
+    ? getVisibleItemCount("radarVisibleSeriesCount", Infinity, orderedSeries.length)
     : orderedSeries.length;
   const visibleSeries = orderedSeries.slice(0, visibleCount);
 
@@ -8844,6 +8856,7 @@ function buildRadarAxisDataset(runs, metricKey, axisMode) {
     series: visibleSeries,
     hiddenModelCount: Math.max(0, orderedSeries.length - visibleSeries.length),
     totalSeriesCount: orderedSeries.length,
+    canLimit: usesAutoRanking && orderedSeries.length > RADAR_MODEL_PAGE_SIZE,
   };
 }
 
@@ -9046,15 +9059,19 @@ function renderRadarPanel(panel, runs) {
   }
 
   const wrap = document.createElement("div");
-  wrap.className = "radar-wrap";
+  wrap.className = `radar-wrap${dataset.series.length > RADAR_MODEL_PAGE_SIZE ? " is-dense" : ""}`;
   const svg = buildRadarSvg(dataset.axes, dataset.series, metricKey, scaleMode);
   wrap.appendChild(svg);
 
   const legend = document.createElement("div");
   legend.className = "radar-legend";
+  const polygons = svg.querySelectorAll(".radar-series");
   dataset.series.forEach((row, idx) => {
     const entry = document.createElement("div");
     entry.className = "radar-legend-row";
+    entry.tabIndex = 0;
+    ["mouseenter", "focus"].forEach((type) => entry.addEventListener(type, () => setActiveRadarSeries(svg, polygons[idx])));
+    ["mouseleave", "blur"].forEach((type) => entry.addEventListener(type, () => setActiveRadarSeries(svg, null)));
     const line = document.createElement("span");
     line.className = "radar-legend-line";
     line.style.background = getRadarSeriesColor(idx);
@@ -9067,6 +9084,12 @@ function renderRadarPanel(panel, runs) {
   });
   wrap.appendChild(legend);
 
+  if (dataset.canLimit && !dataset.hiddenModelCount) {
+    els.viewActions.append(createViewAction("radar-limit", `Top ${RADAR_MODEL_PAGE_SIZE} only`, () => {
+      state.radarVisibleSeriesCount = RADAR_MODEL_PAGE_SIZE;
+      renderLeaderboard(state.filtered);
+    }));
+  }
   if (dataset.hiddenModelCount > 0) {
     wrap.appendChild(
       createMetricRevealControls({
@@ -9083,7 +9106,7 @@ function renderRadarPanel(panel, runs) {
           renderLeaderboard(state.filtered);
         },
         onShowAll: () => {
-          state.radarVisibleSeriesCount = dataset.totalSeriesCount;
+          state.radarVisibleSeriesCount = null;
           renderLeaderboard(state.filtered);
         },
       })
@@ -9826,7 +9849,7 @@ function applyLoadedResult(result) {
   state.warnings = result.warnings;
   state.expandedLeaderboardGroups = new Set();
   state.bestByTaskVisibleCount = BEST_BY_TASK_PAGE_SIZE;
-  state.radarVisibleSeriesCount = RADAR_MODEL_PAGE_SIZE;
+  state.radarVisibleSeriesCount = null;
 
   if (state.leaderboardTab !== "custom") {
     state.selectedTasks = sanitizeSelections(state.selectedTasks.map(normalizeDashboardTaskName), state.tasks);

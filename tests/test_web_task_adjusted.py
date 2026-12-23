@@ -275,6 +275,10 @@ class TaskAdjustedBrowserTests(unittest.TestCase):
                 ranked_legend = page.locator('.scatter-legend-item[data-legend-key="model:partial"]')
                 other_legend = page.locator('.scatter-legend-item[data-legend-key="model:low-coverage"]')
                 axis_select = page.locator("#scatterAxisSelect")
+                self.assertEqual(axis_select.input_value(), "prediction")
+                self.assertNotIn("priceMode=", page.url)
+                axis_select.select_option("price")
+                self.assertIn("priceMode=total", page.url)
                 self.assertEqual(page.locator(".scatter-legend h2").all_inner_texts(), ["Ranked models", "Too few tasks"])
                 self.assertEqual(ranked_legend.locator("> span").all_inner_texts(), ["1 partial", "–", "70.00"])
                 self.assertEqual(other_legend.locator("> span").all_inner_texts(), ["low-coverage", "–", "93.00"])
@@ -328,6 +332,16 @@ class TaskAdjustedBrowserTests(unittest.TestCase):
                 page.locator("#viewTitle").hover()
                 page.evaluate("document.activeElement.blur()")
                 self.assertEqual(page.locator(".time-series-point.is-highlighted").count(), 0)
+
+                # Model points do the same and never open a run.
+                partial_point.focus()
+                page.keyboard.press("Enter")
+                self.assertTrue(page.locator("#runModal").is_hidden())
+                self.assertEqual(partial_point.get_attribute("aria-pressed"), "true")
+                self.assertEqual(ranked_legend.get_attribute("aria-pressed"), "true")
+                page.keyboard.press("Enter")
+                self.assertEqual(partial_point.get_attribute("aria-pressed"), "false")
+                page.evaluate("document.activeElement.blur()")
 
                 def point_y(point):
                     return float(point.get_attribute("data-y"))
@@ -399,6 +413,13 @@ class TaskAdjustedBrowserTests(unittest.TestCase):
                 self.assertIn("scatterGroup=none", page.url)
                 page.locator("#scatterPointsSelect").select_option("task")
                 self.assertEqual(points.count(), len(TASKS))
+                points.first.press("Enter")
+                self.assertTrue(page.locator("#runModal").is_hidden())
+                points.first.press("Enter")
+                page.locator("#scatterPointsSelect").select_option("none")
+                points.first.press("Enter")
+                self.assertTrue(page.locator("#runModal").is_visible())
+                page.locator("#runModalClose").click()
                 page.locator("#scatterPointsSelect").select_option("model")
                 axis_select.select_option("price")
                 page.get_by_role("button", name="Fit to points", exact=True).click()
@@ -709,7 +730,7 @@ class TaskAdjustedBrowserTests(unittest.TestCase):
                 self.assertEqual(cross_model.get_attribute("aria-pressed"), "true")
                 same_model.click()
                 self.assertIn("agreement=same_model", page.url)
-                self.assertIn("v=4", page.url)
+                self.assertIn("v=5", page.url)
                 page.reload()
                 self.assertEqual(same_model.get_attribute("aria-pressed"), "true")
                 page.get_by_role("button", name="Radar", exact=True).click()
@@ -734,12 +755,15 @@ class TaskAdjustedBrowserTests(unittest.TestCase):
                 page.goto(base_url + "#tab=scatter&v=2")
                 page.reload()
                 self.assertEqual(page.locator("#scatterPointsSelect").input_value(), "none")
+                self.assertEqual(page.locator("#scatterAxisSelect").input_value(), "price")
                 page.evaluate("""localStorage.setItem('dhAIBench.metricsDashboard.state.v1', JSON.stringify({
-                    viewSettingsVersion: 2, leaderboardTab: 'scatter', leaderboardScatterGroupBy: 'none'
+                    viewSettingsVersion: 2, leaderboardTab: 'scatter', leaderboardScatterGroupBy: 'none',
+                    priceScatterCostMode: 'total'
                 }))""")
                 page.goto(base_url)
                 page.reload()
                 self.assertEqual(page.locator("#scatterPointsSelect").input_value(), "model")
+                self.assertEqual(page.locator("#scatterAxisSelect").input_value(), "prediction")
                 self.assertEqual(errors, [])
                 browser.close()
         finally:
