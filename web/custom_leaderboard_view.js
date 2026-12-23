@@ -6,7 +6,7 @@ function renderCustomLeaderboard(container, runs) {
   const settings = state.customLeaderboard;
   // Use the full loaded catalogue, not rank or the filtered rows, for stable styles.
   const modelNames = new Map(state.runs.map((run) => [api.modelIdentity(run).key, run.model]));
-  const seriesStyles = buildModelSeriesStyleMap([...modelNames.keys()].sort());
+  const seriesStyles = new Map([...modelNames].map(([key, model]) => [key, getModelSeriesStyle(model)]));
   const taskNames = state.selectedTasks.length ? state.selectedTasks
     : uniqueNonEmptyStrings([...state.tasks, ...Object.keys(settings.weights)]);
   let addedTask = false;
@@ -82,9 +82,9 @@ function renderCustomLeaderboard(container, runs) {
   };
   const coverageSettings = { metric: settings.metric };
   const taskCandidates = getMatchingRuns({ ignoreTasks: true });
-  const filteredModels = state.selectedModels.length
-    ? state.selectedModels
-    : uniqueNonEmptyStrings(taskCandidates.map((run) => run.model));
+  const candidateModels = uniqueNonEmptyStrings(taskCandidates.map((run) => run.model));
+  const filteredModels = !state.selectedModels.length ? candidateModels
+    : state.modelFilters.producers.length ? uniqueNonEmptyStrings([...state.selectedModels, ...candidateModels]) : state.selectedModels;
   const taskCoverage = api.calculate(taskCandidates.map(toRecord), state.tasks, coverageSettings);
   const sharedTasks = api.findSharedTasks(taskCoverage.rows, state.tasks, filteredModels);
   const modelCandidates = getMatchingRuns({ ignoreModels: true });
@@ -100,7 +100,7 @@ function renderCustomLeaderboard(container, runs) {
       });
       setSelectedTasks(tasks);
     }),
-    coverageAction("Models benchmarked on selected tasks", matchingModels, `Select models with an eligible ${metric} score for every selected task.`, setSelectedModels)
+    coverageAction("Models benchmarked on selected tasks", matchingModels, `Select models with an eligible ${metric} score for every selected task.`, (models) => setModelSelection({ models, producers: [] }))
   );
   coverage.append(coverageToggle, coverageActions);
   coverage.addEventListener("focusout", (event) => {
@@ -337,11 +337,7 @@ function renderCustomLeaderboard(container, runs) {
 
 function createCustomSeriesMarker(style) {
   const svg = createSvgNode("svg", { viewBox: "0 0 24 24", class: "custom-series-marker", "aria-hidden": "true", "data-shape": style.shape, "data-color": style.color });
-  appendTimeSeriesPointGlyph(svg, {
-    shape: style.shape, cx: 12, cy: 12, size: 15,
-    outlineColor: `color-mix(in srgb, ${style.color} 75%, var(--ink))`,
-    innerDotColor: "var(--ink)", innerDotRadius: 2.5, strokeWidth: 1.6,
-  });
+  svg.appendChild(buildTimeSeriesShape(style.shape, 12, 12, 17, style.color, "none"));
   return svg;
 }
 
@@ -468,11 +464,7 @@ function renderCustomLeaderboardScatter(container, rows, metric, onSelect, serie
     point.dataset.color = style.color;
     const marker = createSvgNode("g", { class: "custom-point-mark" });
     marker.appendChild(createSvgNode("circle", { cx: 0, cy: 0, r: 9, fill: "transparent" }));
-    appendTimeSeriesPointGlyph(marker, {
-      shape: style.shape, cx: 0, cy: 0, size: 12,
-      outlineColor: `color-mix(in srgb, ${style.color} 75%, var(--ink))`,
-      innerDotColor: "var(--ink)", innerDotRadius: 2, strokeWidth: 1.6,
-    });
+    marker.appendChild(buildTimeSeriesShape(style.shape, 0, 0, 12, style.color, "var(--bg)", 1));
     linkSeries(point, row);
     const connector = createSvgNode("line", { class: "custom-point-label-connector", "aria-hidden": "true" });
     const rank = createSvgNode("text", { class: "custom-point-label" });

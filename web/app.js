@@ -8,15 +8,16 @@ const AGREEMENT_CLUSTERS_FILENAME = "agreement_clusters.json";
 const METRICS_SERVER_DIR = "../data/metrics";
 const METRICS_SERVER_DIR_CANDIDATES = [METRICS_SERVER_DIR, "./metrics", "./data/metrics"];
 const MOBILE_LAYOUT_BREAKPOINT = 1100;
-const DESKTOP_SIDEBAR_EXPANDED_WIDTH = 420;
-const DESKTOP_SIDEBAR_COLLAPSED_WIDTH = 32;
-const MODEL_LEADERBOARD_SPLIT_MIN_WIDTH = 860;
+const DESKTOP_SIDEBAR_EXPANDED_WIDTH = 368;
+const DESKTOP_SIDEBAR_COLLAPSED_WIDTH = 72;
+const ACTIVE_FILTER_LIMIT = 12;
+const RUN_DOCK_MIN_WIDTH = 960;
 const BEST_BY_TASK_PAGE_SIZE = 16;
 const RADAR_MODEL_PAGE_SIZE = 8;
 const DEFAULT_RADAR_AXIS = "task";
 const DEFAULT_AGREEMENT_VIEW_MODE = "cross_model";
 const DEFAULT_SCATTER_GROUP_BY = "model";
-const VIEW_SETTINGS_VERSION = 3;
+const VIEW_SETTINGS_VERSION = 4;
 const mobileLayoutQuery =
   typeof window.matchMedia === "function"
     ? window.matchMedia(`(max-width: ${MOBILE_LAYOUT_BREAKPOINT}px)`)
@@ -52,6 +53,7 @@ const state = {
   tasks: [],
   models: [],
   modelProducers: new Map(),
+  modelProducerSets: new Map(),
   modelFacetOptions: { producers: [], providers: [] },
   tags: [],
   selectedTasks: [],
@@ -61,6 +63,11 @@ const state = {
   filterSearchQuery: "",
   taskPickerSort: "name",
   modelPickerSort: "name",
+  modelPickerGroup: "producer",
+  expandedModelGroups: new Set(),
+  collapsedFilterSections: [],
+  showAllActiveFilters: false,
+  legacyModelSelection: false,
   timeRanges: [{ from: "", to: "" }],
   selectedRunPath: null,
   sortBy: "accuracy",
@@ -78,13 +85,18 @@ const state = {
   leaderboardChartBestByTask: false,
   leaderboardChartTaskAdjusted: true,
   leaderboardModelLayout: "auto",
-  leaderboardModelFilter: "all",
+  leaderboardModelFilter: "auto",
   leaderboardModelSort: "rank",
-  leaderboardOtherModelSort: "observed",
   leaderboardScatterXAxis: "price",
   agreementRepresentativePolicy: "latest",
   scatterShowCi: true,
-  timeSeriesShowLabels: false,
+  // null shows labels only where few points share the plot.
+  timeSeriesShowLabels: null,
+  scatterShowMarkers: true,
+  scatterSplitTasks: false,
+  scatterFullScale: false,
+  scatterPinnedSeries: null,
+  scatterHollowModels: new Map(),
   timeSeriesViewport: null,
   priceScatterViewport: null,
   priceScatterCostMode: "total",
@@ -126,10 +138,8 @@ const els = {
   dashboardSidebar: document.querySelector("#dashboardSidebar"),
   dashboardSidebarScroll: document.querySelector("#dashboardSidebarScroll"),
   sidebarCollapseBtn: document.querySelector("#sidebarCollapseBtn"),
-  sidebarScrollUpOverlay: document.querySelector("#sidebarScrollUpOverlay"),
-  sidebarScrollDownOverlay: document.querySelector("#sidebarScrollDownOverlay"),
-  sidebarScrollUpBtn: document.querySelector("#sidebarScrollUpBtn"),
-  sidebarScrollDownBtn: document.querySelector("#sidebarScrollDownBtn"),
+  sidebarRail: document.querySelector("#sidebarRail"),
+  activeFilterBar: document.querySelector("#activeFilterBar"),
   resetFiltersBtn: document.querySelector("#resetFiltersBtn"),
   filterSearchInput: document.querySelector("#filterSearchInput"),
   mobileSidebarToggle: document.querySelector("#mobileSidebarToggle"),
@@ -137,24 +147,20 @@ const els = {
   sidebarCloseBtn: document.querySelector("#sidebarCloseBtn"),
   sidebarBackdrop: document.querySelector("#sidebarBackdrop"),
   taskPickerToggle: document.querySelector("#taskPickerToggle"),
-  taskPickerAction: document.querySelector("#taskPickerAction"),
   taskPickerCount: document.querySelector("#taskPickerCount"),
   taskPickerBody: document.querySelector("#taskPickerBody"),
   taskChoices: document.querySelector("#taskChoices"),
-  taskSortToggles: document.querySelectorAll("#taskPickerBody .filter-sort-toggle"),
+  taskSortToggles: document.querySelectorAll('.filter-sort-toggle[aria-controls="taskChoices"]'),
   noTaskChoices: document.querySelector("#noTaskChoices"),
   clearTaskSelection: document.querySelector("#clearTaskSelection"),
   modelPickerToggle: document.querySelector("#modelPickerToggle"),
   modelPickerCount: document.querySelector("#modelPickerCount"),
   modelPickerBody: document.querySelector("#modelPickerBody"),
   modelChoices: document.querySelector("#modelChoices"),
-  modelSortToggles: document.querySelectorAll("#modelPickerBody .filter-sort-toggle"),
+  modelSortToggles: document.querySelectorAll('.filter-sort-toggle[aria-controls="modelChoices"]'),
   noModelChoices: document.querySelector("#noModelChoices"),
   clearModelSelection: document.querySelector("#clearModelSelection"),
-  modelFiltersToggle: document.querySelector("#modelFiltersToggle"),
-  modelFiltersPanel: document.querySelector("#modelFiltersPanel"),
-  modelProducerChoices: document.querySelector("#modelProducerChoices"),
-  modelProviderChoices: document.querySelector("#modelProviderChoices"),
+  modelGroupButtons: document.querySelectorAll("[data-model-group]"),
   openWeightsOnly: document.querySelector("#openWeightsOnly"),
   activeModelFilters: document.querySelector("#activeModelFilters"),
   runPickerCount: document.querySelector("#runPickerCount"),
@@ -166,7 +172,12 @@ const els = {
   leaderboardMetricField: document.querySelector(".leaderboard-metric-field"),
   hideNoAccuracy: document.querySelector("#hideNoAccuracy"),
   themeToggle: document.querySelector("#themeToggle"),
+  tagPickerToggle: document.querySelector("#tagPickerToggle"),
+  tagPickerCount: document.querySelector("#tagPickerCount"),
+  tagPickerBody: document.querySelector("#tagPickerBody"),
   tagChips: document.querySelector("#tagChips"),
+  noTagChoices: document.querySelector("#noTagChoices"),
+  clearTagSelection: document.querySelector("#clearTagSelection"),
   heroSummary: document.querySelector("#heroSummary"),
   sourceMessage: document.querySelector("#sourceMessage"),
   sourceMenu: document.querySelector("#sourceMenu"),
@@ -185,6 +196,11 @@ const els = {
   sourceStatus: document.querySelector("#sourceStatus"),
   sourceWarnings: document.querySelector("#sourceWarnings"),
   catalogueNotice: document.querySelector("#catalogueNotice"),
+  viewTitle: document.querySelector("#viewTitle"),
+  viewFilters: document.querySelector("#viewFilters"),
+  viewActions: document.querySelector("#viewActions"),
+  leaderboardCard: document.querySelector(".leaderboard-card"),
+  runDock: document.querySelector("#runDock"),
   leaderboardTabs: document.querySelector("#leaderboardTabs"),
   leaderboardGroupSwitch: document.querySelector("#leaderboardGroupSwitch"),
   leaderboardChartToggle: document.querySelector("#leaderboardChartToggle"),
@@ -194,7 +210,6 @@ const els = {
   leaderboardMethod: document.querySelector("#leaderboardMethod"),
   leaderboardChart: document.querySelector("#leaderboardChart"),
   runModal: document.querySelector("#runModal"),
-  runModalTitle: document.querySelector("#runModalTitle"),
   runModalMeta: document.querySelector("#runModalMeta"),
   runModalContent: document.querySelector("#runModalContent"),
   runModalClose: document.querySelector("#runModalClose"),
@@ -206,10 +221,12 @@ const els = {
   barRowTemplate: document.querySelector("#barRowTemplate"),
 };
 
-const sidebarFilterPanels = [
-  { toggle: els.modelFiltersToggle, panel: els.modelFiltersPanel },
-  { toggle: els.runFiltersToggle, panel: els.runFiltersPanel },
-];
+const filterSections = {
+  tasks: { toggle: els.taskPickerToggle, panel: els.taskPickerBody },
+  models: { toggle: els.modelPickerToggle, panel: els.modelPickerBody },
+  runs: { toggle: els.runFiltersToggle, panel: els.runFiltersPanel },
+  tags: { toggle: els.tagPickerToggle, panel: els.tagPickerBody },
+};
 
 const METRIC_KEYS = new Set(["accuracy", "cohen_kappa", "macro_f1", "macro_precision", "macro_recall", "calibration_ece"]);
 const PERCENT_METRIC_KEYS = new Set([
@@ -228,7 +245,7 @@ const AGREEMENT_VIEW_MODE_KEYS = new Set(["same_model", "cross_model"]);
 const AGREEMENT_SORT_KEYS = new Set(["task", "count", "alpha"]);
 const LEADERBOARD_CHART_GROUP_BY_KEYS = new Set(["none", "model", "task"]);
 const MODEL_LEADERBOARD_LAYOUT_KEYS = new Set(["auto", "table", "chart"]);
-const MODEL_LEADERBOARD_FILTER_KEYS = new Set(["all", "ranked", "other", "missing"]);
+const MODEL_LEADERBOARD_FILTER_KEYS = new Set(["auto", "all", "ranked", "other", "missing"]);
 const MODEL_LEADERBOARD_SORT_KEYS = new Set(["rank", "observed", "coverage"]);
 const LEADERBOARD_SCATTER_X_AXIS_KEYS = new Set(["price", "time"]);
 const PRICE_SCATTER_COST_MODE_KEYS = new Set(["total", "per_prompt"]);
@@ -246,7 +263,6 @@ const LEADERBOARD_TABLE_METRICS = [
 const DEFAULT_LEADERBOARD_TABLE_COLUMNS = ["run", "timestamp", ...LEADERBOARD_TABLE_METRICS];
 const SORT_DIRECTIONS = new Set(["asc", "desc"]);
 let leaderboardMetricsScrollCleanup = null;
-let modelLeaderboardResizeObserver = null;
 let scatterLayoutResizeObserver = null;
 let urlStateSyncEnabled = false;
 let shareButtonResetTimer = null;
@@ -308,10 +324,61 @@ const RADAR_SCALE_LABELS = {
 };
 
 const LEADERBOARD_CHART_GROUP_BY_LABELS = {
-  none: "No Group",
   model: "Model",
   task: "Task",
+  none: "No group",
 };
+
+const METRIC_PHRASES = {
+  accuracy: "accuracy",
+  cohen_kappa: "Cohen's kappa",
+  macro_f1: "macro F1",
+  macro_precision: "macro precision",
+  macro_recall: "macro recall",
+  calibration_ece: "calibration error (ECE)",
+};
+
+// The icons are symbols in index.html, named after the tab keys.
+const LEADERBOARD_TABS = {
+  chart: "Leaderboard",
+  table: "Runs",
+  scatter: "Scatter",
+  radar: "Radar",
+  agreement: "Agreement",
+};
+
+// Each axis reads one value per run. Prices and durations use a compressed scale.
+const SCATTER_AXES = {
+  price: {
+    label: "Price per task", phrase: "price", noun: "price", title: "estimated price per task in USD",
+    note: "Estimated price per task in USD, compressed scale.", missing: "–", unknown: "Unknown price",
+    viewportKey: "priceScatterViewport", value: (run) => getPriceScatterValueForRun(run, "total"),
+    format: (value) => formatDetailedUsd(Number(value.toPrecision(4))), short: formatScatterUsd, tick: formatUsdTick,
+  },
+  prediction: {
+    label: "Price per 1,000 predictions", phrase: "price per 1,000 predictions", noun: "price",
+    title: "estimated price per 1,000 predictions in USD",
+    note: "Estimated price per 1,000 predictions in USD, compressed scale.", missing: "–", unknown: "Unknown price",
+    viewportKey: "priceScatterViewport", value: (run) => getPriceScatterValueForRun(run, "per_prompt"),
+    format: (value) => `${formatDetailedUsd(Number(value.toPrecision(4)))} per 1,000 predictions`, short: formatScatterUsd, tick: formatUsdTick,
+  },
+  date: {
+    label: "Date", phrase: "date", noun: "date", title: "date of the latest scored run",
+    note: "Date of the latest scored run.", missing: "–", unknown: "Unknown date",
+    linear: true, latest: true,
+    viewportKey: "timeSeriesViewport", value: (run) => parseRunTimestampMs(run),
+    format: (value) => formatTs(new Date(value).toISOString()), short: formatScatterDate,
+  },
+  speed: {
+    label: "Seconds per request", phrase: "speed", noun: "speed", title: "mean seconds per successful request",
+    note: "Mean seconds per successful request, compressed scale. Further left is faster.", missing: "–", unknown: "Unknown speed",
+    viewportKey: "speedScatterViewport", value: getAverageSpeedForRun,
+    format: (value) => `${formatNum(value, 3)} s/request`, short: (value) => `${formatNum(value, value < 10 ? 2 : 0)} s`,
+    tick: (value) => `${formatNum(value, 4)} s`,
+  },
+};
+
+const SCATTER_POINT_LABELS = { model: "Models", task: "Tasks", none: "Single runs" };
 
 function supportsDirectoryPicker() {
   return typeof window.showDirectoryPicker === "function";
@@ -492,10 +559,16 @@ function formatTimeRangeDisplayDate(value) {
     return "Set date";
   }
   return new Date(ms).toLocaleDateString(getPreferredLocales(), {
-    day: "2-digit",
-    month: "2-digit",
+    day: "numeric",
+    month: "short",
     year: "numeric",
   });
+}
+
+function formatTimeRangeSummary(range) {
+  if (!range.to) return `from ${formatTimeRangeDisplayDate(range.from)}`;
+  if (!range.from) return `until ${formatTimeRangeDisplayDate(range.to)}`;
+  return `${formatTimeRangeDisplayDate(range.from)} to ${formatTimeRangeDisplayDate(range.to)}`;
 }
 
 function getActiveTimeRanges(ranges = state.timeRanges) {
@@ -795,24 +868,6 @@ function compareMetricNumbers(valueA, valueB, metricKey) {
   return isLowerBetterMetric(metricKey) ? valueA - valueB : valueB - valueA;
 }
 
-function compareNullableNumbers(valueA, valueB) {
-  const aValid = typeof valueA === "number" && Number.isFinite(valueA);
-  const bValid = typeof valueB === "number" && Number.isFinite(valueB);
-  if (!aValid && !bValid) {
-    return 0;
-  }
-  if (!aValid) {
-    return 1;
-  }
-  if (!bValid) {
-    return -1;
-  }
-  if (valueA === valueB) {
-    return 0;
-  }
-  return valueA < valueB ? -1 : 1;
-}
-
 function getPreferredMetricValue(values, metricKey) {
   const numeric = (values || []).filter((value) => typeof value === "number" && Number.isFinite(value));
   if (!numeric.length) {
@@ -859,11 +914,15 @@ function getLeaderboardMetricsTableRunLabel(run) {
   return `${run.task} / ${getRunModelDisplayName(run)}`;
 }
 
+function hasSingleModelSelection() {
+  return state.selectedModels.length === 1 && !state.modelFilters.producers.length;
+}
+
 function getSelectionAwareScatterModelLabel(run) {
   if (!run) {
     return "";
   }
-  if (state.selectedModels.length !== 1) {
+  if (!hasSingleModelSelection()) {
     return getRunModelDisplayName(run);
   }
   return getRunEffortSuffix(run);
@@ -885,36 +944,6 @@ function getSelectionAwareScatterRunLabel(run) {
     parts.push(modelLabel);
   }
   return parts.join(" | ");
-}
-
-function getSelectionAwareGroupedScatterBaseLabel(entry, groupBy) {
-  if (!entry) {
-    return "";
-  }
-  if (groupBy === "none") {
-    return getSelectionAwareScatterRunLabel(entry.representativeRun);
-  }
-  if (groupBy === "task") {
-    return state.selectedTasks.length === 1 ? "" : asTrimmedString(entry.label);
-  }
-  if (groupBy === "model") {
-    if (state.selectedModels.length === 1) {
-      return getSharedRunEffortSuffix(entry.runs);
-    }
-    return asTrimmedString(entry.label);
-  }
-  return asTrimmedString(entry.label);
-}
-
-function buildGroupedScatterPointLabelText(entry, groupBy, valueLabelText) {
-  const baseLabel = getSelectionAwareGroupedScatterBaseLabel(entry, groupBy);
-  if (baseLabel) {
-    return `${baseLabel}${entry.count > 1 ? ` (${entry.count})` : ""} | ${valueLabelText}`;
-  }
-  if (entry.count > 1) {
-    return `${formatNum(entry.count, 0)} run(s) | ${valueLabelText}`;
-  }
-  return valueLabelText;
 }
 
 function normalizeLeaderboardTableColumns(selection) {
@@ -2239,6 +2268,8 @@ function persistUiState() {
     filterSearchQuery: state.filterSearchQuery,
     taskPickerSort: state.taskPickerSort,
     modelPickerSort: state.modelPickerSort,
+    modelPickerGroup: state.modelPickerGroup,
+    collapsedFilterSections: state.collapsedFilterSections,
     timeRanges: normalizeTimeRanges(state.timeRanges),
     desktopSidebarCollapsed: state.desktopSidebarCollapsed,
     sortBy: state.sortBy,
@@ -2257,11 +2288,13 @@ function persistUiState() {
     leaderboardModelLayout: state.leaderboardModelLayout,
     leaderboardModelFilter: state.leaderboardModelFilter,
     leaderboardModelSort: state.leaderboardModelSort,
-    leaderboardOtherModelSort: state.leaderboardOtherModelSort,
     leaderboardScatterXAxis: state.leaderboardScatterXAxis,
     agreementRepresentativePolicy: state.agreementRepresentativePolicy,
     scatterShowCi: state.scatterShowCi,
     timeSeriesShowLabels: state.timeSeriesShowLabels,
+    scatterShowMarkers: state.scatterShowMarkers,
+    scatterSplitTasks: state.scatterSplitTasks,
+    scatterFullScale: state.scatterFullScale,
     timeSeriesViewport: state.timeSeriesViewport,
     priceScatterViewport: state.priceScatterViewport,
     priceScatterCostMode: state.priceScatterCostMode,
@@ -2301,6 +2334,7 @@ function restoreUiState() {
         state.selectedModels = [payload.selectedModel];
       }
       state.modelFilters = normalizeModelFilters(payload.modelFilters);
+      state.legacyModelSelection = !(payload.viewSettingsVersion >= 4);
       if (Array.isArray(payload.selectedTags)) {
         state.selectedTags = uniqueNonEmptyStrings(payload.selectedTags);
       }
@@ -2309,6 +2343,12 @@ function restoreUiState() {
       }
       state.taskPickerSort = normalizePickerSort(payload.taskPickerSort, payload.sortTasksByRunCount);
       state.modelPickerSort = normalizePickerSort(payload.modelPickerSort, payload.sortModelsByRunCount);
+      if (["producer", "provider", "none"].includes(payload.modelPickerGroup)) {
+        state.modelPickerGroup = payload.modelPickerGroup;
+      }
+      if (Array.isArray(payload.collapsedFilterSections)) {
+        state.collapsedFilterSections = payload.collapsedFilterSections.filter((key) => Object.hasOwn(filterSections, key));
+      }
       if (Array.isArray(payload.timeRanges)) {
         state.timeRanges = normalizeTimeRanges(payload.timeRanges);
       }
@@ -2381,14 +2421,13 @@ function restoreUiState() {
       if (MODEL_LEADERBOARD_LAYOUT_KEYS.has(payload.leaderboardModelLayout)) {
         state.leaderboardModelLayout = payload.leaderboardModelLayout;
       }
-      if (MODEL_LEADERBOARD_FILTER_KEYS.has(payload.leaderboardModelFilter)) {
+      // "All" was the automatic default before version 4.
+      if (MODEL_LEADERBOARD_FILTER_KEYS.has(payload.leaderboardModelFilter) &&
+        (payload.viewSettingsVersion >= 4 || payload.leaderboardModelFilter !== "all")) {
         state.leaderboardModelFilter = payload.leaderboardModelFilter;
       }
       if (MODEL_LEADERBOARD_SORT_KEYS.has(payload.leaderboardModelSort)) {
         state.leaderboardModelSort = payload.leaderboardModelSort;
-      }
-      if (["observed", "coverage"].includes(payload.leaderboardOtherModelSort)) {
-        state.leaderboardOtherModelSort = payload.leaderboardOtherModelSort;
       }
       if (
         typeof payload.leaderboardScatterXAxis === "string" &&
@@ -2405,9 +2444,12 @@ function restoreUiState() {
       if (typeof payload.scatterShowCi === "boolean") {
         state.scatterShowCi = payload.scatterShowCi;
       }
-      if (typeof payload.timeSeriesShowLabels === "boolean") {
+      if (payload.timeSeriesShowLabels === true || (payload.viewSettingsVersion >= 4 && payload.timeSeriesShowLabels === false)) {
         state.timeSeriesShowLabels = payload.timeSeriesShowLabels;
       }
+      ["scatterShowMarkers", "scatterSplitTasks", "scatterFullScale"].forEach((key) => {
+        if (typeof payload[key] === "boolean") state[key] = payload[key];
+      });
       if (payload.timeSeriesViewport && typeof payload.timeSeriesViewport === "object") {
         state.timeSeriesViewport = payload.timeSeriesViewport;
       }
@@ -2424,6 +2466,7 @@ function restoreUiState() {
       ) {
         state.priceScatterCostMode = payload.priceScatterCostMode;
       }
+      if (!(payload.viewSettingsVersion >= 4)) convertLegacyScatterViewports();
       if (RADAR_AXIS_KEYS.has(payload.radarAxis) && (currentViewDefaults || payload.radarAxis !== "tag")) {
         state.radarAxis = payload.radarAxis;
       }
@@ -2645,14 +2688,11 @@ function buildShareSearchParams() {
   if (state.leaderboardModelLayout !== "auto") {
     params.set("modelLayout", state.leaderboardModelLayout);
   }
-  if (state.leaderboardModelFilter !== "all") {
+  if (state.leaderboardModelFilter !== "auto") {
     params.set("modelFilter", state.leaderboardModelFilter);
   }
   if (state.leaderboardModelSort !== "rank") {
     params.set("modelSort", state.leaderboardModelSort);
-  }
-  if (state.leaderboardOtherModelSort !== "observed") {
-    params.set("otherSort", state.leaderboardOtherModelSort);
   }
   if (state.leaderboardScatterXAxis !== "price") {
     params.set("scatterX", state.leaderboardScatterXAxis);
@@ -2660,9 +2700,12 @@ function buildShareSearchParams() {
   if (!state.scatterShowCi) {
     params.set("scatterCi", "0");
   }
-  if (state.timeSeriesShowLabels) {
-    params.set("tsLabels", "1");
+  if (state.timeSeriesShowLabels !== null) {
+    params.set("tsLabels", state.timeSeriesShowLabels ? "1" : "0");
   }
+  if (!state.scatterShowMarkers) params.set("scatterMarkers", "0");
+  if (state.scatterSplitTasks) params.set("scatterSplit", "1");
+  if (state.scatterFullScale) params.set("scatterFull", "1");
   if (state.timeScatterMode !== "date") {
     params.set("timeMode", state.timeScatterMode);
   }
@@ -2759,6 +2802,9 @@ function applyShareStateFromUrl() {
     "scatterX",
     "scatterCi",
     "tsLabels",
+    "scatterMarkers",
+    "scatterSplit",
+    "scatterFull",
     "priceMode",
     "timeMode",
     "speedZoom",
@@ -2806,9 +2852,8 @@ function applyShareStateFromUrl() {
   state.leaderboardChartBestByTask = false;
   state.leaderboardChartTaskAdjusted = parseBoolParam(params, "taskAdjusted", true);
   state.leaderboardModelLayout = "auto";
-  state.leaderboardModelFilter = "all";
+  state.leaderboardModelFilter = "auto";
   state.leaderboardModelSort = "rank";
-  state.leaderboardOtherModelSort = "observed";
   if (MODEL_LEADERBOARD_LAYOUT_KEYS.has(params.get("modelLayout"))) {
     state.leaderboardModelLayout = params.get("modelLayout");
   }
@@ -2818,13 +2863,13 @@ function applyShareStateFromUrl() {
   if (MODEL_LEADERBOARD_SORT_KEYS.has(params.get("modelSort"))) {
     state.leaderboardModelSort = params.get("modelSort");
   }
-  if (["observed", "coverage"].includes(params.get("otherSort"))) {
-    state.leaderboardOtherModelSort = params.get("otherSort");
-  }
   state.leaderboardScatterXAxis = "price";
   state.agreementRepresentativePolicy = "latest";
   state.scatterShowCi = true;
-  state.timeSeriesShowLabels = false;
+  state.timeSeriesShowLabels = null;
+  state.scatterShowMarkers = parseBoolParam(params, "scatterMarkers", true);
+  state.scatterSplitTasks = parseBoolParam(params, "scatterSplit", false);
+  state.scatterFullScale = parseBoolParam(params, "scatterFull", false);
   state.timeSeriesViewport = null;
   state.priceScatterViewport = null;
   state.priceScatterCostMode = "total";
@@ -2843,6 +2888,7 @@ function applyShareStateFromUrl() {
     providers: getRepeatedParamValues(params, "provider"),
     openWeightsOnly: parseBoolParam(params, "openWeights", false),
   };
+  state.legacyModelSelection = !(Number(params.get("v")) >= 4);
   state.selectedTags = getRepeatedParamValues(params, "tag");
 
   if (params.has("q")) {
@@ -2928,6 +2974,7 @@ function applyShareStateFromUrl() {
   if (priceZoom) {
     state.priceScatterViewport = priceZoom;
   }
+  if (!(Number(params.get("v")) >= 4)) convertLegacyScatterViewports();
 
   const runPath = asTrimmedString(params.get("run"));
   if (runPath) {
@@ -2993,10 +3040,12 @@ function setShareButtonStatus(message) {
   els.shareUrlBtn.title = message;
   els.shareUrlBtn.setAttribute("aria-label", message);
   els.shareButtonLabel.textContent = message;
+  els.shareButtonLabel.classList.add("is-status");
   shareButtonResetTimer = window.setTimeout(() => {
     els.shareUrlBtn.title = "Copy Share Link";
     els.shareUrlBtn.setAttribute("aria-label", "Copy Share Link");
     els.shareButtonLabel.textContent = "Share";
+    els.shareButtonLabel.classList.remove("is-status");
   }, 1600);
 }
 
@@ -3021,44 +3070,6 @@ function supportsDesktopSidebarCollapse() {
   return !isMobileLayout();
 }
 
-function shouldUseDesktopSidebarScrollAffordances() {
-  return supportsDesktopSidebarCollapse() && !state.desktopSidebarCollapsed;
-}
-
-function updateSidebarScrollAffordances() {
-  const upOverlay = els.sidebarScrollUpOverlay;
-  const downOverlay = els.sidebarScrollDownOverlay;
-  const scrollEl = els.dashboardSidebarScroll;
-  if (!upOverlay || !downOverlay || !scrollEl) {
-    return;
-  }
-
-  if (!shouldUseDesktopSidebarScrollAffordances()) {
-    upOverlay.hidden = true;
-    downOverlay.hidden = true;
-    return;
-  }
-
-  const maxScrollTop = Math.max(scrollEl.scrollHeight - scrollEl.clientHeight, 0);
-  const hasOverflow = maxScrollTop > 16;
-  const showUp = hasOverflow && scrollEl.scrollTop > 8;
-  const showDown = hasOverflow && maxScrollTop - scrollEl.scrollTop > 8;
-  upOverlay.hidden = !showUp;
-  downOverlay.hidden = !showDown;
-}
-
-function scrollSidebarByPage(direction) {
-  const scrollEl = els.dashboardSidebarScroll;
-  if (!scrollEl) {
-    return;
-  }
-  const delta = Math.max(scrollEl.clientHeight * 0.8, 80) * direction;
-  scrollEl.scrollBy({
-    top: delta,
-    behavior: "smooth",
-  });
-}
-
 function applySidebarLayoutState() {
   const mobile = isMobileLayout();
   const collapsed = !mobile && state.desktopSidebarCollapsed;
@@ -3070,20 +3081,39 @@ function applySidebarLayoutState() {
     `${collapsed ? DESKTOP_SIDEBAR_COLLAPSED_WIDTH : DESKTOP_SIDEBAR_EXPANDED_WIDTH}px`
   );
 
-  if (els.sidebarCollapseBtn) {
-    els.sidebarCollapseBtn.setAttribute("aria-expanded", collapsed ? "false" : "true");
-    els.sidebarCollapseBtn.setAttribute("aria-label", collapsed ? "Expand filters" : "Collapse filters");
-    els.sidebarCollapseBtn.title = collapsed ? "Expand filters" : "Collapse filters";
-  }
+  els.sidebarCollapseBtn.setAttribute("aria-expanded", collapsed ? "false" : "true");
+  els.sidebarCollapseBtn.title = collapsed ? "Expand filters" : "Collapse filters";
+  renderSidebarRail();
 
   els.mobileSidebarToggle.setAttribute("aria-expanded", String(mobileOpen));
   const sidebarHidden = collapsed || (mobile && !mobileOpen);
   els.dashboardSidebar.setAttribute("aria-hidden", String(sidebarHidden));
   els.dashboardSidebar.inert = sidebarHidden;
+}
 
-  requestAnimationFrame(() => {
-    updateSidebarScrollAffordances();
-  });
+// The collapsed sidebar keeps showing how many filters each section applies.
+function renderSidebarRail() {
+  const { producers, providers, openWeightsOnly } = state.modelFilters;
+  const counts = [
+    ["Tasks", state.selectedTasks.length],
+    ["Models", state.selectedModels.length + producers.length + providers.length + (openWeightsOnly ? 1 : 0)],
+    ["Runs", getActiveTimeRanges().length + (state.hideNoAccuracy ? 1 : 0)],
+    ["Tags", state.selectedTags.length],
+  ];
+  els.sidebarRail.replaceChildren(...counts.map(([label, count]) => {
+    const item = document.createElement("span");
+    item.append(label);
+    if (count) {
+      const value = document.createElement("strong");
+      value.textContent = ` ${count}`;
+      item.append(value);
+    }
+    return item;
+  }));
+  const active = counts.filter(([, count]) => count).map(([label, count]) => `${count} ${label.toLowerCase()}`);
+  els.sidebarCollapseBtn.setAttribute("aria-label", !document.body.classList.contains("desktop-sidebar-collapsed")
+    ? "Collapse filters"
+    : `Expand filters${active.length ? `, active: ${active.join(", ")}` : ""}`);
 }
 
 function setDesktopSidebarCollapsed(nextCollapsed) {
@@ -3133,10 +3163,9 @@ function hasResettableFilterState() {
 }
 
 function updateResetFiltersButton() {
-  if (!els.resetFiltersBtn) {
-    return;
-  }
-  els.resetFiltersBtn.disabled = !hasResettableFilterState();
+  const resettable = hasResettableFilterState();
+  els.resetFiltersBtn.disabled = !resettable;
+  els.activeFilterBar.hidden = !resettable;
 }
 
 function sanitizeSelections(selectedValues, allowedValues) {
@@ -3155,9 +3184,39 @@ function setSelectedTasks(values) {
 }
 
 function setSelectedModels(values) {
-  state.selectedModels = sanitizeSelections(values, state.models);
-  persistUiState();
-  render();
+  setModelSelection({ models: values });
+}
+
+// Ticked models and ticked producers are combined with OR, so both are always
+// written together. The provider filter still narrows the result.
+function setModelSelection({
+  models = state.selectedModels,
+  producers = state.modelFilters.producers,
+  providers = state.modelFilters.providers,
+}) {
+  state.selectedModels = sanitizeSelections(models, state.models);
+  setModelFilters({ ...state.modelFilters, producers, providers });
+}
+
+function getModelProducers(model) {
+  return state.modelProducerSets.get(model) || new Set();
+}
+
+function isModelTicked(model) {
+  return state.selectedModels.includes(model)
+    || state.modelFilters.producers.some((producer) => getModelProducers(model).has(producer));
+}
+
+// Links and settings saved before version 4 combined producers and models with
+// AND. Keep the runs they showed by naming the models that passed both.
+function convertLegacyModelSelection() {
+  const { producers } = state.modelFilters;
+  if (!state.legacyModelSelection) return;
+  state.legacyModelSelection = false;
+  if (!producers.length || !state.selectedModels.length) return;
+  const both = state.selectedModels.filter((model) => producers.some((producer) => getModelProducers(model).has(producer)));
+  if (both.length) state.selectedModels = both;
+  state.modelFilters.producers = [];
 }
 
 function normalizeModelFilters(filters) {
@@ -3174,14 +3233,15 @@ function setModelFilters(filters) {
   render();
 }
 
-function hasModelFilters() {
-  const { producers, providers, openWeightsOnly } = state.modelFilters;
-  return Boolean(producers.length || providers.length || openWeightsOnly);
-}
-
 function matchesModelFilters(run, options) {
   const { producers, providers, openWeightsOnly } = state.modelFilters;
-  return (options.ignoreProducers === true || !producers.length || producers.includes(run.modelProducer)) &&
+  const names = state.selectedModels;
+  // Named models only hide rows, so views that rank against the wider set
+  // ignore them. Producers on their own do narrow that set.
+  const activeNames = options.ignoreModels === true ? [] : names;
+  const activeProducers = options.ignoreProducers === true || (options.ignoreModels === true && names.length) ? [] : producers;
+  return ((!activeNames.length && !activeProducers.length)
+      || activeNames.includes(run.model) || activeProducers.includes(run.modelProducer)) &&
     (options.ignoreProviders === true || !providers.length || providers.includes(run.apiProvider)) &&
     (options.ignoreOpenWeights === true || !openWeightsOnly || run.openWeights);
 }
@@ -3207,20 +3267,56 @@ function getFilterSearchMatches(options, searchText = (value) => value) {
     : options);
 }
 
-function setPickerExpanded(toggle, panel, expanded) {
-  toggle.setAttribute("aria-expanded", String(expanded));
-  panel.hidden = !expanded;
-  requestAnimationFrame(updateSidebarScrollAffordances);
+function setPickerExpanded(section, expanded) {
+  section.toggle.setAttribute("aria-expanded", String(expanded));
+  section.panel.hidden = !expanded;
 }
 
-function setTaskPickerExpanded(expanded) {
-  setPickerExpanded(els.taskPickerToggle, els.taskPickerBody, expanded);
-  els.taskPickerAction.textContent = expanded ? "Hide tasks" : "Show tasks";
+function setFilterSectionExpanded(key, expanded) {
+  const collapsed = new Set(state.collapsedFilterSections);
+  if (expanded) collapsed.delete(key);
+  else collapsed.add(key);
+  state.collapsedFilterSections = [...collapsed];
+  setPickerExpanded(filterSections[key], expanded);
 }
 
-function setModelPickerExpanded(expanded) {
-  setPickerExpanded(els.modelPickerToggle, els.modelPickerBody, expanded);
-  els.modelPickerToggle.textContent = expanded ? "Hide models" : "Show models";
+function createFilterChoiceRow(choice) {
+  const box = document.createElement("input");
+  box.type = "checkbox";
+  box.value = choice.value;
+  const mark = document.createElement("span");
+  mark.className = "filter-choice-mark";
+  mark.setAttribute("aria-hidden", "true");
+  const name = document.createElement("span");
+  name.className = "filter-choice-name";
+  const label = document.createElement("label");
+  label.append(box, mark, name);
+  const coverage = document.createElement("span");
+  coverage.className = "filter-choice-coverage-count";
+  const runs = document.createElement("span");
+  runs.className = "filter-choice-run-count";
+  const counts = document.createElement("span");
+  counts.className = "filter-choice-counts";
+  counts.setAttribute("aria-hidden", "true");
+  if (!choice.group) {
+    label.className = "filter-choice";
+    const chart = document.createElement("span");
+    chart.className = "filter-choice-chart";
+    counts.append(chart, coverage, runs);
+    label.append(counts);
+    return label;
+  }
+  const row = document.createElement("div");
+  row.className = "filter-choice filter-choice-group";
+  box.dataset.facet = choice.group;
+  const toggle = document.createElement("button");
+  toggle.type = "button";
+  toggle.className = "filter-group-toggle";
+  toggle.dataset.groupKey = choice.key;
+  toggle.append(document.createElement("span"), createChevron());
+  counts.append(coverage, runs);
+  row.append(label, toggle, counts);
+  return row;
 }
 
 function renderFilterSearchControl() {
@@ -3239,20 +3335,17 @@ function setFilterSearchQuery(value) {
     return;
   }
   state.filterSearchQuery = nextValue;
+  const matches = {
+    tasks: renderTaskControls(),
+    models: renderModelControls(),
+    tags: renderTagControls(),
+  };
+  for (const [key, count] of Object.entries(matches)) {
+    if (nextValue && count) setFilterSectionExpanded(key, true);
+  }
   persistUiState();
   renderFilterSearchControl();
-  const taskMatches = renderTaskControls();
-  const modelMatches = renderModelControls();
-  if (nextValue && taskMatches) {
-    setTaskPickerExpanded(true);
-  }
-  if (nextValue && modelMatches) {
-    setModelPickerExpanded(true);
-  }
   updateResetFiltersButton();
-  requestAnimationFrame(() => {
-    updateSidebarScrollAffordances();
-  });
 }
 
 function setTimeRanges(ranges) {
@@ -3312,15 +3405,9 @@ function resetAllFilters() {
 }
 
 function toggleTagSelection(tag) {
-  if (tag === "ALL") {
-    setSelectedTags([]);
-    return;
-  }
-  if (state.selectedTags.includes(tag)) {
-    setSelectedTags(state.selectedTags.filter((value) => value !== tag));
-    return;
-  }
-  setSelectedTags([...state.selectedTags, tag]);
+  setSelectedTags(state.selectedTags.includes(tag)
+    ? state.selectedTags.filter((value) => value !== tag)
+    : [...state.selectedTags, tag]);
 }
 
 function setRadarAxis(axis) {
@@ -3346,8 +3433,11 @@ function setLeaderboardTab(tab) {
     return;
   }
   if (tab === "custom") state.customWeightsExpanded = false;
+  if (isRunDocked()) closeRunModal();
   state.leaderboardTab = tab;
   persistUiState();
+  renderTaskControls();
+  renderModelControls();
   renderLeaderboard(state.filtered);
 }
 
@@ -3362,21 +3452,10 @@ function setLeaderboardChartBestByTask(nextValue) {
   }
   persistUiState();
   renderLeaderboard(state.filtered);
-  els.leaderboardChartToggle.querySelector(".best-run-per-task-toggle")?.focus({ preventScroll: true });
 }
 
 function setLeaderboardChartTaskAdjusted(nextValue) {
   state.leaderboardChartTaskAdjusted = Boolean(nextValue);
-  persistUiState();
-  renderLeaderboard(state.filtered);
-  document.querySelector(".task-adjusted-toggle")?.focus({ preventScroll: true });
-}
-
-function setLeaderboardScatterXAxis(nextAxis) {
-  if (!LEADERBOARD_SCATTER_X_AXIS_KEYS.has(nextAxis) || state.leaderboardScatterXAxis === nextAxis) {
-    return;
-  }
-  state.leaderboardScatterXAxis = nextAxis;
   persistUiState();
   renderLeaderboard(state.filtered);
 }
@@ -3391,20 +3470,51 @@ function setScatterShowCi(nextValue) {
   renderLeaderboard(state.filtered);
 }
 
-function setTimeSeriesShowLabels(nextValue) {
-  state.timeSeriesShowLabels = Boolean(nextValue);
+function setScatterOption(key, value) {
+  state[key] = value;
   persistUiState();
   renderLeaderboard(state.filtered);
 }
 
-function setPriceScatterCostMode(nextMode) {
-  if (!PRICE_SCATTER_COST_MODE_KEYS.has(nextMode) || state.priceScatterCostMode === nextMode) {
-    return;
+function getScatterAxisKey() {
+  if (state.leaderboardScatterXAxis === "time") return state.timeScatterMode === "per_prediction" ? "speed" : "date";
+  return state.priceScatterCostMode === "per_prompt" ? "prediction" : "price";
+}
+
+function setScatterAxis(key) {
+  if (!Object.hasOwn(SCATTER_AXES, key) || key === getScatterAxisKey()) return;
+  if (key === "date" || key === "speed") {
+    state.leaderboardScatterXAxis = "time";
+    state.timeScatterMode = key === "speed" ? "per_prediction" : "date";
+  } else {
+    const mode = key === "prediction" ? "per_prompt" : "total";
+    // Both price measures share one stored zoom, so it cannot carry over.
+    if (state.priceScatterCostMode !== mode) state.priceScatterViewport = null;
+    state.leaderboardScatterXAxis = "price";
+    state.priceScatterCostMode = mode;
   }
-  state.priceScatterCostMode = nextMode;
-  state.priceScatterViewport = null;
   persistUiState();
   renderLeaderboard(state.filtered);
+}
+
+function setScatterViewport(viewport) {
+  const key = SCATTER_AXES[getScatterAxisKey()].viewportKey;
+  const next = normalizeTimeSeriesViewport(viewport);
+  if (!next && !state[key]) return;
+  setScatterOption(key, next);
+}
+
+// Before version 4 an "auto" viewport meant fitted axes, now the default, and
+// prices per prediction were not yet multiplied by 1,000.
+function convertLegacyScatterViewports() {
+  ["timeSeriesViewport", "priceScatterViewport", "speedScatterViewport"].forEach((key) => {
+    const viewport = normalizeTimeSeriesViewport(state[key]);
+    state[key] = viewport?.auto ? null : viewport;
+  });
+  if (state.priceScatterCostMode === "per_prompt" && state.priceScatterViewport) {
+    const { xMin, xMax, yMin, yMax } = state.priceScatterViewport;
+    state.priceScatterViewport = { xMin: xMin * 1000, xMax: xMax * 1000, yMin, yMax };
+  }
 }
 
 function normalizeTimeSeriesViewport(viewport) {
@@ -3424,84 +3534,73 @@ function normalizeTimeSeriesViewport(viewport) {
   return { xMin, xMax, yMin, yMax, ...(viewport.auto === true ? { auto: true } : {}) };
 }
 
-function setTimeSeriesViewport(nextViewport) {
-  state.timeSeriesViewport = normalizeTimeSeriesViewport(nextViewport);
-  persistUiState();
-  renderLeaderboard(state.filtered);
-}
-
-function resetTimeSeriesZoom() {
-  if (!state.timeSeriesViewport) {
-    return;
-  }
-  state.timeSeriesViewport = null;
-  persistUiState();
-  renderLeaderboard(state.filtered);
-}
-
-function setPriceScatterViewport(nextViewport) {
-  state.priceScatterViewport = normalizeTimeSeriesViewport(nextViewport);
-  persistUiState();
-  renderLeaderboard(state.filtered);
-}
-
-function resetPriceScatterZoom() {
-  if (!state.priceScatterViewport) {
-    return;
-  }
-  state.priceScatterViewport = null;
-  persistUiState();
-  renderLeaderboard(state.filtered);
-}
-
 function setFilterChoiceAvailability(input, available, title = "") {
-  input.disabled = !available && !input.checked;
-  const row = input.parentElement;
+  input.disabled = !available && !input.checked && !input.indeterminate;
+  const row = input.closest(".filter-choice, .checkbox");
   row.classList.toggle("is-unavailable", !available);
   row.title = available ? title : "No runs match this choice with the current filters.";
 }
 
-function renderFilterChoices(container, choices, selectedValues, coverageUnit) {
-  const selected = new Set(selectedValues);
+function createIcon(name) {
+  const svg = createSvgNode("svg", { class: "icon", "aria-hidden": "true" });
+  svg.appendChild(createSvgNode("use", { href: `#icon-${name}` }));
+  return svg;
+}
+
+function createChevron() {
+  const svg = createSvgNode("svg", { viewBox: "0 0 10 10", class: "chevron", "aria-hidden": "true" });
+  svg.appendChild(createSvgNode("path", { d: "M3 1.5L7 5L3 8.5" }));
+  return svg;
+}
+
+// Shift-click applies the clicked state to every choice since the last click.
+function createChecklistRange(container, selector) {
+  let anchorValue;
+  return {
+    reset() { anchorValue = undefined; },
+    changed(box, shiftKey) {
+      const visibleChoices = [...container.querySelectorAll(selector)];
+      const currentIndex = visibleChoices.indexOf(box);
+      const anchorIndex = visibleChoices.findIndex((choice) => choice.value === anchorValue);
+      anchorValue = box.value;
+      return shiftKey && anchorIndex >= 0
+        ? visibleChoices.slice(Math.min(anchorIndex, currentIndex), Math.max(anchorIndex, currentIndex) + 1).map((choice) => choice.value)
+        : [box.value];
+    },
+  };
+}
+
+function focusFirstChoice(container) {
+  container.querySelector("input[type=checkbox]:not(:disabled)")?.focus({ preventScroll: true });
+}
+
+function renderFilterChoices(container, choices, coverageUnit) {
   const previous = [...container.children];
-  const existing = new Map(previous.map((row) => [row.firstElementChild.value, row]));
-  const rows = choices.map(({ value, label = value, details = "", title = "", runCount, coverageCount, available = runCount !== 0 }) => {
-    let row = existing.get(value);
-    if (!row) {
-      row = document.createElement("label");
-      row.className = "filter-choice";
-      const box = document.createElement("input");
-      box.type = "checkbox";
-      box.value = value;
-      const copy = document.createElement("span");
-      const detail = document.createElement("small");
-      detail.className = "filter-choice-details";
-      copy.append(document.createElement("span"), detail);
-      row.append(box, copy);
-      if (runCount !== undefined) {
-        const coverage = document.createElement("span");
-        coverage.className = "filter-choice-coverage-count";
-        coverage.setAttribute("aria-hidden", "true");
-        const runs = document.createElement("span");
-        runs.className = "filter-choice-run-count";
-        runs.setAttribute("aria-hidden", "true");
-        row.append(coverage, runs);
-      }
-    }
-    const [box, copy, coverage, runs] = row.children;
-    box.checked = selected.has(value);
-    setFilterChoiceAvailability(box, available, title);
-    copy.firstElementChild.textContent = label;
-    copy.lastElementChild.textContent = details;
-    copy.lastElementChild.hidden = !details;
-    if (runs) {
-      const formattedCoverage = formatNum(coverageCount, 0);
-      const formattedRuns = formatNum(runCount, 0);
-      const coveredLabel = coverageCount === 1 ? coverageUnit : `${coverageUnit}s`;
-      const runsLabel = runCount === 1 ? "run" : "runs";
-      coverage.textContent = formattedCoverage;
-      runs.textContent = formattedRuns;
-      box.setAttribute("aria-description", `${formattedCoverage} ${coveredLabel}, ${formattedRuns} ${runsLabel}`);
+  const existing = new Map(previous.map((row) => [row.dataset.key, row]));
+  const rows = choices.map((choice) => {
+    const row = existing.get(choice.key) || createFilterChoiceRow(choice);
+    row.dataset.key = choice.key;
+    const box = row.querySelector("input");
+    box.checked = choice.checked;
+    box.indeterminate = Boolean(choice.partlyChecked);
+    setFilterChoiceAvailability(box, choice.runCount !== 0, choice.title || "");
+    row.querySelector(".filter-choice-name").textContent = choice.label;
+    row.querySelector(".filter-choice-mark").replaceChildren(...(choice.mark ? [choice.mark] : []));
+    const coverage = formatNum(choice.coverageCount, 0);
+    const runs = formatNum(choice.runCount, 0);
+    row.querySelector(".filter-choice-coverage-count").textContent = coverage;
+    row.querySelector(".filter-choice-run-count").textContent = runs;
+    box.setAttribute("aria-description", [
+      ...(choice.members ? [`${formatNum(choice.members, 0)} ${choice.members === 1 ? "model" : "models"}`] : []),
+      `${coverage} ${choice.coverageCount === 1 ? coverageUnit : `${coverageUnit}s`}`,
+      `${runs} ${choice.runCount === 1 ? "run" : "runs"}`,
+    ].join(", "));
+    row.querySelector(".filter-choice-chart")?.replaceChildren(...choice.chart);
+    const toggle = row.querySelector(".filter-group-toggle");
+    if (toggle) {
+      toggle.firstElementChild.textContent = formatNum(choice.members, 0);
+      toggle.setAttribute("aria-expanded", String(choice.expanded));
+      toggle.setAttribute("aria-label", `${choice.expanded ? "Hide" : "Show"} ${choice.label} models`);
     }
     return row;
   });
@@ -3544,201 +3643,177 @@ function setupFilterChoiceSort(toggles, stateKey, renderChoices) {
 }
 
 function setupFilterChecklist(container, clearButton, getSelection, setSelection) {
-  let anchorValue;
+  const range = createChecklistRange(container, "input[type=checkbox]:not(:disabled)");
   container.addEventListener("click", (event) => {
     const box = event.target;
     if (!box.matches("input[type=checkbox]:not(:disabled)")) {
       return;
     }
-    const visibleChoices = [...container.querySelectorAll("input[type=checkbox]:not(:disabled)")];
-    const currentIndex = visibleChoices.indexOf(box);
-    const anchorIndex = visibleChoices.findIndex((choice) => choice.value === anchorValue);
-    const changed = event.shiftKey && anchorIndex >= 0
-      ? visibleChoices.slice(Math.min(anchorIndex, currentIndex), Math.max(anchorIndex, currentIndex) + 1)
-      : [box];
     const selected = new Set(getSelection());
-    changed.forEach((choice) => {
+    range.changed(box, event.shiftKey).forEach((value) => {
       if (box.checked) {
-        selected.add(choice.value);
+        selected.add(value);
       } else {
-        selected.delete(choice.value);
+        selected.delete(value);
       }
     });
-    anchorValue = box.value;
     setSelection([...selected]);
   });
   clearButton.addEventListener("click", () => {
-    anchorValue = undefined;
+    range.reset();
     setSelection([]);
-    container.querySelector("input[type=checkbox]:not(:disabled)")?.focus({ preventScroll: true });
+    focusFirstChoice(container);
   });
 }
 
-function renderTimeRangeControls() {
-  if (!els.timeRangeList) {
+function setupModelChecklist() {
+  const range = createChecklistRange(els.modelChoices, "input[type=checkbox]:not(:disabled):not([data-facet])");
+  els.modelChoices.addEventListener("click", (event) => {
+    const toggle = event.target.closest(".filter-group-toggle");
+    if (toggle) {
+      const key = toggle.dataset.groupKey;
+      if (state.expandedModelGroups.has(key)) state.expandedModelGroups.delete(key);
+      else state.expandedModelGroups.add(key);
+      renderModelControls();
+      return;
+    }
+    const box = event.target;
+    if (!box.matches("input[type=checkbox]:not(:disabled)")) return;
+    if (box.dataset.facet) toggleModelFacet(box.dataset.facet, box.value, box.checked);
+    else setModelsTicked(range.changed(box, event.shiftKey), box.checked);
+  });
+  els.clearModelSelection.addEventListener("click", () => {
+    range.reset();
+    setModelSelection({ models: [], producers: [], providers: [] });
+    focusFirstChoice(els.modelChoices);
+  });
+  els.modelGroupButtons.forEach((button) => {
+    button.addEventListener("click", () => {
+      state.modelPickerGroup = button.dataset.modelGroup;
+      persistUiState();
+      renderModelControls();
+    });
+  });
+}
+
+function toggleModelFacet(facet, value, ticked) {
+  if (facet === "provider") {
+    const providers = state.modelFilters.providers.filter((provider) => provider !== value);
+    setModelSelection({ providers: ticked ? [...providers, value] : providers });
     return;
   }
+  const producers = state.modelFilters.producers.filter((producer) => producer !== value);
+  setModelSelection({
+    producers: ticked ? [...producers, value] : producers,
+    models: state.selectedModels.filter((model) => !getModelProducers(model).has(value)),
+  });
+}
 
+function setModelsTicked(models, ticked) {
+  const selected = new Set(state.selectedModels);
+  let { producers } = state.modelFilters;
+  if (ticked) {
+    models.filter((model) => !isModelTicked(model)).forEach((model) => selected.add(model));
+  } else {
+    // Dropping one model of a ticked producer keeps its other models ticked.
+    const split = producers.filter((producer) => models.some((model) => getModelProducers(model).has(producer)));
+    producers = producers.filter((producer) => !split.includes(producer));
+    state.models.filter((model) => split.some((producer) => getModelProducers(model).has(producer)))
+      .forEach((model) => selected.add(model));
+    models.forEach((model) => selected.delete(model));
+  }
+  setModelSelection({ models: [...selected], producers });
+}
+
+function countFilterRuns(runs, coverageKey) {
+  return { runCount: runs.length, covered: new Set(runs.map((run) => run[coverageKey])) };
+}
+
+function renderTimeRangeControls() {
   const ranges = normalizeTimeRanges(state.timeRanges);
-  const activeRanges = getActiveTimeRanges(ranges);
-  els.timeRangeList.innerHTML = "";
+  const editor = state.activeTimeRangeEditor;
 
-  ranges.forEach((range, index) => {
+  const createField = (range, index, key) => {
+    const name = key === "from" ? "start" : "end";
+    if (editor?.index === index && editor.key === key) {
+      const input = document.createElement("input");
+      input.type = "datetime-local";
+      input.className = "time-range-input";
+      input.setAttribute("aria-label", `Range ${name}`);
+      const primaryLocale = getPrimaryLocale();
+      if (primaryLocale) {
+        input.setAttribute("lang", primaryLocale);
+      }
+      input.value = formatDateTimeLocalInput(range[key]);
+      input.addEventListener("change", (event) => updateTimeRangeValue(index, key, event.target.value));
+      input.addEventListener("blur", () => {
+        if (state.activeTimeRangeEditor?.index === index && state.activeTimeRangeEditor.key === key) {
+          setActiveTimeRangeEditor(null, null);
+        }
+      });
+      requestAnimationFrame(() => {
+        input.focus();
+        if (typeof input.showPicker === "function") {
+          try {
+            input.showPicker();
+          } catch (_) {
+            // Ignore browsers that block programmatic picker opening.
+          }
+        }
+      });
+      return input;
+    }
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "btn time-range-display";
+    button.textContent = range[key] ? formatTimeRangeDisplayDate(range[key]) : key === "from" ? "Any start" : "Any end";
+    button.classList.toggle("is-empty", !range[key]);
+    button.title = range[key] ? formatTs(range[key]) : `Set ${name} date`;
+    button.addEventListener("click", () => setActiveTimeRangeEditor(index, key));
+    return button;
+  };
+
+  els.timeRangeList.replaceChildren(...ranges.map((range, index) => {
     const row = document.createElement("div");
     row.className = "time-range-row";
-
-    const fromField = document.createElement("div");
-    fromField.className = "field time-range-field";
-    const fromLabel = document.createElement("span");
-    fromLabel.textContent = "From";
-    fromField.appendChild(fromLabel);
-    const isEditingFrom =
-      state.activeTimeRangeEditor &&
-      state.activeTimeRangeEditor.index === index &&
-      state.activeTimeRangeEditor.key === "from";
-    if (isEditingFrom) {
-      const fromInput = document.createElement("input");
-      fromInput.type = "datetime-local";
-      fromInput.className = "time-range-input";
-      const primaryLocale = getPrimaryLocale();
-      if (primaryLocale) {
-        fromInput.setAttribute("lang", primaryLocale);
-      }
-      fromInput.value = formatDateTimeLocalInput(range.from);
-      fromInput.addEventListener("change", (event) => {
-        updateTimeRangeValue(index, "from", event.target.value);
-      });
-      fromInput.addEventListener("blur", () => {
-        if (
-          state.activeTimeRangeEditor &&
-          state.activeTimeRangeEditor.index === index &&
-          state.activeTimeRangeEditor.key === "from"
-        ) {
-          setActiveTimeRangeEditor(null, null);
-        }
-      });
-      fromField.appendChild(fromInput);
-      requestAnimationFrame(() => {
-        fromInput.focus();
-        if (typeof fromInput.showPicker === "function") {
-          try {
-            fromInput.showPicker();
-          } catch (_) {
-            // Ignore browsers that block programmatic picker opening.
-          }
-        }
-      });
-    } else {
-      const fromButton = document.createElement("button");
-      fromButton.type = "button";
-      fromButton.className = "btn time-range-display";
-      fromButton.textContent = formatTimeRangeDisplayDate(range.from);
-      fromButton.title = range.from ? formatTs(range.from) : "Set start date";
-      fromButton.addEventListener("click", () => setActiveTimeRangeEditor(index, "from"));
-      fromField.appendChild(fromButton);
+    row.append(createField(range, index, "from"), "to", createField(range, index, "to"));
+    if (ranges.length > 1 || isTimeRangeActive(range)) {
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.className = "btn time-range-remove";
+      remove.textContent = "×";
+      remove.title = "Remove range";
+      remove.setAttribute("aria-label", "Remove range");
+      remove.addEventListener("click", () => removeTimeRange(index));
+      row.append(remove);
     }
-
-    const toField = document.createElement("div");
-    toField.className = "field time-range-field";
-    const toLabel = document.createElement("span");
-    toLabel.textContent = "To";
-    toField.appendChild(toLabel);
-    const isEditingTo =
-      state.activeTimeRangeEditor &&
-      state.activeTimeRangeEditor.index === index &&
-      state.activeTimeRangeEditor.key === "to";
-    if (isEditingTo) {
-      const toInput = document.createElement("input");
-      toInput.type = "datetime-local";
-      toInput.className = "time-range-input";
-      const primaryLocale = getPrimaryLocale();
-      if (primaryLocale) {
-        toInput.setAttribute("lang", primaryLocale);
-      }
-      toInput.value = formatDateTimeLocalInput(range.to);
-      toInput.addEventListener("change", (event) => {
-        updateTimeRangeValue(index, "to", event.target.value);
-      });
-      toInput.addEventListener("blur", () => {
-        if (
-          state.activeTimeRangeEditor &&
-          state.activeTimeRangeEditor.index === index &&
-          state.activeTimeRangeEditor.key === "to"
-        ) {
-          setActiveTimeRangeEditor(null, null);
-        }
-      });
-      toField.appendChild(toInput);
-      requestAnimationFrame(() => {
-        toInput.focus();
-        if (typeof toInput.showPicker === "function") {
-          try {
-            toInput.showPicker();
-          } catch (_) {
-            // Ignore browsers that block programmatic picker opening.
-          }
-        }
-      });
-    } else {
-      const toButton = document.createElement("button");
-      toButton.type = "button";
-      toButton.className = "btn time-range-display";
-      toButton.textContent = formatTimeRangeDisplayDate(range.to);
-      toButton.title = range.to ? formatTs(range.to) : "Set end date";
-      toButton.addEventListener("click", () => setActiveTimeRangeEditor(index, "to"));
-      toField.appendChild(toButton);
-    }
-
-    const removeBtn = document.createElement("button");
-    removeBtn.type = "button";
-    removeBtn.className = "btn time-range-btn time-range-remove";
-    removeBtn.textContent = "Remove";
-    removeBtn.disabled = ranges.length === 1 && !isTimeRangeActive(range);
-    removeBtn.addEventListener("click", () => removeTimeRange(index));
-
-    row.appendChild(fromField);
-    row.appendChild(toField);
-    row.appendChild(removeBtn);
-    els.timeRangeList.appendChild(row);
-  });
-
-  if (els.addTimeRangeBtn) {
-    els.addTimeRangeBtn.disabled = activeRanges.length === 0;
-  }
+    return row;
+  }));
+  els.addTimeRangeBtn.disabled = getActiveTimeRanges(ranges).length === 0;
 }
 
 function setupFilters() {
   setupFilterChecklist(els.taskChoices, els.clearTaskSelection, () => state.selectedTasks, setSelectedTasks);
-  setupFilterChecklist(els.modelChoices, els.clearModelSelection, () => state.selectedModels, setSelectedModels);
+  setupModelChecklist();
   setupFilterChoiceSort(els.taskSortToggles, "taskPickerSort", renderTaskControls);
   setupFilterChoiceSort(els.modelSortToggles, "modelPickerSort", renderModelControls);
-  els.taskPickerToggle.addEventListener("click", () => setTaskPickerExpanded(els.taskPickerBody.hidden));
-  els.modelPickerToggle.addEventListener("click", () => setModelPickerExpanded(els.modelPickerBody.hidden));
-  for (const { toggle, panel } of sidebarFilterPanels) {
-    toggle.addEventListener("click", () => setPickerExpanded(toggle, panel, panel.hidden));
-  }
-  els.modelFiltersPanel.addEventListener("change", () => {
-    const checkedValues = (container) => [...container.querySelectorAll("input:checked")].map((box) => box.value);
-    setModelFilters({
-      producers: checkedValues(els.modelProducerChoices),
-      providers: checkedValues(els.modelProviderChoices),
-      openWeightsOnly: els.openWeightsOnly.checked,
-    });
-  });
-  document.addEventListener("click", (event) => {
-    const path = event.composedPath();
-    for (const { toggle, panel } of sidebarFilterPanels) {
-      if (!panel.hidden && !path.includes(panel) && !path.includes(toggle)) {
-        setPickerExpanded(toggle, panel, false);
-      }
-    }
-  });
-
-  if (els.filterSearchInput) {
-    els.filterSearchInput.addEventListener("input", (event) => {
-      setFilterSearchQuery(event.target.value);
+  for (const [key, section] of Object.entries(filterSections)) {
+    setPickerExpanded(section, !state.collapsedFilterSections.includes(key));
+    section.toggle.addEventListener("click", () => {
+      setFilterSectionExpanded(key, section.panel.hidden);
+      persistUiState();
     });
   }
+  els.openWeightsOnly.addEventListener("change", () => {
+    setModelFilters({ ...state.modelFilters, openWeightsOnly: els.openWeightsOnly.checked });
+  });
+  els.clearTagSelection.addEventListener("click", () => {
+    setSelectedTags([]);
+    els.tagChips.querySelector("button:not(:disabled)")?.focus({ preventScroll: true });
+  });
+  els.filterSearchInput.addEventListener("input", (event) => {
+    setFilterSearchQuery(event.target.value);
+  });
 
   els.sortSelect.addEventListener("change", (event) => {
     state.sortBy = event.target.value;
@@ -3758,24 +3833,18 @@ function setupFilters() {
     persistUiState();
   });
 
-  if (els.addTimeRangeBtn) {
-    els.addTimeRangeBtn.addEventListener("click", () => {
-      addTimeRange();
-    });
-  }
-  if (els.resetFiltersBtn) {
-    els.resetFiltersBtn.addEventListener("click", () => {
-      resetAllFilters();
-    });
-  }
+  els.addTimeRangeBtn.addEventListener("click", addTimeRange);
+  els.resetFiltersBtn.addEventListener("click", () => {
+    resetAllFilters();
+    if (isMobileLayout()) els.taskPickerToggle.focus({ preventScroll: true });
+    else els.filterSearchInput.focus({ preventScroll: true });
+  });
 }
 
 function setupResponsiveShell() {
-  if (els.sidebarCollapseBtn) {
-    els.sidebarCollapseBtn.addEventListener("click", () => {
-      setDesktopSidebarCollapsed(!state.desktopSidebarCollapsed);
-    });
-  }
+  els.sidebarCollapseBtn.addEventListener("click", () => {
+    setDesktopSidebarCollapsed(!state.desktopSidebarCollapsed);
+  });
   els.mobileSidebarToggle.addEventListener("click", () => {
     setMobileSidebarOpen(!state.mobileSidebarOpen);
   });
@@ -3785,25 +3854,6 @@ function setupResponsiveShell() {
   els.sidebarBackdrop.addEventListener("click", () => {
     setMobileSidebarOpen(false);
   });
-  if (els.sidebarScrollUpBtn) {
-    els.sidebarScrollUpBtn.addEventListener("click", () => {
-      scrollSidebarByPage(-1);
-    });
-  }
-  if (els.sidebarScrollDownBtn) {
-    els.sidebarScrollDownBtn.addEventListener("click", () => {
-      scrollSidebarByPage(1);
-    });
-  }
-  if (els.dashboardSidebarScroll) {
-    els.dashboardSidebarScroll.addEventListener(
-      "scroll",
-      () => {
-        updateSidebarScrollAffordances();
-      },
-      { passive: true }
-    );
-  }
 
   const handleViewportChange = () => {
     if (!isMobileLayout()) state.mobileSidebarOpen = false;
@@ -3819,10 +3869,7 @@ function setupResponsiveShell() {
   } else {
     window.addEventListener("resize", handleViewportChange);
   }
-  window.addEventListener("resize", () => {
-    updateSidebarScrollAffordances();
-    keepActiveLeaderboardTabVisible();
-  });
+  window.addEventListener("resize", keepActiveLeaderboardTabVisible);
 
   document.addEventListener("keydown", (event) => {
     if (event.key !== "Escape" || event.defaultPrevented) {
@@ -3833,12 +3880,6 @@ function setupResponsiveShell() {
     if (popover) {
       popover.open = false;
       popover.querySelector("summary")?.focus({ preventScroll: true });
-      return;
-    }
-    const open = sidebarFilterPanels.find(({ panel }) => !panel.hidden);
-    if (open) {
-      setPickerExpanded(open.toggle, open.panel, false);
-      open.toggle.focus({ preventScroll: true });
     } else if (state.mobileSidebarOpen) {
       setMobileSidebarOpen(false);
     }
@@ -3852,7 +3893,6 @@ function setupResponsiveShell() {
 
   handleViewportChange();
   updateMobileFilterSummary();
-  updateSidebarScrollAffordances();
 }
 
 function setupSourceControls() {
@@ -3944,15 +3984,16 @@ function normalizeLeaderboardBarPosition(metricKey, value, max) {
   return max > 0 ? Math.max(0, Math.min(1, value / max)) : 0;
 }
 
-function formatMetric(metricKey, value, digits = 2, suffix = "") {
+function formatMetric(metricKey, value, digits = null, suffix = "") {
   if (value === null || value === undefined || Number.isNaN(value)) {
     return "N/A";
   }
   if (metricKey === "estimated_cost_usd") {
     return formatUsd(value);
   }
-  const unit = isPercentMetric(metricKey) ? "%" : "";
-  return `${formatNum(value, digits)}${unit}${suffix}`;
+  // Agreement coefficients near 1 need a third decimal to stay distinguishable.
+  const percent = isPercentMetric(metricKey);
+  return `${formatFixed(value, digits ?? (percent ? 2 : 3))}${percent ? "%" : ""}${suffix}`;
 }
 
 function getRunSampleSize(run) {
@@ -4105,7 +4146,7 @@ function formatCiRange(ci) {
   if (!ci) {
     return "";
   }
-  return ` | CI ${formatNum(ci.low, 2)}-${formatNum(ci.high, 2)}%`;
+  return ` | CI ${formatFixed(ci.low, 2)}–${formatFixed(ci.high, 2)}%`;
 }
 
 function quantileSorted(sortedValues, q) {
@@ -4144,7 +4185,6 @@ function getDistributionStats(values) {
 
 function getMatchingRuns(options = {}) {
   const selectedTasks = state.selectedTasks;
-  const selectedModels = state.selectedModels;
   const selectedTags = state.selectedTags;
   const activeTimeRanges = getActiveTimeRanges();
   const excludeTemperatureOverrides = options.includeTemperatureOverrides !== true && !hasSelectedTemperatureTag();
@@ -4153,9 +4193,6 @@ function getMatchingRuns(options = {}) {
       return false;
     }
     if (options.ignoreTasks !== true && !isAllSelected(selectedTasks) && !selectedTasks.includes(run.task)) {
-      return false;
-    }
-    if (options.ignoreModels !== true && !isAllSelected(selectedModels) && !selectedModels.includes(run.model)) {
       return false;
     }
     if (!matchesModelFilters(run, options)) {
@@ -4210,16 +4247,13 @@ function getAvailableFilterRuns(options) {
   return getMatchingRuns({ ...options, includeTemperatureOverrides: true });
 }
 
-function getFilterRunCounts(key, coverageKey, options) {
-  const counts = new Map();
-  for (const run of getAvailableFilterRuns(options)) {
-    const value = run[key];
-    if (!counts.has(value)) counts.set(value, { runCount: 0, coveredValues: new Set() });
-    const count = counts.get(value);
-    count.runCount += 1;
-    count.coveredValues.add(run[coverageKey]);
+function groupRunsBy(runs, key) {
+  const groups = new Map();
+  for (const run of runs) {
+    if (!groups.has(run[key])) groups.set(run[key], []);
+    groups.get(run[key]).push(run);
   }
-  return counts;
+  return groups;
 }
 
 function formatNum(value, digits = 2) {
@@ -4228,6 +4262,25 @@ function formatNum(value, digits = 2) {
     maximumFractionDigits: digits,
     minimumFractionDigits: 0,
   });
+}
+
+function formatFixed(value, digits) {
+  return Number(value).toLocaleString(undefined, { minimumFractionDigits: digits, maximumFractionDigits: digits });
+}
+
+function renderLeaderboardView(panel, runs) {
+  switch (state.leaderboardTab) {
+    case "custom": renderCustomLeaderboard(panel, runs); return;
+    case "scatter": renderLeaderboardScatter(panel, runs); return;
+    case "table": renderLeaderboardMetricsTable(panel, runs); return;
+    case "radar": renderRadarPanel(panel, runs); return;
+    case "agreement": renderAgreement(panel, runs); return;
+  }
+  if (state.leaderboardChartBestByTask) renderBestByTask(panel, runs);
+  else if (state.leaderboardModelLayout === "chart") renderLeaderboardChart(panel, runs);
+  else if (state.leaderboardChartGroupBy === "task") renderTaskLeaderboard(panel, runs);
+  else if (state.leaderboardChartGroupBy === "none") renderRunLeaderboard(panel, runs);
+  else renderModelLeaderboard(panel, runs);
 }
 
 function formatUsd(value) {
@@ -4293,7 +4346,7 @@ function formatTs(ts) {
 function formatDateOnly(ts) {
   const ms = parseTimestampToMs(ts);
   if (!Number.isFinite(ms)) return "N/A";
-  return new Date(ms).toLocaleDateString();
+  return new Date(ms).toLocaleDateString(getPreferredLocales(), { day: "numeric", month: "short", year: "numeric" });
 }
 
 function setSourceControlsDisabled(disabled) {
@@ -4421,8 +4474,14 @@ async function runWithLoadingNotice(message, loader) {
 function sortFilterChoices(choices, sortKey) {
   return choices.sort((a, b) => {
     const countOrder = sortKey === "name" ? 0 : b[sortKey] - a[sortKey];
-    return countOrder || a.value.localeCompare(b.value);
+    return countOrder || a.label.localeCompare(b.label);
   });
+}
+
+function setPickerCount(element, available, total, selected, noun) {
+  const text = available === total ? formatNum(total, 0) : `${formatNum(available, 0)} of ${formatNum(total, 0)}`;
+  if (element.textContent !== text) element.textContent = text;
+  element.title = `${text} ${noun} available${selected ? `, ${selected} selected` : ""}`;
 }
 
 function renderTaskControls() {
@@ -4431,7 +4490,7 @@ function renderTaskControls() {
     ? uniqueNonEmptyStrings([...state.tasks, ...state.selectedTasks]) : state.tasks;
   state.selectedTasks = sanitizeSelections(state.selectedTasks, allowedTasks);
   const matches = getFilterSearchMatches(allowedTasks);
-  const runCounts = getFilterRunCounts("task", "model", { ignoreTasks: true });
+  const runsByTask = groupRunsBy(getAvailableFilterRuns({ ignoreTasks: true }), "task");
   const selected = new Set(state.selectedTasks);
   const visibleTasks = allowedTasks.filter((task) => matches.has(task) || selected.has(task));
   const descriptions = new Map();
@@ -4442,135 +4501,210 @@ function renderTaskControls() {
     }
   });
   const choices = visibleTasks.map((task) => {
-    const counts = runCounts.get(task);
+    const { runCount, covered } = countFilterRuns(runsByTask.get(task) || [], "model");
+    const bar = document.createElement("i");
+    bar.style.width = `${state.models.length ? covered.size / state.models.length * 100 : 0}%`;
     return {
-      value: task,
-      title: descriptions.get(task),
-      runCount: counts?.runCount ?? 0,
-      coverageCount: counts?.coveredValues.size ?? 0,
+      key: task, value: task, label: task, title: descriptions.get(task),
+      checked: selected.has(task), runCount, coverageCount: covered.size, chart: [bar],
     };
   });
-  renderFilterChoices(els.taskChoices, sortFilterChoices(choices, state.taskPickerSort), state.selectedTasks, "model");
-  const availableCount = [...matches].filter((task) => runCounts.has(task)).length;
-  renderPickerSummary(els.taskPickerCount, availableCount, allowedTasks.length, selected.size);
-  els.clearTaskSelection.disabled = selected.size === 0;
+  renderFilterChoices(els.taskChoices, sortFilterChoices(choices, state.taskPickerSort), "model");
+  const availableCount = [...matches].filter((task) => runsByTask.has(task)).length;
+  setPickerCount(els.taskPickerCount, availableCount, allowedTasks.length, selected.size, "tasks");
+  els.clearTaskSelection.hidden = selected.size === 0;
   els.noTaskChoices.hidden = visibleTasks.length > 0;
   return matches.size;
 }
 
 function renderModelControls() {
   state.selectedModels = sanitizeSelections(state.selectedModels, state.models);
-  const selected = new Set(state.selectedModels);
-  const runCounts = getFilterRunCounts("model", "task", { ignoreModels: true });
-  const matches = getFilterSearchMatches(state.models, (model) => `${model} ${state.modelProducers.get(model) || ""}`);
-  const visibleModels = state.models.filter((model) => matches.has(model) || selected.has(model));
-  const choices = visibleModels.map((model) => {
-    const counts = runCounts.get(model);
-    return {
-      value: model,
-      details: state.modelProducers.get(model) || "Unknown producer",
-      runCount: counts?.runCount ?? 0,
-      coverageCount: counts?.coveredValues.size ?? 0,
-    };
-  });
-  renderFilterChoices(els.modelChoices, sortFilterChoices(choices, state.modelPickerSort), state.selectedModels, "task");
-  const availableCount = [...matches].filter((model) => runCounts.has(model)).length;
-  renderPickerSummary(els.modelPickerCount, availableCount, state.models.length, selected.size);
-  els.clearModelSelection.disabled = selected.size === 0;
-  els.noModelChoices.hidden = visibleModels.length > 0;
-  return matches.size;
-}
-
-function renderPickerSummary(element, available, total, selected) {
-  const availability = available === total ? `${available} available` : `${available} of ${total} available`;
-  const summary = selected ? `${availability} · ${selected} selected` : availability;
-  if (element.textContent !== summary) {
-    element.textContent = summary;
-  }
-}
-
-function renderModelFilterControls() {
   const { producers, providers, openWeightsOnly } = state.modelFilters;
-  const availableProducers = new Set(getAvailableFilterRuns({ ignoreProducers: true }).map((run) => run.modelProducer));
-  const availableProviders = new Set(getAvailableFilterRuns({ ignoreProviders: true }).map((run) => run.apiProvider));
-  renderFilterChoices(els.modelProducerChoices, state.modelFacetOptions.producers.map((value) => ({
-    value,
-    available: availableProducers.has(value),
-  })), producers);
-  renderFilterChoices(els.modelProviderChoices, state.modelFacetOptions.providers.map((value) => ({
-    value,
-    label: providerLabel(value),
-    available: availableProviders.has(value),
-  })), providers);
+  const grouping = state.modelPickerGroup;
+  const byProvider = grouping === "provider";
+  const query = normalizeFilterSearchQuery(state.filterSearchQuery);
+  const contains = (text) => normalizeFilterSearchQuery(text).includes(query);
+  const available = getAvailableFilterRuns({ ignoreModels: true, ignoreProducers: true, ignoreProviders: byProvider });
+  const availableByModel = groupRunsBy(available, "model");
+  const allByModel = groupRunsBy(state.runs, "model");
+  const producerLabel = (model) => state.modelProducers.get(model) || "Unknown producer";
+
+  const createModelChoice = (model, runs, prefix) => {
+    const { runCount, covered } = countFilterRuns(runs, "task");
+    const recorded = new Set((allByModel.get(model) || []).map((run) => run.task));
+    const chart = state.tasks.length > 16 ? [document.createElement("i")] : state.tasks.map((task) => {
+      const cell = document.createElement("i");
+      cell.className = covered.has(task) ? "is-covered" : recorded.has(task) ? "is-recorded" : "";
+      return cell;
+    });
+    if (state.tasks.length > 16) chart[0].style.width = `${covered.size / state.tasks.length * 100}%`;
+    return {
+      key: `${prefix}model:${model}`, value: model, label: model,
+      title: `${model}, ${producerLabel(model)}${covered.size ? `. Tasks: ${[...covered].sort((a, b) => a.localeCompare(b)).join(", ")}` : ""}`,
+      checked: isModelTicked(model), runCount, coverageCount: covered.size, chart, mark: createSidebarModelMark(model),
+    };
+  };
+
+  let choices;
+  if (grouping === "none") {
+    choices = sortFilterChoices(state.models
+      .filter((model) => contains(`${model} ${producerLabel(model)}`) || isModelTicked(model))
+      .map((model) => createModelChoice(model, availableByModel.get(model) || [], "")), state.modelPickerSort);
+  } else {
+    const facetKey = byProvider ? "apiProvider" : "modelProducer";
+    const facets = byProvider ? state.modelFacetOptions.providers : state.modelFacetOptions.producers;
+    const allByFacet = groupRunsBy(state.runs, facetKey);
+    const availableByFacet = groupRunsBy(available, facetKey);
+    const groups = facets.map((value) => {
+      const label = byProvider ? providerLabel(value) : value;
+      const runs = groupRunsBy(availableByFacet.get(value) || [], "model");
+      const members = [...groupRunsBy(allByFacet.get(value) || [], "model").keys()];
+      const checked = (byProvider ? providers : producers).includes(value);
+      const visible = members.filter((model) => contains(label) || contains(`${model} ${producerLabel(model)}`));
+      const { runCount, covered } = countFilterRuns(availableByFacet.get(value) || [], "task");
+      const key = `${grouping}:${value}`;
+      const expanded = Boolean(query) || state.expandedModelGroups.has(key);
+      return {
+        group: grouping, key, value, label, members: members.length, expanded, checked,
+        partlyChecked: !checked && !byProvider && members.some(isModelTicked),
+        runCount, coverageCount: covered.size, visible, mark: byProvider ? null : createSidebarProducerMark(value),
+        children: expanded ? sortFilterChoices(visible.map((model) => createModelChoice(model, runs.get(model) || [], `${key}|`)), state.modelPickerSort) : [],
+      };
+    }).filter((group) => group.visible.length || group.checked || group.partlyChecked);
+    choices = sortFilterChoices(groups, state.modelPickerSort).flatMap((group) => [group, ...group.children]);
+  }
+  els.modelChoices.classList.toggle("is-grouped", grouping !== "none");
+  renderFilterChoices(els.modelChoices, choices, "task");
+  els.modelGroupButtons.forEach((button) => button.setAttribute("aria-pressed", String(button.dataset.modelGroup === grouping)));
   els.openWeightsOnly.checked = openWeightsOnly;
   setFilterChoiceAvailability(els.openWeightsOnly, getAvailableFilterRuns({ ignoreOpenWeights: true }).some((run) => run.openWeights));
-  els.modelFiltersToggle.classList.toggle("has-active-filters", hasModelFilters());
 
-  const chips = [];
-  function addChip(label, nextFilters) {
-    const chip = document.createElement("button");
-    chip.type = "button";
-    chip.className = "chip";
-    chip.textContent = `${label} ×`;
-    chip.setAttribute("aria-label", `Remove ${label} filter`);
-    chip.addEventListener("click", () => {
-      setModelFilters(nextFilters);
-      els.modelFiltersToggle.focus({ preventScroll: true });
+  const matches = state.models.filter((model) => contains(`${model} ${producerLabel(model)}`)
+    || (byProvider && (allByModel.get(model) || []).some((run) => contains(providerLabel(run.apiProvider)))));
+  const tickedCount = state.models.filter(isModelTicked).length;
+  setPickerCount(els.modelPickerCount, matches.filter((model) => availableByModel.has(model)).length, state.models.length, tickedCount, "models");
+  els.clearModelSelection.hidden = !(state.selectedModels.length || producers.length || providers.length);
+  els.noModelChoices.hidden = choices.length > 0;
+  return matches.length;
+}
+
+// Markers appear beside the names only while the scatter plot uses them.
+function createSidebarModelMark(model) {
+  if (!areModelMarksShown()) return null;
+  const style = getModelSeriesStyle(model);
+  return createSeriesMark({ ...style, hollow: state.scatterHollowModels.get(model) ?? (state.leaderboardChartTaskAdjusted && !style.covered) });
+}
+
+function createSidebarProducerMark(producer) {
+  if (!areModelMarksShown()) return null;
+  const swatch = document.createElement("span");
+  swatch.className = "producer-swatch";
+  swatch.style.background = getProducerColor(producer);
+  return swatch;
+}
+
+function renderSidebarMarks() {
+  els.modelChoices.querySelectorAll(".filter-choice").forEach((row) => {
+    const box = row.querySelector("input");
+    const mark = box.dataset.facet === "producer" ? createSidebarProducerMark(box.value)
+      : box.dataset.facet ? null : createSidebarModelMark(box.value);
+    row.querySelector(".filter-choice-mark").replaceChildren(...(mark ? [mark] : []));
+  });
+}
+
+function renderActiveFilters() {
+  const { producers, providers, openWeightsOnly } = state.modelFilters;
+  const without = (values, value) => values.filter((entry) => entry !== value);
+  const filters = [
+    ...state.selectedTasks.map((task) => [task, () => setSelectedTasks(without(state.selectedTasks, task))]),
+    ...producers.map((producer) => [producer, () => setModelSelection({ producers: without(producers, producer) })]),
+    ...providers.map((provider) => [`via ${providerLabel(provider)}`, () => setModelSelection({ providers: without(providers, provider) })]),
+    ...state.selectedModels.map((model) => [model, () => setSelectedModels(without(state.selectedModels, model))]),
+    ...(openWeightsOnly ? [["Open weights", () => setModelFilters({ ...state.modelFilters, openWeightsOnly: false })]] : []),
+    ...normalizeTimeRanges(state.timeRanges).flatMap((range, index) => isTimeRangeActive(range)
+      ? [[formatTimeRangeSummary(range), () => removeTimeRange(index)]] : []),
+    ...(state.hideNoAccuracy ? [["With accuracy", () => {
+      state.hideNoAccuracy = false;
+      persistUiState();
+      render();
+    }]] : []),
+    ...state.selectedTags.map((tag) => [`#${tag}`, () => toggleTagSelection(tag)]),
+  ];
+  const visible = state.showAllActiveFilters || filters.length <= ACTIVE_FILTER_LIMIT + 1
+    ? filters : filters.slice(0, ACTIVE_FILTER_LIMIT);
+  const buttons = visible.map(([label, remove], index) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "active-filter";
+    button.append(label, " ×");
+    button.setAttribute("aria-label", `Remove filter ${label}`);
+    button.addEventListener("click", () => {
+      remove();
+      const next = els.activeModelFilters.children;
+      (next[Math.min(index, next.length - 1)] || els.taskPickerToggle).focus({ preventScroll: true });
     });
-    chips.push(chip);
+    return button;
+  });
+  if (visible.length < filters.length) {
+    const more = document.createElement("button");
+    more.type = "button";
+    more.className = "active-filter-more";
+    more.textContent = `+${filters.length - visible.length} more`;
+    more.addEventListener("click", () => {
+      state.showAllActiveFilters = true;
+      renderActiveFilters();
+      els.activeModelFilters.children[visible.length]?.focus({ preventScroll: true });
+    });
+    buttons.push(more);
   }
-  for (const producer of producers) {
-    addChip(`${producer} · Producer`, { ...state.modelFilters, producers: producers.filter((value) => value !== producer) });
-  }
-  for (const provider of providers) {
-    addChip(`${providerLabel(provider)} · API provider`, { ...state.modelFilters, providers: providers.filter((value) => value !== provider) });
-  }
-  if (openWeightsOnly) {
-    addChip("Open weights only", { ...state.modelFilters, openWeightsOnly: false });
-  }
-  els.activeModelFilters.replaceChildren(...chips);
-  els.activeModelFilters.hidden = chips.length === 0;
+  if (filters.length <= ACTIVE_FILTER_LIMIT) state.showAllActiveFilters = false;
+  els.activeModelFilters.replaceChildren(...buttons);
 }
 
 function renderRunFilterControls(availableCount) {
-  renderPickerSummary(els.runPickerCount, availableCount, state.runs.length, 0);
-  els.runFiltersToggle.classList.toggle("has-active-filters", state.hideNoAccuracy || getActiveTimeRanges().length > 0);
+  setPickerCount(els.runPickerCount, availableCount, state.runs.length, 0, "runs");
   els.hideNoAccuracy.checked = state.hideNoAccuracy;
   setFilterChoiceAvailability(els.hideNoAccuracy, getAvailableFilterRuns({ ignoreAccuracy: true }).some((run) => run.accuracy !== null));
   renderTimeRangeControls();
 }
 
 function renderTagControls() {
-  const tags = ["ALL", ...state.tags];
   state.selectedTags = sanitizeSelections(state.selectedTags, state.tags);
 
   // Count every inspectable run, including temperature overrides retained in the
   // runs table. Comparison eligibility must not disable their filter chips.
-  const availableRuns = getAvailableFilterRuns({ ignoreTags: true });
-  const counts = availableRuns.reduce((acc, run) => {
-    const runTags = Array.isArray(run.tags) ? run.tags : [];
-    runTags.forEach((tag) => {
-      acc[tag] = (acc[tag] || 0) + 1;
-    });
-    return acc;
-  }, Object.create(null));
-
-  els.tagChips.innerHTML = "";
-  tags.forEach((tag) => {
-    const isActive = tag === "ALL" ? isAllSelected(state.selectedTags) : state.selectedTags.includes(tag);
-    const button = document.createElement("button");
-    button.className = `chip${isActive ? " active" : ""}`;
-    button.type = "button";
-    const count = tag === "ALL" ? availableRuns.length : counts[tag] || 0;
-    button.textContent = tag === "ALL" ? `All Tags (${count})` : `${tag} (${count})`;
-    button.setAttribute("aria-pressed", String(isActive));
-    button.disabled = tag !== "ALL" && count === 0;
-    if (button.disabled) {
-      button.title = "No runs match the current filters. Clear tag selections with All Tags.";
-    }
-    button.addEventListener("click", () => toggleTagSelection(tag));
-    els.tagChips.appendChild(button);
+  const counts = new Map();
+  getAvailableFilterRuns({ ignoreTags: true }).forEach((run) => {
+    (Array.isArray(run.tags) ? run.tags : []).forEach((tag) => counts.set(tag, (counts.get(tag) || 0) + 1));
   });
+  const matches = getFilterSearchMatches(state.tags);
+  const visible = state.tags.filter((tag) => matches.has(tag) || state.selectedTags.includes(tag));
+  const focusedTag = els.tagChips.contains(document.activeElement) ? document.activeElement.dataset.tag : null;
+
+  els.tagChips.replaceChildren(...visible.map((tag) => {
+    const active = state.selectedTags.includes(tag);
+    const count = counts.get(tag) || 0;
+    const button = document.createElement("button");
+    button.className = `chip${active ? " active" : ""}`;
+    button.type = "button";
+    button.dataset.tag = tag;
+    const value = document.createElement("span");
+    value.textContent = formatNum(count, 0);
+    button.append(tag, " ", value);
+    button.setAttribute("aria-pressed", String(active));
+    button.disabled = count === 0 && !active;
+    if (count === 0) button.title = "No runs match this tag with the current filters.";
+    button.addEventListener("click", () => toggleTagSelection(tag));
+    return button;
+  }));
+  if (focusedTag !== null) {
+    [...els.tagChips.children].find((button) => button.dataset.tag === focusedTag)?.focus({ preventScroll: true });
+  }
+  const availableCount = [...matches].filter((tag) => counts.has(tag)).length;
+  setPickerCount(els.tagPickerCount, availableCount, state.tags.length, state.selectedTags.length, "tags");
+  els.clearTagSelection.hidden = state.selectedTags.length === 0;
+  els.noTagChoices.hidden = visible.length > 0;
+  return matches.size;
 }
 
 function renderComparisonSummary(runs) {
@@ -4584,13 +4718,83 @@ function renderComparisonSummary(runs) {
   counts.forEach(([key, current, total]) => {
     const value = els.heroSummary.querySelector(`[data-summary-key="${key}"] .comparison-summary-value`);
     value.querySelector("strong").textContent = formatNum(current, 0);
-    value.querySelector("span").textContent = `/${formatNum(total, 0)}`;
+    // The total appears only when something is left out.
+    value.querySelector("span").textContent = current === total ? "" : ` of ${formatNum(total, 0)}`;
   });
   const temperaturePolicy = state.leaderboardTab === "table" ? "All runs matching the sidebar filters, including explicit-temperature runs."
     : hasSelectedTemperatureTag()
     ? "Selected temperature tags include explicit-temperature runs in comparisons."
     : "Explicit-temperature runs are excluded from comparisons unless a temperature tag is selected.";
   els.heroSummary.title = `Current view / all loaded metrics. ${temperaturePolicy}`;
+}
+
+// Compact controls shared by every view. A control rebuilt while it has focus
+// keeps it (see renderLeaderboard).
+function createViewOption(key, label, checked, onChange, title = "") {
+  const wrap = document.createElement("label");
+  wrap.className = "view-option checkbox";
+  if (title) wrap.title = title;
+  const input = document.createElement("input");
+  input.type = "checkbox";
+  input.className = `${key}-toggle`;
+  input.dataset.viewControl = key;
+  input.checked = checked;
+  input.addEventListener("change", () => onChange(input.checked));
+  const text = document.createElement("span");
+  text.textContent = label;
+  wrap.append(input, text);
+  return wrap;
+}
+
+function createViewSelect(key, label, options, value, onChange) {
+  const wrap = document.createElement("label");
+  wrap.className = "field view-select";
+  const text = document.createElement("span");
+  text.textContent = label;
+  const select = document.createElement("select");
+  select.id = key;
+  select.dataset.viewControl = key;
+  Object.entries(options).forEach(([optionValue, name]) => select.add(new Option(name, optionValue)));
+  select.value = value;
+  select.addEventListener("change", () => onChange(select.value));
+  wrap.append(text, select);
+  return wrap;
+}
+
+function createViewAction(key, label, onClick) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = `btn ${key}`;
+  button.dataset.viewControl = key;
+  button.textContent = label;
+  button.addEventListener("click", onClick);
+  return button;
+}
+
+function getMetricPhrase(metricKey) {
+  return METRIC_PHRASES[metricKey] || METRIC_LABELS[metricKey] || metricKey;
+}
+
+function getViewTitle() {
+  const metric = getMetricPhrase(state.sortBy);
+  switch (state.leaderboardTab) {
+    case "table": return "Runs";
+    case "custom": return "Custom weights";
+    case "agreement": return "Agreement between models";
+    case "radar": return `${RADAR_AXIS_LABELS[state.radarAxis] || "Task"} profiles by ${metric}`;
+    case "scatter": return `${metric[0].toUpperCase()}${metric.slice(1)} against ${SCATTER_AXES[getScatterAxisKey()].phrase}`;
+    default:
+      if (state.leaderboardChartBestByTask) return `Best run per task by ${metric}`;
+      return `${{ task: "Tasks", none: "Runs" }[state.leaderboardChartGroupBy] || "Models"} by ${metric}`;
+  }
+}
+
+function renderCollapseAllAction() {
+  if (!state.expandedLeaderboardGroups.size) return;
+  els.viewActions.append(createViewAction("collapse-all", "Collapse all", () => {
+    state.expandedLeaderboardGroups.clear();
+    renderLeaderboard(state.filtered);
+  }));
 }
 
 function createBarRow(
@@ -4623,12 +4827,6 @@ function createBarRow(
   const normalizeTrackPosition = (rawValue) => normalizeLeaderboardBarPosition(metricKey, rawValue, max);
   const ratio = normalizeTrackPosition(value);
   fillEl.style.width = `${ratio * 100}%`;
-
-  if (colorClass === "warm") {
-    fillEl.style.background = "linear-gradient(90deg, #f59e0b, #ea580c)";
-  } else if (colorClass === "blue") {
-    fillEl.style.background = "linear-gradient(90deg, #2563eb, #1e3a8a)";
-  }
 
   const badges = Array.isArray(options.badges) ? options.badges.filter((badge) => asTrimmedString(badge)) : [];
   if (badges.length || labelSuffix) {
@@ -4790,6 +4988,7 @@ function createBarRow(
 
   if (typeof onClick === "function") {
     node.classList.add("chart-clickable");
+    if (options.runPath) node.dataset.runPath = options.runPath;
     node.tabIndex = 0;
     node.setAttribute("role", "button");
     node.addEventListener("click", onClick);
@@ -4848,7 +5047,7 @@ function getTaskGroupedTopRunLabel(runs, metricKey) {
 
 function shouldShowLeaderboardContextLabels() {
   if (state.leaderboardChartGroupBy === "task") {
-    return state.selectedModels.length !== 1;
+    return !hasSingleModelSelection();
   }
   if (state.leaderboardChartGroupBy === "model") {
     return state.selectedTasks.length !== 1;
@@ -4875,118 +5074,23 @@ function setLeaderboardScatterGroupBy(groupBy) {
 }
 
 function renderLeaderboardGroupSwitch() {
-  if (!els.leaderboardGroupSwitch) {
-    return;
+  const slot = els.leaderboardGroupSwitch;
+  slot.replaceChildren();
+  if (state.leaderboardTab === "chart" && !state.leaderboardChartBestByTask) {
+    slot.append(createViewSelect("chartGroupSelect", "Group by", LEADERBOARD_CHART_GROUP_BY_LABELS,
+      state.leaderboardChartGroupBy, setLeaderboardChartGroupBy));
+  } else if (state.leaderboardTab === "scatter") {
+    slot.append(
+      createViewSelect("scatterAxisSelect", "Against",
+        Object.fromEntries(Object.entries(SCATTER_AXES).map(([key, axis]) => [key, axis.label])), getScatterAxisKey(), setScatterAxis),
+      createViewSelect("scatterPointsSelect", "Points", SCATTER_POINT_LABELS, state.leaderboardScatterGroupBy, setLeaderboardScatterGroupBy)
+    );
+  } else if (state.leaderboardTab === "radar") {
+    slot.append(createTimeSeriesSegmentedControl("Radar grouping", ["task", "tag"].map((axis) => ({
+      label: RADAR_AXIS_LABELS[axis], active: state.radarAxis === axis, onClick: () => setRadarAxis(axis),
+    }))));
   }
-  const supportsGrouping =
-    state.leaderboardTab === "chart"
-    || state.leaderboardTab === "scatter"
-    || state.leaderboardTab === "radar";
-  els.leaderboardGroupSwitch.hidden = !supportsGrouping;
-  els.leaderboardGroupSwitch.innerHTML = "";
-  if (!supportsGrouping) {
-    return;
-  }
-
-  const label = document.createElement("span");
-  label.className = "leaderboard-group-switch-label";
-  label.textContent = "Group By";
-  els.leaderboardGroupSwitch.appendChild(label);
-
-  const toggle = document.createElement("div");
-  toggle.className = "leaderboard-group-toggle";
-  toggle.setAttribute("role", "group");
-  toggle.setAttribute("aria-label", state.leaderboardTab === "radar" ? "Radar grouping" : "Leaderboard grouping");
-
-  const options =
-    state.leaderboardTab === "radar"
-      ? [
-          { key: "task", label: "Task", active: state.radarAxis === "task", onClick: () => setRadarAxis("task") },
-          { key: "tag", label: "Tag", active: state.radarAxis === "tag", onClick: () => setRadarAxis("tag") },
-        ]
-      : state.leaderboardTab === "scatter"
-        ? Object.entries(LEADERBOARD_CHART_GROUP_BY_LABELS).map(([key, text]) => ({
-            key,
-            label: text,
-            active: state.leaderboardScatterGroupBy === key,
-            onClick: () => setLeaderboardScatterGroupBy(key),
-          }))
-      : Object.entries(LEADERBOARD_CHART_GROUP_BY_LABELS).map(([key, text]) => ({
-          key,
-          label: text,
-          active: state.leaderboardChartGroupBy === key,
-          onClick: () => setLeaderboardChartGroupBy(key),
-        }));
-
-  options.forEach((option) => {
-    const button = document.createElement("button");
-    button.type = "button";
-    button.className = `leaderboard-group-btn${option.active ? " active" : ""}`;
-    button.textContent = option.label;
-    button.setAttribute("aria-pressed", option.active ? "true" : "false");
-    button.addEventListener("click", option.onClick);
-    toggle.appendChild(button);
-  });
-
-  els.leaderboardGroupSwitch.appendChild(toggle);
-}
-
-function createLeaderboardTabIcon(tabKey) {
-  const svg = createSvgNode("svg", {
-    viewBox: "0 0 24 24",
-    "aria-hidden": "true",
-    class: "leaderboard-tab-icon",
-  });
-  const append = (...nodes) => nodes.forEach((node) => svg.appendChild(node));
-  switch (tabKey) {
-    case "custom":
-    case "chart":
-      append(
-        createSvgNode("line", { x1: 4, y1: 19.5, x2: 20, y2: 19.5 }),
-        createSvgNode("rect", { x: 5, y: 10.5, width: 3.25, height: 9, rx: 1 }),
-        createSvgNode("rect", { x: 10.4, y: 7.5, width: 3.25, height: 12, rx: 1 }),
-        createSvgNode("rect", { x: 15.8, y: 5, width: 3.25, height: 14.5, rx: 1 })
-      );
-      break;
-    case "scatter":
-      append(
-        createSvgNode("polyline", { points: "5,16.5 10,11.5 14,14 19,7.5" }),
-        createSvgNode("circle", { cx: 5, cy: 16.5, r: 1.4 }),
-        createSvgNode("circle", { cx: 10, cy: 11.5, r: 1.4 }),
-        createSvgNode("circle", { cx: 14, cy: 14, r: 1.4 }),
-        createSvgNode("circle", { cx: 19, cy: 7.5, r: 1.4 })
-      );
-      break;
-    case "table":
-      append(
-        createSvgNode("rect", { x: 4.5, y: 5.5, width: 15, height: 13, rx: 2 }),
-        createSvgNode("line", { x1: 9.5, y1: 5.5, x2: 9.5, y2: 18.5 }),
-        createSvgNode("line", { x1: 14.5, y1: 5.5, x2: 14.5, y2: 18.5 }),
-        createSvgNode("line", { x1: 4.5, y1: 10.2, x2: 19.5, y2: 10.2 }),
-        createSvgNode("line", { x1: 4.5, y1: 14.1, x2: 19.5, y2: 14.1 })
-      );
-      break;
-    case "radar":
-      append(
-        createSvgNode("polygon", { points: "12,4.5 18.3,8.3 16.2,16.8 7.8,16.8 5.7,8.3" }),
-        createSvgNode("polygon", { points: "12,8.1 15.2,10 14.1,14.1 9.9,14.1 8.8,10" }),
-        createSvgNode("line", { x1: 12, y1: 4.5, x2: 12, y2: 19 }),
-        createSvgNode("line", { x1: 5.7, y1: 8.3, x2: 18.3, y2: 8.3 }),
-        createSvgNode("line", { x1: 7.8, y1: 16.8, x2: 16.2, y2: 16.8 })
-      );
-      break;
-    case "agreement":
-      append(
-        createSvgNode("circle", { cx: 9.2, cy: 10, r: 4.3 }),
-        createSvgNode("circle", { cx: 14.8, cy: 10, r: 4.3 }),
-        createSvgNode("path", { d: "M8.6 15.4l3 3.1 3.8-4.2" })
-      );
-      break;
-    default:
-      append(createSvgNode("circle", { cx: 12, cy: 12, r: 5 }));
-      break;
-  }
-  return svg;
+  slot.hidden = !slot.childElementCount;
 }
 
 function keepActiveLeaderboardTabVisible() {
@@ -4999,22 +5103,21 @@ function keepActiveLeaderboardTabVisible() {
 }
 
 function renderLeaderboardTabControls() {
-  if (!els.leaderboardTabs) {
-    return;
-  }
+  els.viewTitle.textContent = getViewTitle();
   renderLeaderboardGroupSwitch();
-  const optionsOpen = Boolean(els.leaderboardChartToggle.querySelector("details")?.open);
-  els.leaderboardChartToggle.hidden = state.leaderboardTab !== "chart";
   els.leaderboardChartToggle.replaceChildren();
+  els.viewActions.replaceChildren();
+  els.viewFilters.replaceChildren();
+  els.viewFilters.hidden = true;
   if (state.leaderboardTab === "chart") {
-    renderChartTabControls(els.leaderboardChartToggle, optionsOpen);
+    renderChartTabControls(els.leaderboardChartToggle);
+    renderCollapseAllAction();
   }
   const customActive = state.leaderboardTab === "custom";
   els.customLeaderboardToggle.hidden = state.leaderboardTab !== "chart" && !customActive;
-  els.customLeaderboardToggle.classList.toggle("is-return", customActive);
-  const customAction = customActive ? "Back to Leaderboard" : "Custom Leaderboard";
+  const customAction = customActive ? "Back to Leaderboard" : "Custom weights";
   els.customLeaderboardToggle.textContent = customAction;
-  els.customLeaderboardToggle.setAttribute("aria-label", customAction);
+  els.customLeaderboardToggle.title = customActive ? "" : "Build a leaderboard with your own task weights";
   els.customLeaderboardToggle.onclick = () => {
     setLeaderboardTab(customActive ? "chart" : "custom");
     els.customLeaderboardToggle.focus({ preventScroll: true });
@@ -5027,35 +5130,21 @@ function renderLeaderboardTabControls() {
   if (state.leaderboardTab === "table") renderRunTableColumnPicker(els.runTableColumns, columnsOpen);
   els.leaderboardMethod.hidden = true;
   els.leaderboardMethod.replaceChildren();
-  if (els.leaderboardMetricField) {
-    const hideMetricField = ["agreement", "custom", "table"].includes(state.leaderboardTab);
-    els.leaderboardMetricField.hidden = hideMetricField;
-    els.leaderboardMetricField.style.display = hideMetricField ? "none" : "";
-  }
-  els.leaderboardTabs.setAttribute("aria-label", "Leaderboard views");
-  els.leaderboardTabs.innerHTML = "";
-  const tabs = [
-    { key: "chart", label: "Leaderboard" },
-    { key: "table", label: "Run table" },
-    { key: "scatter", label: "Scatter plot" },
-    { key: "radar", label: "Radar" },
-    { key: "agreement", label: "Agreement" },
-  ];
+  els.leaderboardMetricField.hidden = ["agreement", "custom", "table"].includes(state.leaderboardTab);
+
   const activeTab = customActive ? "chart" : state.leaderboardTab;
-  tabs.forEach((tab) => {
+  const focusedTab = els.leaderboardTabs.contains(document.activeElement) ? document.activeElement.dataset.tab : null;
+  els.leaderboardTabs.replaceChildren(...Object.entries(LEADERBOARD_TABS).map(([key, label]) => {
     const button = document.createElement("button");
     button.type = "button";
-    button.className = `leaderboard-tab-btn${activeTab === tab.key ? " active" : ""}`;
-    button.setAttribute("aria-label", tab.label);
-    button.setAttribute("aria-pressed", String(activeTab === tab.key));
-    button.appendChild(createLeaderboardTabIcon(tab.key));
-    const label = document.createElement("span");
-    label.className = "leaderboard-tab-label";
-    label.textContent = tab.label;
-    button.appendChild(label);
-    button.addEventListener("click", () => setLeaderboardTab(tab.key));
-    els.leaderboardTabs.appendChild(button);
-  });
+    button.className = `leaderboard-tab-btn${activeTab === key ? " active" : ""}`;
+    button.dataset.tab = key;
+    button.setAttribute("aria-pressed", String(activeTab === key));
+    button.append(createIcon(key), label);
+    button.addEventListener("click", () => setLeaderboardTab(key));
+    return button;
+  }));
+  if (focusedTab) els.leaderboardTabs.querySelector(`[data-tab="${focusedTab}"]`)?.focus({ preventScroll: true });
   requestAnimationFrame(keepActiveLeaderboardTabVisible);
 }
 
@@ -5063,7 +5152,7 @@ function appendTaskAdjustedMethodology(container, comparison, metricKey) {
   const method = document.createElement("p");
   method.textContent = `The ranking averages repeated eligible runs within each model and task. Two-way least-squares regression with model and task effects estimates missing scores on ${metricKey === "accuracy" ? "the logit scale (accuracy is clipped to 0.1–99.9% for fitting)" : "the original metric scale"}. Measured task means and estimates are averaged equally. Task labels are assumed to identify comparable benchmark variants.`;
   const uncertainty = document.createElement("p");
-  uncertainty.textContent = "Prediction ranges for adjusted scores are the central 95% of joint predictive draws while holding measured scores fixed. Expand a model to see its range. Estimates require at least two observed tasks, connected task coverage and residual degrees of freedom. Ranking requires at least half the included tasks (a minimum of two for a multi-task comparison).";
+  uncertainty.textContent = "Prediction ranges for adjusted scores are the central 95% of joint predictive draws while holding measured scores fixed. Hover over a model to see its range. Estimates require at least two observed tasks, connected task coverage and residual degrees of freedom. Ranking requires at least half the included tasks (a minimum of two for a multi-task comparison).";
   const reference = document.createElement("p");
   reference.textContent = "The regression follows task, tag, date and model-facet filters and includes models outside the model-name selection. Known partial runs are excluded from the regression and remain in the observed scores. With no task selection, tasks with eligible scores define the comparison. TOP identifies the best individual run.";
   const taskList = document.createElement("p");
@@ -5102,8 +5191,7 @@ function renderTaskAdjustedOrderNotes(container, comparison, entries, metricKey)
 function getTaskAdjustmentDetails(adjustment, metricKey) {
   const details = [];
   if (adjustment?.predictionRange) {
-    const { low, high } = adjustment.predictionRange;
-    details.push(`95% prediction range ${formatMetric(metricKey, low)}–${formatMetric(metricKey, high)}`);
+    details.push(`95% prediction range ${formatInterval(metricKey, adjustment.predictionRange)}`);
   }
   if (adjustment?.reason) {
     details.push(adjustment.reason);
@@ -5195,439 +5283,545 @@ function buildModelLeaderboardRows(runs, comparison, metricKey) {
   return rows;
 }
 
-function renderModelLeaderboardMethod(comparison, metricKey) {
-  const details = document.createElement("details");
-  details.className = "dashboard-popover leaderboard-method";
-  const summary = document.createElement("summary");
-  summary.className = "leaderboard-method-trigger";
-  summary.textContent = comparison ? "How ranking works" : "How scores work";
-  const body = document.createElement("div");
-  body.className = "dashboard-popover-body";
-  const observed = document.createElement("p");
-  observed.textContent = "Observed scores average repeated runs within each task first, then weight the scored tasks equally. Expand any model for its task means and individual runs.";
-  observed.textContent += comparison
-    ? " Background bars show the adjusted score for ranked models and the measured mean for other models."
-    : " Background bars show the measured mean.";
-  body.appendChild(observed);
-  if (supportsApproximateCi(metricKey)) {
-    const ci = document.createElement("p");
-    ci.textContent = "Observed 95% confidence intervals are approximated from evaluated example counts.";
-    body.appendChild(ci);
-  }
-  if (comparison) appendTaskAdjustedMethodology(body, comparison, metricKey);
-  const temperature = document.createElement("p");
-  temperature.textContent = "Explicit-temperature runs are excluded from comparisons unless a temperature tag is selected.";
-  body.appendChild(temperature);
-  details.append(summary, body);
-  els.leaderboardMethod.hidden = false;
-  els.leaderboardMethod.appendChild(details);
+function formatScore(metricKey, value) {
+  return Number.isFinite(value) ? formatMetric(metricKey, value).replace("%", "") : "–";
 }
 
-function createModelScoreNote(text, explanation) {
-  const note = document.createElement("span");
-  note.className = "model-score-annotation";
-  note.textContent = text;
-  note.title = explanation;
-  return note;
+function formatInterval(metricKey, interval) {
+  return `${formatScore(metricKey, interval.low)} to ${formatMetric(metricKey, interval.high)}`;
 }
 
-function createModelLeaderboardDetails(row, context) {
-  const { metricKey, metricLabel, comparison, topRunPath, barMax } = context;
-  const detail = document.createElement("div");
-  detail.className = "model-result-details";
-  const overview = document.createElement("p");
-  overview.className = "model-detail-overview";
-  const runCount = row.scoredRunCount === row.runs.length
-    ? `${row.runs.length} ${row.runs.length === 1 ? "run" : "runs"}`
-    : `${row.scoredRunCount} of ${row.runs.length} runs with scores`;
-  overview.textContent = `${runCount} · ${row.units.length} ${row.units.length === 1 ? "task" : "tasks"} with scores`;
-  if (row.observed !== null) {
-    overview.append(` · ${metricLabel} ${formatMetric(metricKey, row.observed)}${formatCiRange(row.ci)}`);
+// Scores cluster near the top, so the shared axis starts at 60% (or kappa 0.6)
+// and extends in steps of 20 only when a visible result is lower.
+function getScoreAxis(metricKey, values) {
+  const kappa = metricKey === "cohen_kappa";
+  const lowerBetter = isLowerBetterMetric(metricKey);
+  const step = kappa ? 0.2 : 20;
+  const top = step * 5;
+  const finite = values.filter(Number.isFinite);
+  const high = lowerBetter ? Math.max(10, Math.ceil(Math.max(0, ...finite) / 10) * 10) : top;
+  const low = lowerBetter ? 0 : Math.max(kappa ? -1 : 0, Math.min(step * 3, Math.floor(Math.min(top, ...finite) / step + 1e-9) * step));
+  return {
+    ticks: [0, 1, 2, 3, 4].map((index) => {
+      const value = low + (high - low) * index / 4;
+      return `${Number(value.toFixed(2))}${kappa ? "" : "%"}`;
+    }),
+    position: (value) => Math.max(0, Math.min(100, (value - low) / (high - low) * 100)),
+  };
+}
+
+function createScoreTrack(node, axis, metricKey) {
+  const track = document.createElement("div");
+  track.className = "score-track";
+  if (!Number.isFinite(node.value)) return track;
+  const add = (className, left, width) => {
+    const mark = document.createElement("span");
+    mark.className = className;
+    mark.style.left = `${left}%`;
+    if (width !== undefined) mark.style.width = `${width}%`;
+    track.appendChild(mark);
+  };
+  const position = axis.position(node.value);
+  if (state.scatterShowCi && node.ci) {
+    const low = axis.position(node.ci.low);
+    add("score-interval", low, axis.position(node.ci.high) - low);
   }
-  if (comparison && Number.isFinite(row.adjustment?.score)) {
-    overview.append(` · Adjusted ${metricLabel} ${formatMetric(metricKey, row.adjustment.score)}`);
-  }
-  detail.appendChild(overview);
-  if (comparison) {
-    const notes = getTaskAdjustmentDetails(row.adjustment, metricKey);
-    if (notes.length) {
-      const note = document.createElement("p");
-      note.className = "model-detail-note";
-      note.textContent = notes.join(". ");
-      detail.appendChild(note);
+  if (Number.isFinite(node.observed)) {
+    const observed = axis.position(node.observed);
+    if (Math.abs(observed - position) >= 0.75) {
+      add("score-shift", Math.min(observed, position), Math.abs(observed - position));
+      add("score-observed", observed);
     }
   }
+  add("score-dot", position);
+  track.title = [
+    node.valueLabel ? `${node.valueLabel} ${formatMetric(metricKey, node.value)}` : formatMetric(metricKey, node.value),
+    Number.isFinite(node.observed) ? `observed ${formatMetric(metricKey, node.observed)}` : "",
+    node.ci ? `95% ${node.ciLabel || "interval"} ${formatInterval(metricKey, node.ci)}` : "",
+  ].filter(Boolean).join(", ");
+  return track;
+}
 
-  const taskRuns = new Map();
-  for (const run of row.runs) {
-    const task = asTrimmedString(run.task) || "Unknown task";
-    if (!taskRuns.has(task)) taskRuns.set(task, []);
-    taskRuns.get(task).push(run);
+function getRunMarkers(run, topRunPath) {
+  const markers = [];
+  if (metricsAggregationApi?.isKnownPartialRun?.(run)) markers.push(["Partial run", "The run stopped early or evaluated only some examples"]);
+  if (run.filePath === topRunPath) markers.push(["TOP", "Best individual run in the current view"]);
+  if (hasMultipleSelectedTags()) getSelectedTagsForRun(run).forEach((tag) => markers.push([tag, "Selected tag"]));
+  return markers;
+}
+
+function createScoreRunNode(run, metricKey, topRunPath, label) {
+  return {
+    key: `run:${run.filePath}`,
+    label,
+    title: run.fileName,
+    value: getMetricValueForRun(run, metricKey),
+    ci: getRunMetricConfidence(run, metricKey),
+    observedText: formatScore(metricKey, getMetricValueForRun(run, metricKey)),
+    markers: getRunMarkers(run, topRunPath),
+    run,
+  };
+}
+
+// A task row lists its runs: one run opens its details directly, several
+// runs open as a further level.
+function createScoreRunsNode(node, runs, metricKey, topRunPath, modelLabel = "") {
+  const count = `${formatNum(runs.length, 0)} ${runs.length === 1 ? "run" : "runs"}`;
+  if (runs.length === 1) {
+    return { ...node, run: runs[0], markers: [...(node.markers || []), ...getRunMarkers(runs[0], topRunPath)], coverageText: count };
   }
+  return {
+    ...node,
+    coverageText: runs.length ? count : "",
+    children: runs.length ? () => runs.map((run) => {
+      const name = getRunModelDisplayName(run);
+      return createScoreRunNode(run, metricKey, topRunPath,
+        [name === modelLabel ? "" : name, providerLabel(run.apiProvider), formatDateOnly(run.timestamp)].filter(Boolean).join(", "));
+    }) : null,
+  };
+}
+
+function sortRunsByMetric(runs, metricKey) {
+  return [...runs].sort((a, b) =>
+    compareMetricNumbers(getMetricValueForRun(a, metricKey), getMetricValueForRun(b, metricKey), metricKey)
+    || parseRunTimestampMs(b) - parseRunTimestampMs(a)
+  );
+}
+
+function createModelTaskNodes(row, context) {
+  const { metricKey, comparison, topRunPath } = context;
+  const taskRuns = groupRunsBy(row.runs.map((run) => ({ run, task: asTrimmedString(run.task) || "Unknown task" })), "task");
   const observedUnits = new Map(row.units.map((unit) => [unit.key, unit]));
   const adjustedUnits = new Map((row.adjustment?.breakdown ?? []).map((unit) => [unit.task, unit]));
   const tasks = new Set([...taskRuns.keys(), ...(comparison?.tasks ?? [])]);
-  for (const task of [...tasks].sort((a, b) => a.localeCompare(b))) {
-    const taskSection = document.createElement("div");
-    taskSection.className = "model-detail-task";
+  return [...tasks].sort((a, b) => a.localeCompare(b)).map((task) => {
     const observed = observedUnits.get(task);
     const adjusted = adjustedUnits.get(task);
-    const value = observed?.metricValue ?? adjusted?.score ?? null;
-    const observedScore = observed ? formatMetric(metricKey, observed.metricValue) : "";
-    const measuredText = observed ? `${observedScore}${formatCiRange(observed.ci)}` : "";
-    let note = null;
+    const estimated = !observed && Boolean(adjusted?.estimated) && Number.isFinite(adjusted.score);
+    const node = {
+      key: `${row.key}|task:${task}`,
+      label: task,
+      className: "model-detail-task",
+      value: observed?.metricValue ?? adjusted?.score ?? null,
+      valueLabel: estimated ? "Estimate" : "",
+      ci: observed?.ci ?? null,
+      observedText: observed ? formatScore(metricKey, observed.metricValue) : "–",
+      estimated,
+      markers: [],
+    };
     if (Number.isFinite(adjusted?.score)) {
-      const adjustedScore = formatMetric(metricKey, adjusted.score);
+      const adjustedText = formatScore(metricKey, adjusted.score);
       if (adjusted.estimated) {
-        note = createModelScoreNote(`Estimate ${adjustedScore}`, "The regression estimates this missing eligible task score using this model's completed-task results and relative task difficulty across eligible models. This value contributes to the task-adjusted score.");
-      } else if (adjustedScore !== observedScore) {
-        note = createModelScoreNote(`Eligible mean ${adjustedScore}`, "Mean of completed runs with valid scores used for task-adjusted ranking. The measured mean also includes scored partial or stopped runs.");
+        node.adjustedText = adjustedText;
+        const explanation = "The regression estimates this missing eligible task score using this model's completed-task results and relative task difficulty across eligible models. This value contributes to the task-adjusted score.";
+        if (estimated) {
+          node.observedText = "estimate";
+          node.observedTitle = explanation;
+        } else {
+          node.markers.push([`Estimate ${adjustedText}`, explanation]);
+        }
+      } else if (adjustedText !== node.observedText) {
+        node.adjustedText = adjustedText;
+        node.markers.push([`Eligible mean ${adjustedText}`, "Mean of completed runs with valid scores used for task-adjusted ranking. The measured mean also includes scored partial or stopped runs."]);
       }
     } else if (comparison?.tasks.includes(task)) {
-      note = createModelScoreNote("No eligible score", "This task has no completed run with a valid score for task-adjusted ranking.");
+      node.markers.push(["No eligible score", "This task has no completed run with a valid score for task-adjusted ranking."]);
     }
-    const taskBar = createBarRow(task, value ?? 0, barMax, () => measuredText || (note ? "" : "No score"), null, null,
-      observed?.ci ?? null, "", { metricKey, rowClass: "model-task-bar" });
-    taskBar.classList.toggle("is-estimated", !observed && Boolean(adjusted?.estimated));
-    if (value === null) taskBar.querySelector(".bar-fill").style.width = "0%";
-    const scoreElement = taskBar.querySelector(".bar-value");
-    if (note) {
-      if (measuredText) scoreElement.append(" · ");
-      scoreElement.appendChild(note);
-    }
-    scoreElement.title = [scoreElement.textContent, note?.title].filter(Boolean).join(". ");
-    taskSection.appendChild(taskBar);
-
-    const individualRuns = taskRuns.get(task) ?? [];
-    const runList = document.createElement("div");
-    runList.className = "model-detail-runs";
-    for (const run of individualRuns) {
-      const button = document.createElement("button");
-      button.type = "button";
-      button.className = "model-detail-run";
-      button.title = run.fileName;
-      const label = document.createElement("span");
-      label.className = "model-detail-run-label";
-      const metadata = [getRunModelDisplayName(run), providerLabel(run.apiProvider), formatTs(run.timestamp)];
-      if (metricsAggregationApi?.isKnownPartialRun?.(run)) metadata.push("Partial run");
-      if (run.filePath === topRunPath) metadata.push("TOP");
-      if (hasMultipleSelectedTags()) metadata.push(...getSelectedTagsForRun(run));
-      label.textContent = metadata.join(" · ");
-      const score = document.createElement("span");
-      score.className = "model-detail-run-score";
-      score.textContent = `${formatMetric(metricKey, getMetricValueForRun(run, metricKey))}${formatCiRange(getRunMetricConfidence(run, metricKey))}`;
-      button.append(label, score);
-      button.addEventListener("click", () => openRunModal(run));
-      runList.appendChild(button);
-    }
-    if (individualRuns.length) taskSection.appendChild(runList);
-    detail.appendChild(taskSection);
-  }
-  return detail;
+    return createScoreRunsNode(node, (taskRuns.get(task) || []).map((entry) => entry.run), metricKey, topRunPath, row.label);
+  });
 }
 
-function createModelLeaderboardTable(rows, context, kind, sortKey, onSort) {
-  const { comparison, metricKey, taskCount, barMax } = context;
-  const showRank = Boolean(comparison && (kind === "ranked" || kind === "all"));
-  const coverageLabel = comparison ? "Eligible tasks" : "Tasks with scores";
-  const scoreDirection = isLowerBetterMetric(metricKey) ? "ascending" : "descending";
-  const scoreArrow = scoreDirection === "ascending" ? "↑" : "↓";
-  const columns = [];
-  if (showRank) columns.push({ key: "rank", label: "#", title: "Overall rank" });
-  columns.push({ key: "model", label: "Model" });
-  if (showRank) columns.push({ key: "adjusted", label: "Adjusted", title: `Task-adjusted ${context.metricLabel}` });
-  columns.push({ key: "observed", label: "Observed", title: `Observed ${context.metricLabel}` });
-  columns.push({ key: "coverage", label: coverageLabel });
+function getModelRowNote(row, context) {
+  const runCount = row.scoredRunCount === row.runs.length
+    ? `${row.runs.length} ${row.runs.length === 1 ? "run" : "runs"}`
+    : `${row.scoredRunCount} of ${row.runs.length} runs with scores`;
+  return [
+    `${runCount}, ${row.units.length} ${row.units.length === 1 ? "task" : "tasks"} with scores`,
+    ...(context.comparison ? getTaskAdjustmentDetails(row.adjustment, context.metricKey) : []),
+  ].join(". ");
+}
+
+function createModelNode(row, context) {
+  const { metricKey, comparison, taskCount } = context;
+  const ranked = row.rank !== null;
+  const adjustedScore = row.adjustment?.score;
+  return {
+    key: row.key,
+    label: row.label,
+    className: `model-leaderboard-row${row.rank === 1 ? " is-leading-model" : ""}`,
+    dataset: { model: row.model, category: row.category, ...(ranked ? { rank: String(row.rank) } : {}) },
+    detailId: `model-leaderboard-detail-${row.index}`,
+    rankText: ranked ? String(row.rank) : "",
+    rankTitle: ranked ? "" : row.category === "missing" ? "No score" : "No overall rank",
+    value: ranked ? adjustedScore : row.observed,
+    valueLabel: ranked ? "Adjusted" : "Observed",
+    observed: ranked ? row.observed : null,
+    ci: ranked && row.adjustment.predictionRange ? row.adjustment.predictionRange : row.ci,
+    ciLabel: ranked && row.adjustment.predictionRange ? "prediction range" : "interval",
+    unranked: Boolean(comparison) && !ranked,
+    adjustedText: comparison ? formatScore(metricKey, adjustedScore) : undefined,
+    adjustedTitle: comparison && !ranked && Number.isFinite(adjustedScore)
+      ? "Estimate. The model has too few tasks for an overall rank." : "",
+    observedText: formatScore(metricKey, row.observed),
+    coverageText: taskCount ? `${row.coverage}/${taskCount}` : "–",
+    coverageTitle: taskCount ? `${row.coverage} of ${taskCount} ${comparison ? "eligible tasks" : "tasks with scores"}` : "No tasks with eligible scores",
+    note: getModelRowNote(row, context),
+    children: () => createModelTaskNodes(row, context),
+  };
+}
+
+// Rows are plain descriptions: value, interval and column texts, plus a
+// children() function for the next level. The axis covers what is visible.
+function createScoreTable({ label, nameHeading, columns, nodes, metricKey, sortKey, onSort, onToggle }) {
+  const isExpanded = (node) => Boolean(node.children) && state.expandedLeaderboardGroups.has(node.key);
+  const flatten = (list, level = 0) => list.flatMap((node) => [
+    { node, level },
+    ...(isExpanded(node) ? flatten(node.children(), level + 1) : []),
+  ]);
+  const groups = nodes.map((node) => ({ node, children: isExpanded(node) ? flatten(node.children(), 1) : [] }));
+  const axis = getScoreAxis(metricKey, groups.flatMap(({ node, children }) =>
+    [node, ...children.map((child) => child.node)].flatMap((entry) => [entry.value, entry.observed])));
+  const columnCount = columns.length + 3;
 
   const table = document.createElement("table");
-  table.className = `model-leaderboard-table${showRank ? " has-overall-rank" : ""}`;
-  const names = { ranked: "Overall model ranking", other: "Other model results", missing: "Models without scores", all: "Model results" };
-  table.setAttribute("aria-label", names[kind]);
+  table.className = "model-leaderboard-table";
+  table.setAttribute("aria-label", label);
   const header = table.createTHead().insertRow();
-  columns.forEach(({ key, label, title }) => {
+  const addHeading = (className, content) => {
     const th = document.createElement("th");
     th.scope = "col";
-    th.className = `model-column-${key}`;
-    if (title) {
-      th.title = title;
-      th.setAttribute("aria-label", title);
-    }
-    const columnSortKey = key === "adjusted" ? "rank" : key;
-    const active = sortKey === columnSortKey;
-    const arrow = key === "coverage" ? "↓" : scoreArrow;
-    if (active && key !== "rank") th.setAttribute("aria-sort", key === "coverage" ? "descending" : scoreDirection);
-    const text = `${label}${active && key !== "rank" ? ` ${arrow}` : ""}`;
-    if (onSort && (key === "adjusted" || key === "observed" || key === "coverage")) {
-      const button = document.createElement("button");
-      button.type = "button";
-      button.className = "model-column-sort";
-      button.dataset[kind === "other" ? "otherSort" : "modelSort"] = columnSortKey;
-      button.setAttribute("aria-pressed", String(active));
-      button.textContent = text;
-      button.title = key === "adjusted" ? "Sort by overall rank" : `Sort by ${label.toLowerCase()}`;
-      button.addEventListener("click", () => onSort(columnSortKey));
-      th.appendChild(button);
-    } else {
-      th.textContent = text;
-    }
+    th.className = className;
+    th.append(content);
     header.appendChild(th);
+    return th;
+  };
+  addHeading("model-column-rank", "#").setAttribute("aria-label", "Rank");
+  addHeading("model-column-model", nameHeading);
+  const scale = document.createElement("div");
+  scale.className = "score-axis";
+  axis.ticks.forEach((tick) => {
+    const mark = document.createElement("span");
+    mark.textContent = tick;
+    scale.appendChild(mark);
+  });
+  addHeading("model-column-track", scale).setAttribute("aria-label", "Score on a shared axis");
+  const lowerBetter = isLowerBetterMetric(metricKey);
+  columns.forEach(({ key, sort, label: text, title }) => {
+    const active = sort && sort === sortKey;
+    const ascending = lowerBetter && sort !== "coverage";
+    if (!sort) {
+      addHeading(`model-column-${key}`, text);
+      return;
+    }
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "model-column-sort";
+    button.dataset.modelSort = sort;
+    button.setAttribute("aria-pressed", String(active));
+    button.textContent = `${text}${active ? ascending ? " ↑" : " ↓" : ""}`;
+    button.title = title;
+    button.addEventListener("click", () => onSort(sort));
+    const th = addHeading(`model-column-${key}`, button);
+    if (active) th.setAttribute("aria-sort", ascending ? "ascending" : "descending");
   });
 
-  const body = table.createTBody();
-  for (const row of rows) {
+  const addRow = (body, node, level) => {
     const tr = body.insertRow();
-    tr.className = `model-leaderboard-row${row.rank === 1 ? " is-leading-model" : ""}`;
-    tr.dataset.model = row.model;
-    tr.dataset.category = row.category;
-    if (row.rank !== null) tr.dataset.rank = String(row.rank);
-    const barScore = row.rank === null ? row.observed : row.adjustment.score;
-    if (Number.isFinite(barScore)) {
-      tr.style.setProperty("--model-bar-width", `${normalizeLeaderboardBarPosition(metricKey, barScore, barMax) * 100}%`);
-      const barLabel = row.rank === null ? "Measured mean" : "Task-adjusted score";
-      tr.title = `${barLabel} ${formatMetric(metricKey, barScore)}`;
-    }
-    const addCell = (key, text = "") => {
+    tr.className = [`score-row score-level-${level}`, node.className, node.estimated ? "is-estimated" : "", node.unranked ? "is-unranked" : ""].filter(Boolean).join(" ");
+    Object.assign(tr.dataset, node.dataset);
+    if (node.note) tr.title = node.note;
+    const addCell = (key, text = "", title = "") => {
       const cell = tr.insertCell();
       cell.className = `model-column-${key}`;
       cell.textContent = text;
+      if (title) cell.title = title;
       return cell;
     };
-    if (showRank) {
-      const rankCell = addCell("rank", row.rank ?? "—");
-      if (row.rank === null) rankCell.title = row.category === "missing" ? "No score" : "No overall rank";
-    }
-    const modelCell = addCell("model");
-    const button = document.createElement("button");
-    button.type = "button";
-    button.className = "model-result-toggle";
-    const modelName = document.createElement("span");
-    modelName.textContent = row.label;
-    if (kind === "all" && comparison && row.rank === null) {
-      const status = document.createElement("span");
-      status.className = "model-result-status";
-      status.textContent = row.category === "missing" ? " · No score" : " · No rank";
-      modelName.appendChild(status);
-    }
-    button.appendChild(modelName);
-    button.title = row.label;
-    if (comparison && row.rank === null) {
-      button.setAttribute("aria-label", `${row.label}, ${row.category === "missing" ? "no score" : "no overall rank"}`);
-    }
-    modelCell.appendChild(button);
-    if (showRank) {
-      const adjusted = addCell("adjusted", formatMetric(metricKey, row.adjustment?.score));
-      if (row.rank === null && Number.isFinite(row.adjustment?.score)) {
-        const estimate = createModelScoreNote("Estimate", "This task-adjusted score includes estimates for missing eligible task results. The model has insufficient task coverage for an overall rank.");
-        estimate.classList.add("model-estimate-label");
-        adjusted.append(" ", estimate);
-      }
-    }
-    addCell("observed", formatMetric(metricKey, row.observed));
-    const coverageCell = addCell("coverage");
-    const coverage = document.createElement("span");
-    coverage.className = "model-coverage";
-    coverage.textContent = taskCount ? `${row.coverage}/${taskCount}` : "—";
-    coverage.title = taskCount ? `${row.coverage} of ${taskCount} ${comparison ? "eligible tasks" : "tasks with scores"}` : "No tasks with eligible scores";
-    if (taskCount) {
-      const track = document.createElement("span");
-      track.className = "model-coverage-track";
-      track.setAttribute("aria-hidden", "true");
-      const fill = document.createElement("span");
-      fill.style.width = `${Math.min(1, row.coverage / taskCount) * 100}%`;
-      track.appendChild(fill);
-      coverage.appendChild(track);
-    }
-    coverageCell.appendChild(coverage);
-
-    const detailRow = body.insertRow();
-    detailRow.id = `model-leaderboard-detail-${row.index}`;
-    detailRow.className = "model-leaderboard-detail-row";
-    const detailCell = detailRow.insertCell();
-    detailCell.colSpan = columns.length;
-    button.setAttribute("aria-controls", detailRow.id);
-    function setExpanded(expanded) {
+    addCell("rank", node.rankText, node.rankTitle);
+    const name = document.createElement("th");
+    name.scope = "row";
+    name.className = "model-column-model";
+    tr.appendChild(name);
+    const content = document.createElement("div");
+    content.className = "score-name";
+    name.appendChild(content);
+    if (node.children) {
+      const button = document.createElement("button");
+      const expanded = isExpanded(node);
+      button.type = "button";
+      button.className = "model-result-toggle";
+      button.dataset.expandKey = node.key;
       button.setAttribute("aria-expanded", String(expanded));
-      detailRow.hidden = !expanded;
-      if (expanded) {
-        state.expandedLeaderboardGroups.add(row.key);
-        if (!detailCell.firstChild) detailCell.appendChild(createModelLeaderboardDetails(row, context));
-      } else {
-        state.expandedLeaderboardGroups.delete(row.key);
+      if (node.detailId) button.setAttribute("aria-controls", node.detailId);
+      const text = document.createElement("span");
+      text.textContent = node.label;
+      button.append(createChevron(), text);
+      button.title = [node.title || node.label, node.note].filter(Boolean).join("\n");
+      if (node.unranked) button.setAttribute("aria-label", `${node.label}, ${(node.rankTitle || "").toLowerCase()}`);
+      button.addEventListener("click", () => onToggle(node.key));
+      tr.classList.add("is-expandable");
+      tr.addEventListener("click", (event) => {
+        if (!event.target.closest("button, a") && !String(window.getSelection())) onToggle(node.key);
+      });
+      content.appendChild(button);
+    } else {
+      const text = document.createElement(node.run ? "button" : "span");
+      text.className = "score-name-text";
+      text.textContent = node.label;
+      text.title = node.title || node.label;
+      content.appendChild(text);
+      if (node.run) {
+        // The whole row opens the run; the button serves the keyboard.
+        text.type = "button";
+        text.classList.add("model-detail-run");
+        text.setAttribute("aria-label", `Details of ${node.run.task}, ${getRunModelDisplayName(node.run)}, ${formatDateOnly(node.run.timestamp)}`);
+        tr.classList.add("clickable-row");
+        tr.dataset.runPath = node.run.filePath;
+        tr.addEventListener("click", () => {
+          if (!String(window.getSelection())) openRunModal(node.run);
+        });
       }
     }
-    setExpanded(state.expandedLeaderboardGroups.has(row.key));
-    button.addEventListener("click", () => setExpanded(detailRow.hidden));
-  }
-  if (!rows.length) {
-    const cell = body.insertRow().insertCell();
-    cell.colSpan = columns.length;
+    if (node.sub) {
+      const sub = document.createElement("span");
+      sub.className = "score-name-sub";
+      sub.textContent = node.sub;
+      content.appendChild(sub);
+    }
+    (node.markers || []).forEach(([text, title]) => {
+      const marker = document.createElement("span");
+      marker.className = "model-score-annotation";
+      marker.textContent = text;
+      marker.title = title;
+      content.appendChild(marker);
+    });
+    addCell("track").appendChild(createScoreTrack(node, axis, metricKey));
+    columns.forEach(({ key }) => addCell(key, node[`${key}Text`] ?? "", node[`${key}Title`]));
+  };
+
+  groups.forEach(({ node, children }) => {
+    addRow(table.createTBody(), node, 0);
+    if (!node.children) return;
+    const body = table.createTBody();
+    if (node.detailId) body.id = node.detailId;
+    body.className = "model-leaderboard-detail";
+    body.hidden = !isExpanded(node);
+    if (body.hidden) return;
+    children.forEach((child) => addRow(body, child.node, child.level));
+  });
+  if (!nodes.length) {
+    const cell = table.createTBody().insertRow().insertCell();
+    cell.colSpan = columnCount;
     cell.className = "model-leaderboard-empty";
-    cell.textContent = "No models in this category.";
+    cell.textContent = "No results in this group.";
   }
   return table;
 }
 
+function renderScoreCaption(caption, comparison, metricKey, summaryText = "How ranking works") {
+  const note = document.createElement("p");
+  note.className = "leaderboard-caption";
+  note.textContent = caption;
+  const details = document.createElement("details");
+  details.className = "leaderboard-method";
+  const summary = document.createElement("summary");
+  summary.className = "leaderboard-method-trigger";
+  summary.textContent = summaryText;
+  const add = (text) => {
+    const paragraph = document.createElement("p");
+    paragraph.textContent = text;
+    details.appendChild(paragraph);
+  };
+  details.appendChild(summary);
+  add("Observed scores average repeated runs within each task first, then weight the scored tasks equally. Open a row for its task means and individual runs, and select a run for its details.");
+  if (supportsApproximateCi(metricKey)) {
+    add("Observed 95% confidence intervals are approximated from evaluated example counts.");
+  }
+  if (comparison) appendTaskAdjustedMethodology(details, comparison, metricKey);
+  add("Explicit-temperature runs are excluded from comparisons unless a temperature tag is selected.");
+  els.leaderboardMethod.hidden = false;
+  els.leaderboardMethod.append(note, details);
+}
+
+// Draws the table again after a sort or an expansion and keeps the focus.
+function mountScoreTable(container, getTable) {
+  const wrap = document.createElement("div");
+  wrap.className = "model-leaderboard-content";
+  container.appendChild(wrap);
+  const draw = (focusSelector = "") => {
+    wrap.replaceChildren(createScoreTable({
+      ...getTable(),
+      onSort: (key) => {
+        state.leaderboardModelSort = key;
+        persistUiState();
+        draw(`[data-model-sort="${key}"]`);
+      },
+      onToggle: (key) => {
+        const expanded = state.expandedLeaderboardGroups;
+        if (expanded.has(key)) expanded.delete(key);
+        else expanded.add(key);
+        els.viewActions.replaceChildren();
+        renderCollapseAllAction();
+        draw(`[data-expand-key="${CSS.escape(key)}"]`);
+      },
+    }));
+    markSelectedRun();
+    if (focusSelector) wrap.querySelector(focusSelector)?.focus({ preventScroll: true });
+  };
+  draw();
+  return draw;
+}
+
 function renderModelLeaderboard(container, runs) {
-  container.classList.add("model-leaderboard-panel");
   const metricKey = state.sortBy;
-  const metricLabel = METRIC_LABELS[metricKey] || metricKey;
   const comparison = getLeaderboardTaskAdjustment(metricKey);
   const rows = buildModelLeaderboardRows(runs, comparison, metricKey);
   const taskCount = comparison ? comparison.tasks.length : state.selectedTasks.length
     || new Set(getMatchingRuns({ ignoreModels: true }).map((run) => run.task)).size;
-  const topRun = runs.filter((run) => Number.isFinite(getMetricValueForRun(run, metricKey))).sort((a, b) =>
-    compareMetricNumbers(getMetricValueForRun(a, metricKey), getMetricValueForRun(b, metricKey), metricKey)
-    || parseRunTimestampMs(b) - parseRunTimestampMs(a)
-  )[0];
-  const barMax = resolveLeaderboardBarMax(metricKey, rows.flatMap((row) => row.units.map((unit) => unit.metricValue)));
-  const context = { metricKey, metricLabel, comparison, taskCount, barMax, topRunPath: topRun?.filePath };
-  const ranked = rows.filter((row) => row.category === "ranked");
-  const other = rows.filter((row) => row.category === "other");
-  const missing = rows.filter((row) => row.category === "missing").sort((a, b) => a.label.localeCompare(b.label));
+  const topRun = sortRunsByMetric(runs.filter((run) => Number.isFinite(getMetricValueForRun(run, metricKey))), metricKey)[0];
+  const context = { metricKey, comparison, taskCount, topRunPath: topRun?.filePath };
+  const counts = { ranked: 0, other: 0, missing: 0, all: rows.length };
+  rows.forEach((row) => { counts[row.category] += 1; });
   const observedOrder = (a, b) => compareMetricNumbers(a.observed, b.observed, metricKey) || a.label.localeCompare(b.label);
-  const coverageOrder = (a, b) => b.coverage - a.coverage || observedOrder(a, b);
-  const rankOrder = (a, b) => {
-    const difference = (a.rank ?? rows.length + 1) - (b.rank ?? rows.length + 1);
-    if (difference) return difference;
-    return a.rank === null ? observedOrder(a, b) : a.label.localeCompare(b.label);
+  const sortOrders = {
+    rank: (a, b) => {
+      const difference = (a.rank ?? rows.length + 1) - (b.rank ?? rows.length + 1);
+      if (difference) return difference;
+      return a.rank === null ? observedOrder(a, b) : a.label.localeCompare(b.label);
+    },
+    observed: observedOrder,
+    coverage: (a, b) => b.coverage - a.coverage || observedOrder(a, b),
   };
-  const sortOrders = { rank: rankOrder, observed: observedOrder, coverage: coverageOrder };
-  const content = document.createElement("div");
-  content.className = "model-leaderboard-content";
-  container.appendChild(content);
-  renderModelLeaderboardMethod(comparison, metricKey);
   if (!rows.length) {
     const empty = document.createElement("p");
     empty.className = "muted";
     empty.textContent = "No runs match the current filters.";
-    content.appendChild(empty);
+    container.appendChild(empty);
     return;
   }
 
-  function getLayout() {
-    return comparison && ranked.length && other.length && state.leaderboardModelLayout === "auto"
-      && container.clientWidth >= MODEL_LEADERBOARD_SPLIT_MIN_WIDTH ? "split" : "table";
-  }
+  const categories = [
+    ...(comparison ? [["ranked", "Ranked"], ["other", "Too few tasks"]] : []),
+    ...(counts.missing || state.leaderboardModelFilter === "missing" ? [["missing", "No score"]] : []),
+    ["all", "All"],
+  ].filter(([key]) => key !== "ranked" || counts.ranked || state.leaderboardModelFilter === "ranked");
+  // Models picked by name are all shown; otherwise start with the ranking.
+  const getFilter = () => categories.some(([key]) => key === state.leaderboardModelFilter) ? state.leaderboardModelFilter
+    : counts.ranked && !state.selectedModels.length ? "ranked" : "all";
 
-  function createSection(title, description, entries, kind, sortKey, onSort) {
-    const section = document.createElement("section");
-    section.className = "model-leaderboard-section";
-    const heading = document.createElement("header");
-    heading.className = "model-leaderboard-section-header";
-    const h3 = document.createElement("h3");
-    h3.textContent = title;
-    const count = document.createElement("span");
-    count.className = "model-leaderboard-count";
-    count.textContent = `${formatNum(entries.length, 0)} ${entries.length === 1 ? "model" : "models"}`;
-    h3.appendChild(count);
-    const subtitle = document.createElement("p");
-    subtitle.textContent = description;
-    heading.append(h3, subtitle);
-    section.append(heading, createModelLeaderboardTable(entries, context, kind, sortKey, onSort));
-    return section;
-  }
+  const drawTable = mountScoreTable(container, () => {
+    const filter = getFilter();
+    const ranksShown = Boolean(comparison) && filter !== "missing";
+    const sortKey = (!ranksShown || filter === "other") && state.leaderboardModelSort === "rank" ? "observed" : state.leaderboardModelSort;
+    const visible = rows.filter((row) => filter === "all" || row.category === filter).sort(sortOrders[sortKey]);
+    const nodes = visible.map((row) => createModelNode(row, context));
+    if (!comparison) nodes.forEach((node, index) => { node.rankText = String(index + 1); });
+    return {
+      label: { ranked: "Overall model ranking", other: "Models with too few tasks", missing: "Models without scores", all: "Model results" }[filter],
+      nameHeading: "Model",
+      metricKey, sortKey, nodes,
+      columns: [
+        ...(ranksShown ? [{ key: "adjusted", sort: filter === "other" ? "" : "rank", label: "Adjusted", title: "Sort by overall rank" }] : []),
+        { key: "observed", sort: "observed", label: "Observed", title: "Sort by observed score" },
+        { key: "coverage", sort: "coverage", label: "Tasks", title: comparison ? "Sort by number of eligible tasks" : "Sort by number of tasks with scores" },
+      ],
+    };
+  });
 
-  function setModelResultsSort(key, focusSelector = `[data-model-sort="${key}"]`) {
-    state.leaderboardModelSort = key;
-    persistUiState();
-    renderLayout(focusSelector);
-  }
-
-  function renderLayout(focusSelector = "") {
-    const missingOpen = Boolean(content.querySelector(".model-missing-results")?.open);
-    const layout = getLayout();
-    content.dataset.layout = layout;
-    content.replaceChildren();
-    if (layout === "split") {
-      if (missing.length) {
-        const missingDetails = document.createElement("details");
-        missingDetails.className = "model-missing-results";
-        missingDetails.open = missingOpen;
-        const summary = document.createElement("summary");
-        summary.textContent = `${formatNum(missing.length, 0)} ${missing.length === 1 ? "model" : "models"} without ${metricLabel}`;
-        missingDetails.append(summary, createModelLeaderboardTable(missing, context, "missing", ""));
-        content.appendChild(missingDetails);
-      }
-      const columns = document.createElement("div");
-      columns.className = "model-leaderboard-columns";
-      const minimum = comparison.minimumObservedTasks;
-      const direction = isLowerBetterMetric(metricKey) ? " · Lower is better" : "";
-      const rankedSort = state.leaderboardModelSort;
-      const rankedRows = [...ranked].sort(sortOrders[rankedSort]);
-      columns.appendChild(createSection("Overall ranking", `At least ${minimum}/${taskCount} eligible tasks${direction}`,
-        rankedRows, "ranked", rankedSort, setModelResultsSort));
-      const otherSort = state.leaderboardOtherModelSort;
-      const otherRows = [...other].sort(sortOrders[otherSort]);
-      columns.appendChild(createSection("Other model results", `No overall rank${direction}`, otherRows, "other", otherSort, (key) => {
-        state.leaderboardOtherModelSort = key;
+  function drawFilters() {
+    const filter = getFilter();
+    els.viewFilters.hidden = categories.length < 2;
+    els.viewFilters.setAttribute("role", "group");
+    els.viewFilters.setAttribute("aria-label", "Model results to display");
+    els.viewFilters.replaceChildren(...categories.map(([key, name]) => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "text-tab";
+      button.dataset.modelFilter = key;
+      button.dataset.viewControl = `model-filter-${key}`;
+      button.setAttribute("aria-pressed", String(filter === key));
+      button.textContent = `${name} ${formatNum(counts[key], 0)}`;
+      button.addEventListener("click", () => {
+        state.leaderboardModelFilter = key;
         persistUiState();
-        renderLayout(`[data-other-sort="${key}"]`);
-      }));
-      content.appendChild(columns);
-    } else {
-      const toolbar = document.createElement("div");
-      toolbar.className = "model-leaderboard-toolbar";
-      const filters = document.createElement("div");
-      filters.className = "model-leaderboard-filters";
-      filters.setAttribute("role", "group");
-      filters.setAttribute("aria-label", "Model results to display");
-      const categories = [["all", "All models", rows.length]];
-      if (comparison) categories.push(["ranked", "Ranked", ranked.length], ["other", "Other results", other.length]);
-      if (missing.length || state.leaderboardModelFilter === "missing") {
-        categories.push(["missing", "No score", missing.length]);
-      }
-      const filter = categories.some(([key]) => key === state.leaderboardModelFilter) ? state.leaderboardModelFilter : "all";
-      categories.forEach(([key, name, count]) => {
-        const button = document.createElement("button");
-        button.type = "button";
-        button.className = `model-result-filter${filter === key ? " active" : ""}`;
-        button.dataset.modelFilter = key;
-        button.setAttribute("aria-pressed", String(filter === key));
-        button.textContent = `${name} (${formatNum(count, 0)})`;
-        button.addEventListener("click", () => {
-          state.leaderboardModelFilter = key;
-          persistUiState();
-          renderLayout(`[data-model-filter="${key}"]`);
-        });
-        filters.appendChild(button);
+        drawFilters();
+        drawTable();
+        els.viewFilters.querySelector(`[data-model-filter="${key}"]`).focus({ preventScroll: true });
       });
-      const sortLabel = document.createElement("label");
-      sortLabel.className = "field model-sort-field";
-      const label = document.createElement("span");
-      label.textContent = "Sort by";
-      const select = document.createElement("select");
-      select.id = "modelLeaderboardSort";
-      if (comparison) select.add(new Option("Overall rank", "rank"));
-      select.add(new Option(`Observed ${metricLabel}`, "observed"));
-      select.add(new Option(comparison ? "Eligible tasks" : "Tasks with scores", "coverage"));
-      const sortKey = !comparison && state.leaderboardModelSort === "rank" ? "observed" : state.leaderboardModelSort;
-      select.value = sortKey;
-      select.addEventListener("change", () => setModelResultsSort(select.value, "#modelLeaderboardSort"));
-      sortLabel.append(label, select);
-      toolbar.append(filters, sortLabel);
-      if (isLowerBetterMetric(metricKey)) {
-        const direction = document.createElement("span");
-        direction.className = "model-score-direction";
-        direction.textContent = "Lower is better";
-        toolbar.appendChild(direction);
-      }
-      const visible = rows.filter((row) => filter === "all" || row.category === filter);
-      visible.sort(sortOrders[sortKey]);
-      const section = document.createElement("section");
-      section.className = "model-leaderboard-section";
-      section.appendChild(createModelLeaderboardTable(visible, context, "all", sortKey, setModelResultsSort));
-      content.append(toolbar, section);
-    }
-    if (focusSelector) content.querySelector(focusSelector)?.focus({ preventScroll: true });
+      return button;
+    }));
   }
+  drawFilters();
+  const direction = isLowerBetterMetric(metricKey) ? " Lower is better." : "";
+  renderScoreCaption(comparison
+    ? `The dot is the task-adjusted score, the tick the observed mean and the band the 95% interval. Hollow dots are estimates for tasks a model has not run.${taskCount > 1 ? ` A rank needs at least ${comparison.minimumObservedTasks} of ${taskCount} tasks; other models show their observed mean.` : ""}${direction}`
+    : `Observed means, with repeated runs averaged within each task first. The band is the 95% interval.${direction}`,
+  comparison, metricKey, comparison ? "How ranking works" : "How scores work");
+}
 
-  renderLayout();
-  if (typeof ResizeObserver === "function") {
-    modelLeaderboardResizeObserver = new ResizeObserver(() => {
-      if (container.isConnected && content.dataset.layout !== getLayout()) renderLayout();
-    });
-    modelLeaderboardResizeObserver.observe(container);
+function renderTaskLeaderboard(container, runs) {
+  const metricKey = state.sortBy;
+  const scored = runs.filter((run) => Number.isFinite(getMetricValueForRun(run, metricKey)));
+  if (!scored.length) {
+    container.innerHTML = `<p class="muted">No runs with ${getMetricPhrase(metricKey)} in the current filter.</p>`;
+    return;
   }
+  const nodes = [...groupRunsBy(scored, "task")].map(([task, taskRuns]) => {
+    const aggregate = buildBalancedGroupAggregate(taskRuns, {
+      getUnitKey: (run) => run.model,
+      getMetricValue: (run) => getMetricValueForRun(run, metricKey),
+      getConfidenceRows: (unitRuns) => unitRuns.map((run) => getRunMetricConfidence(run, metricKey)),
+    });
+    const key = `task:${task}`;
+    return {
+      key, label: task, value: aggregate.metricValue, ci: aggregate.ci, count: aggregate.unitCount,
+      observedText: formatScore(metricKey, aggregate.metricValue),
+      coverageText: formatNum(aggregate.unitCount, 0),
+      children: () => aggregate.units
+        .map((unit) => ({ unit, sorted: sortRunsByMetric(unit.items, metricKey) }))
+        .sort((a, b) => compareMetricNumbers(a.unit.metricValue, b.unit.metricValue, metricKey) || a.unit.key.localeCompare(b.unit.key))
+        .map(({ unit, sorted }) => {
+          const label = getLeaderboardModelLabel(sorted[0], sorted);
+          return createScoreRunsNode({
+            key: `${key}|model:${unit.key}`, label, value: unit.metricValue, ci: unit.ci,
+            observedText: formatScore(metricKey, unit.metricValue),
+          }, sorted, metricKey, null, label);
+        }),
+    };
+  });
+  mountScoreTable(container, () => {
+    const sortKey = state.leaderboardModelSort === "coverage" ? "coverage" : "observed";
+    const sorted = [...nodes].sort((a, b) => (sortKey === "coverage" ? b.count - a.count : 0)
+      || compareMetricNumbers(a.value, b.value, metricKey) || a.label.localeCompare(b.label));
+    sorted.forEach((node, index) => { node.rankText = String(index + 1); });
+    return {
+      label: "Task results", nameHeading: "Task", metricKey, sortKey, nodes: sorted,
+      columns: [
+        { key: "observed", sort: "observed", label: "Mean", title: "Sort by mean score" },
+        { key: "coverage", sort: "coverage", label: "Models", title: "Sort by number of models" },
+      ],
+    };
+  });
+  renderScoreCaption(`Repeated runs are averaged per model, then every model counts once per task.${isLowerBetterMetric(metricKey) ? " Lower is better." : ""}`, null, metricKey, "How scores work");
+}
+
+function renderRunLeaderboard(container, runs) {
+  const metricKey = state.sortBy;
+  const scored = sortRunsByMetric(runs.filter((run) => Number.isFinite(getMetricValueForRun(run, metricKey))), metricKey);
+  if (!scored.length) {
+    container.innerHTML = `<p class="muted">No runs with ${getMetricPhrase(metricKey)} in the current filter.</p>`;
+    return;
+  }
+  mountScoreTable(container, () => ({
+    label: "Run results", nameHeading: "Run", metricKey,
+    nodes: scored.map((run, index) => ({
+      ...createScoreRunNode(run, metricKey, scored[0].filePath, getRunModelDisplayName(run)),
+      sub: run.task,
+      rankText: String(index + 1),
+    })),
+    columns: [{ key: "observed", label: "Score" }],
+  }));
+  renderScoreCaption(`Every run on its own, best first.${isLowerBetterMetric(metricKey) ? " Lower is better." : ""}`, null, metricKey, "How scores work");
 }
 
 function renderLeaderboardChart(container, runs) {
@@ -5843,7 +6037,7 @@ function renderLeaderboardChart(container, runs) {
         () => openRunModal(entry.run),
         entry.ci,
         groupBy === "task" ? getTaskGroupedTopRunLabel([entry.run], metricKey) : grouping.getSingleRowContextLabel(entry.run),
-        { badges, rowClass, trackBadges, trackBadgeColorMap: selectedTagColorMap, metricKey }
+        { badges, rowClass, trackBadges, trackBadgeColorMap: selectedTagColorMap, metricKey, runPath: entry.run.filePath }
       );
       if (taskAdjustment) {
         appendTaskAdjustedScore(bar, entry.adjustment, taskAdjustment.tasks.length, metricKey, rank);
@@ -5943,6 +6137,7 @@ function renderLeaderboardChart(container, runs) {
             trackBadges: runTrackBadges,
             trackBadgeColorMap: selectedTagColorMap,
             metricKey,
+            runPath: run.filePath,
           }
         )
       );
@@ -5960,150 +6155,22 @@ function createSvgNode(name, attributes = {}) {
   return node;
 }
 
-function polygonPointString(cx, cy, radius, sides, rotationDegrees = 0) {
-  const points = [];
-  const rotation = (rotationDegrees * Math.PI) / 180;
-  for (let index = 0; index < sides; index += 1) {
-    const angle = rotation + (Math.PI * 2 * index) / sides;
-    points.push(`${cx + Math.cos(angle) * radius},${cy + Math.sin(angle) * radius}`);
-  }
-  return points.join(" ");
-}
-
 function buildTimeSeriesShape(shape, cx, cy, size, fill, stroke = "currentColor", strokeWidth = 1.5) {
-  const radius = size / 2;
-  if (shape === "square") {
-    return createSvgNode("rect", {
-      x: cx - radius,
-      y: cy - radius,
-      width: size,
-      height: size,
-      rx: 1.5,
-      fill,
-      stroke,
-      "stroke-width": strokeWidth,
-    });
-  }
-  if (shape === "diamond") {
-    return createSvgNode("polygon", {
-      points: `${cx},${cy - radius} ${cx + radius},${cy} ${cx},${cy + radius} ${cx - radius},${cy}`,
-      fill,
-      stroke,
-      "stroke-width": strokeWidth,
-    });
-  }
-  if (shape === "triangle") {
-    return createSvgNode("polygon", {
-      points: polygonPointString(cx, cy, radius, 3, -90),
-      fill,
-      stroke,
-      "stroke-width": strokeWidth,
-    });
-  }
-  if (shape === "triangle_down") {
-    return createSvgNode("polygon", {
-      points: polygonPointString(cx, cy, radius, 3, 90),
-      fill,
-      stroke,
-      "stroke-width": strokeWidth,
-    });
-  }
-  if (shape === "hexagon") {
-    return createSvgNode("polygon", {
-      points: polygonPointString(cx, cy, radius, 6, -90),
-      fill,
-      stroke,
-      "stroke-width": strokeWidth,
-    });
-  }
-  if (shape === "pentagon") {
-    return createSvgNode("polygon", {
-      points: polygonPointString(cx, cy, radius, 5, -90),
-      fill,
-      stroke,
-      "stroke-width": strokeWidth,
-    });
-  }
-  if (shape === "octagon") {
-    return createSvgNode("polygon", {
-      points: polygonPointString(cx, cy, radius, 8, -90),
-      fill,
-      stroke,
-      "stroke-width": strokeWidth,
-    });
-  }
-  return createSvgNode("circle", {
-    cx,
-    cy,
-    r: radius,
+  return createSvgNode("path", {
+    d: SERIES_SHAPES[shape] || SERIES_SHAPES.circle,
+    transform: `translate(${cx} ${cy}) scale(${size / 11})`,
     fill,
     stroke,
     "stroke-width": strokeWidth,
+    "stroke-linejoin": "round",
+    "vector-effect": "non-scaling-stroke",
   });
 }
 
-function appendTimeSeriesPointGlyph(parent, options) {
-  const {
-    shape,
-    cx,
-    cy,
-    size,
-    fillColor = "var(--paper-strong)",
-    fillOpacity = 0.78,
-    outlineColor,
-    strokeWidth = 1.5,
-    strokeDasharray = "",
-    innerDotColor = "",
-    innerDotRadius = null,
-    isSelected = false,
-  } = options || {};
-
-  if (!parent) {
-    return null;
-  }
-
-  if (isSelected) {
-    const halo = buildTimeSeriesShape(
-      shape || TIME_SERIES_MODEL_SHAPES[0],
-      cx,
-      cy,
-      size + 5,
-      "none",
-      "var(--accent)",
-      Math.max(strokeWidth + 1.8, 3)
-    );
-    halo.setAttribute("class", "time-series-point-halo");
-    parent.appendChild(halo);
-  }
-
-  const point = buildTimeSeriesShape(
-    shape || TIME_SERIES_MODEL_SHAPES[0],
-    cx,
-    cy,
-    size,
-    fillColor,
-    outlineColor || "var(--ink)",
-    strokeWidth
-  );
-  point.setAttribute("fill-opacity", String(fillOpacity));
-  if (strokeDasharray) point.setAttribute("stroke-dasharray", strokeDasharray);
-  parent.appendChild(point);
-
-  const dotColor = asTrimmedString(innerDotColor);
-  if (dotColor) {
-    const dot = createSvgNode("circle", {
-      cx,
-      cy,
-      r: innerDotRadius != null ? innerDotRadius : Math.max(size * 0.22, 2.4),
-      fill: dotColor,
-      stroke: "var(--paper-strong)",
-      "stroke-width": 0.8,
-      class: "time-series-point-core",
-    });
-    parent.appendChild(dot);
-  }
-
-  return point;
+function createSeriesMark({ shape, color, hollow = false }) {
+  const svg = createSvgNode("svg", { viewBox: "-7 -7 14 14", class: "series-mark", "aria-hidden": "true" });
+  svg.appendChild(buildTimeSeriesShape(shape, 0, 0, 11, hollow ? "none" : color, color, 1.5));
+  return svg;
 }
 
 function buildNumericTicks(minValue, maxValue, count) {
@@ -6158,202 +6225,6 @@ function symlogInverse(value, constant) {
     return 0;
   }
   return Math.sign(numeric) * linearConstant * Math.expm1(Math.abs(numeric));
-}
-
-function dedupeNumericTicks(values) {
-  const unique = [];
-  const seen = new Set();
-  values.forEach((value) => {
-    if (typeof value !== "number" || !Number.isFinite(value)) {
-      return;
-    }
-    const key = value.toPrecision(12);
-    if (seen.has(key)) {
-      return;
-    }
-    seen.add(key);
-    unique.push(value);
-  });
-  return unique.sort((a, b) => a - b);
-}
-
-function buildSymlogPriceTicks(minValue, maxValue, constant, maxTicks = 6) {
-  if (!Number.isFinite(minValue) || !Number.isFinite(maxValue)) {
-    return [];
-  }
-  if (minValue === maxValue) {
-    return [minValue];
-  }
-
-  const candidates = [minValue, maxValue];
-  if (minValue <= 0 && maxValue >= 0) {
-    candidates.push(0);
-  }
-
-  for (let exponent = -4; exponent <= 5; exponent += 1) {
-    const base = 10 ** exponent;
-    [1, 2, 5].forEach((multiplier) => {
-      const tick = multiplier * base;
-      if (tick >= minValue && tick <= maxValue) {
-        candidates.push(tick);
-      }
-    });
-  }
-
-  const sorted = dedupeNumericTicks(candidates);
-  if (sorted.length <= maxTicks) {
-    return sorted;
-  }
-
-  const minProjection = symlogTransform(minValue, constant);
-  const maxProjection = symlogTransform(maxValue, constant);
-  const chosen = new Map();
-  sorted.forEach((value) => {
-    const projection = symlogTransform(value, constant);
-    if (value === minValue || value === maxValue || value === 0) {
-      chosen.set(value.toPrecision(12), { value, projection });
-    }
-  });
-
-  for (let index = 0; index < maxTicks; index += 1) {
-    const target = minProjection + ((maxProjection - minProjection) * index) / Math.max(maxTicks - 1, 1);
-    let best = null;
-    sorted.forEach((value) => {
-      const projection = symlogTransform(value, constant);
-      const diff = Math.abs(projection - target);
-      if (!best || diff < best.diff) {
-        best = { value, projection, diff };
-      }
-    });
-    if (best) {
-      chosen.set(best.value.toPrecision(12), { value: best.value, projection: best.projection });
-    }
-  }
-
-  const selected = Array.from(chosen.values())
-    .sort((left, right) => left.value - right.value)
-    .map((entry) => entry.value);
-  if (selected.length <= maxTicks) {
-    return selected;
-  }
-
-  return dedupeNumericTicks(
-    Array.from({ length: maxTicks }, (_, index) => {
-      const position = (selected.length - 1) * (index / Math.max(maxTicks - 1, 1));
-      return selected[Math.round(position)];
-    })
-  );
-}
-
-function formatUsdAxisTick(value) {
-  const numeric = safeNum(value);
-  if (numeric == null) {
-    return "$0.00";
-  }
-  const absolute = Math.abs(numeric);
-  if (absolute >= 1) {
-    return formatUsd(numeric);
-  }
-  if (absolute >= 0.1) {
-    return `$${formatNum(numeric, 2)}`;
-  }
-  if (absolute >= 0.01) {
-    return `$${formatNum(numeric, 3)}`;
-  }
-  if (absolute >= 0.001) {
-    return `$${formatNum(numeric, 4)}`;
-  }
-  return `$${numeric.toExponential(1)}`;
-}
-
-function formatTimeSeriesTick(ms, spanMs) {
-  const dt = new Date(ms);
-  if (spanMs >= 1000 * 60 * 60 * 24 * 2) {
-    return dt.toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
-  }
-  return dt.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
-}
-
-function createTimeSeriesLegendRow(row) {
-  const entry = document.createElement("div");
-  entry.className = "time-series-legend-row";
-  if (row.tooltip) {
-    entry.title = row.tooltip;
-  }
-  if (row.type === "task") {
-    const swatch = document.createElement("span");
-    swatch.className = "time-series-task-swatch";
-    swatch.style.background = row.color;
-    entry.appendChild(swatch);
-  } else {
-    const icon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-    icon.setAttribute("viewBox", "0 0 16 16");
-    icon.setAttribute("class", "time-series-shape-icon");
-    appendTimeSeriesPointGlyph(icon, {
-      shape: row.shape,
-      cx: 8,
-      cy: 8,
-      size: 9,
-      fillColor: row.fillColor || "var(--paper-strong)",
-      fillOpacity: row.fillOpacity != null ? row.fillOpacity : 0.72,
-      outlineColor: row.strokeColor || row.color || "var(--ink)",
-      strokeWidth: row.strokeWidth ?? 1.4,
-      strokeDasharray: row.strokeDasharray,
-      innerDotColor: row.innerDotColor || "",
-      innerDotRadius: 2.2,
-    });
-    entry.appendChild(icon);
-  }
-
-  const label = document.createElement("span");
-  label.textContent = row.label;
-  if (row.tooltip) {
-    label.title = row.tooltip;
-  }
-  entry.appendChild(label);
-  return entry;
-}
-
-function createTimeSeriesLegend(title, rows, columns = []) {
-  const wrap = document.createElement("section");
-  wrap.className = "time-series-legend";
-  const heading = document.createElement("h4");
-  heading.textContent = title;
-  wrap.appendChild(heading);
-
-  if (!columns.length) {
-    const grid = document.createElement("div");
-    grid.className = "time-series-legend-grid";
-    grid.append(...rows.map(createTimeSeriesLegendRow));
-    wrap.appendChild(grid);
-    return wrap;
-  }
-
-  const tableWrap = document.createElement("div");
-  tableWrap.className = "time-series-legend-table-wrap";
-  const table = document.createElement("table");
-  table.className = "time-series-legend-table";
-  const header = table.createTHead().insertRow();
-  [{ label: "Model" }, ...columns].forEach((column) => {
-    const th = document.createElement("th");
-    th.scope = "col";
-    th.textContent = column.label;
-    if (column.title) th.title = column.title;
-    header.appendChild(th);
-  });
-  const body = table.createTBody();
-  rows.forEach((row) => {
-    const tr = body.insertRow();
-    tr.insertCell().appendChild(createTimeSeriesLegendRow(row));
-    columns.forEach((column) => {
-      const td = tr.insertCell();
-      td.textContent = row[column.key] ?? "N/A";
-      if (row.tooltip) td.title = row.tooltip;
-    });
-  });
-  tableWrap.appendChild(table);
-  wrap.appendChild(tableWrap);
-  return wrap;
 }
 
 function getResolvedPricingCatalogEntry(providerKey, resolvedKey) {
@@ -6575,27 +6446,6 @@ function createTimeSeriesSegmentedControl(ariaLabel, options) {
   return control;
 }
 
-function appendLeaderboardScatterAxisControls(controls) {
-  if (!controls) {
-    return;
-  }
-
-  controls.appendChild(
-    createTimeSeriesSegmentedControl("Scatter x-axis", [
-      {
-        label: "Price",
-        active: state.leaderboardScatterXAxis === "price",
-        onClick: () => setLeaderboardScatterXAxis("price"),
-      },
-      {
-        label: "Time",
-        active: state.leaderboardScatterXAxis === "time",
-        onClick: () => setLeaderboardScatterXAxis("time"),
-      },
-    ])
-  );
-}
-
 function createTimeSeriesToggleControl(label, checked, onToggle) {
   const button = document.createElement("button");
   button.type = "button";
@@ -6626,23 +6476,6 @@ function createTimeSeriesToggleControl(label, checked, onToggle) {
   return button;
 }
 
-function appendScatterCiToggleControl(controls, showControl, taskAdjusted = false) {
-  if (!controls || !showControl) {
-    return;
-  }
-
-  controls.appendChild(createTimeSeriesToggleControl(taskAdjusted ? "Intervals" : "CI", state.scatterShowCi, () => setScatterShowCi(!state.scatterShowCi)));
-}
-
-function appendTimeSeriesLabelsToggleControl(controls) {
-  if (!controls) {
-    return;
-  }
-  controls.appendChild(
-    createTimeSeriesToggleControl("Labels", state.timeSeriesShowLabels, () => setTimeSeriesShowLabels(!state.timeSeriesShowLabels))
-  );
-}
-
 function createTimeSeriesResetButton(label, onClick, disabled = false) {
   const button = document.createElement("button");
   button.type = "button";
@@ -6653,522 +6486,535 @@ function createTimeSeriesResetButton(label, onClick, disabled = false) {
   return button;
 }
 
-function createTaskAdjustedToggle(title) {
-  const toggle = createTimeSeriesToggleControl("Task-adjusted", state.leaderboardChartTaskAdjusted, () =>
-    setLeaderboardChartTaskAdjusted(!state.leaderboardChartTaskAdjusted)
-  );
-  toggle.classList.add("task-adjusted-toggle");
-  toggle.title = title;
-  return toggle;
-}
-
-function renderChartTabControls(container, open = false) {
-  if (!container) {
-    return;
+function renderChartTabControls(container) {
+  const grouped = !state.leaderboardChartBestByTask;
+  if (grouped && state.leaderboardChartGroupBy === "model") {
+    container.append(createViewOption("task-adjusted", "Task-adjusted", state.leaderboardChartTaskAdjusted, setLeaderboardChartTaskAdjusted,
+      "Estimate missing task scores so that models with different tasks can be ranked together"));
   }
-
-  const options = document.createElement("details");
-  options.className = "dashboard-popover chart-view-options";
-  options.open = open;
-  const summary = document.createElement("summary");
-  summary.className = "compact-control";
-  summary.textContent = "View options";
-  const group = document.createElement("div");
-  group.className = "dashboard-popover-body chart-tab-controls-group";
-
-  if (state.leaderboardChartGroupBy === "model" && !state.leaderboardChartBestByTask) {
-    const layoutLabel = document.createElement("label");
-    layoutLabel.className = "field model-layout-field";
-    const label = document.createElement("span");
-    label.textContent = "Model layout";
-    const select = document.createElement("select");
-    select.id = "modelLeaderboardLayout";
-    const layouts = [
-      ["auto", "Automatic"],
-      ["table", "Single table"],
-      ["chart", "Detailed chart"],
-    ];
-    layouts.forEach(([value, name]) => select.add(new Option(name, value)));
-    select.value = state.leaderboardModelLayout;
-    select.addEventListener("change", () => {
-      state.leaderboardModelLayout = select.value;
-      options.open = false;
+  container.append(createViewOption("best-run-per-task", "Best run per task", state.leaderboardChartBestByTask, setLeaderboardChartBestByTask));
+  if (!grouped || state.leaderboardModelLayout !== "chart") {
+    container.append(createViewOption("show-intervals", "Intervals", state.scatterShowCi, setScatterShowCi,
+      "95% confidence intervals and prediction ranges"));
+  }
+  if (grouped) {
+    container.append(createViewOption("detailed-chart", "Detailed chart", state.leaderboardModelLayout === "chart", (enabled) => {
+      state.leaderboardModelLayout = enabled ? "chart" : "auto";
       persistUiState();
       renderLeaderboard(state.filtered);
-      els.leaderboardChartToggle.querySelector("summary")?.focus({ preventScroll: true });
-    });
-    layoutLabel.append(label, select);
-    group.appendChild(layoutLabel);
+    }, "Bars with the spread of results, tasks and selected tags"));
   }
-
-  if (state.leaderboardChartGroupBy === "model" && !state.leaderboardChartBestByTask && metricsAggregationApi?.buildTaskAdjustedComparison) {
-    group.appendChild(createTaskAdjustedToggle("Order model rows by their task-adjusted scores. Turn off to order by observed task means."));
-  }
-  const bestByTask = createTimeSeriesToggleControl("Best run per task", state.leaderboardChartBestByTask, () =>
-    setLeaderboardChartBestByTask(!state.leaderboardChartBestByTask)
-  );
-  bestByTask.classList.add("best-run-per-task-toggle");
-  group.appendChild(bestByTask);
-
-  options.append(summary, group);
-  container.appendChild(options);
 }
 
-function setupScatterLayout(container, wideLeftMargin) {
-  const compact = container.clientWidth < 540;
+function setupScatterLayout(container) {
+  const measure = () => Math.max(260, Math.round(container.clientWidth) || 960);
+  const width = measure();
   if (typeof ResizeObserver === "function") {
+    let pending = 0;
     scatterLayoutResizeObserver = new ResizeObserver(() => {
-      if (container.isConnected && (container.clientWidth < 540) !== compact) {
-        renderLeaderboard(state.filtered);
-      }
+      cancelAnimationFrame(pending);
+      pending = requestAnimationFrame(() => {
+        if (container.isConnected && container.clientWidth && Math.abs(measure() - width) > 8) {
+          renderLeaderboard(state.filtered);
+        }
+      });
     });
     scatterLayoutResizeObserver.observe(container);
   }
-  return compact
-    ? { compact, width: 360, height: 340, margin: { top: 18, right: 16, bottom: 56, left: 56 } }
-    : { compact, width: 960, height: 460, margin: { top: 18, right: 26, bottom: 58, left: wideLeftMargin } };
+  return { width, compact: width < 540 };
 }
 
-function renderLeaderboardTimeSeries(container, runs, options = {}) {
-  const { includeScatterAxisSwitch = false } = options;
-  const metricKey = state.sortBy;
-  const metricLabel = METRIC_LABELS[metricKey] || metricKey;
-  const supportsCi = supportsApproximateCi(metricKey);
-  const showApproximateCi = supportsCi && state.scatterShowCi;
-  const showSelectedTagBadges = hasMultipleSelectedTags();
-  const selectedTagColorMap = buildSelectedTagColorMap();
-  const source = runs
-    .map((run) => {
-      const timestampMs = parseRunTimestampMs(run);
-      const metricValue = getMetricValueForRun(run, metricKey);
-      if (!Number.isFinite(timestampMs) || typeof metricValue !== "number" || !Number.isFinite(metricValue)) {
-        return null;
-      }
-      return {
-        run,
-        timestampMs,
-        metricValue,
-        ci: showApproximateCi ? getRunMetricConfidence(run, metricKey) : null,
-      };
-    })
-    .filter(Boolean)
-    .sort((a, b) => {
-      if (a.timestampMs !== b.timestampMs) {
-        return a.timestampMs - b.timestampMs;
-      }
-      return compareMetricNumbers(a.metricValue, b.metricValue, metricKey);
+// One entry per plotted point. Repeated runs are averaged within each task (or
+// model) first; ranked models take their task-adjusted score.
+function buildScatterEntries(runs, { groupBy, axis, metricKey, comparison, splitTasks }) {
+  const scored = runs.filter((run) => Number.isFinite(getMetricValueForRun(run, metricKey)));
+  const modelResults = new Map(comparison
+    ? buildModelLeaderboardRows(runs, comparison, metricKey).map((row) => [row.model, row]) : []);
+  const noGrouping = groupBy === "none";
+  const groups = groupRunsBy(scored.map((run) => ({
+    run,
+    key: noGrouping ? run.filePath : `${splitTasks ? `${run.task}\u001f` : ""}${groupBy === "task" ? run.task : run.model}`,
+  })), "key");
+  return [...groups.values()].map((members) => {
+    const groupRuns = sortRunsByMetric(members.map((member) => member.run), metricKey);
+    const representativeRun = groupRuns[0];
+    const known = groupRuns.map(axis.value).filter(Number.isFinite);
+    const aggregate = noGrouping ? null : buildBalancedGroupAggregate(groupRuns, {
+      getUnitKey: (run) => groupBy === "task" ? run.model : run.task,
+      getMetricValue: (run) => getMetricValueForRun(run, metricKey),
+      getPriceValue: axis.value,
+      getConfidenceRows: (unitRuns) => unitRuns.map((run) => getRunMetricConfidence(run, metricKey)),
     });
+    const modelResult = groupBy === "model" ? modelResults.get(representativeRun.model) || null : null;
+    const ranked = modelResult?.rank != null;
+    const adjusted = ranked && !splitTasks;
+    const observed = !splitTasks && modelResult ? modelResult.observed
+      : aggregate ? aggregate.metricValue : getMetricValueForRun(representativeRun, metricKey);
+    const latest = axis.latest && known.length ? Math.max(...known) : null;
+    return {
+      groupKey: noGrouping ? representativeRun.filePath : groupBy === "task" ? representativeRun.task : representativeRun.model,
+      model: groupBy === "task" ? "" : representativeRun.model,
+      task: groupBy === "model" && !splitTasks ? "" : representativeRun.task,
+      label: noGrouping ? getRunModelDisplayName(representativeRun)
+        : groupBy === "task" ? representativeRun.task : getLeaderboardModelLabel(representativeRun, groupRuns),
+      runs: groupRuns,
+      representativeRun,
+      unitCount: noGrouping ? 1 : aggregate.unitCount,
+      xValue: axis.latest ? latest : aggregate ? aggregate.priceValue : known[0] ?? null,
+      hasKnownValue: known.length > 0,
+      unknownValueCount: groupRuns.length - known.length,
+      modelResult,
+      ranked,
+      metricValue: adjusted ? modelResult.adjustment.score : observed,
+      observed,
+      ci: !state.scatterShowCi ? null : adjusted ? getRankedScatterInterval(modelResult, metricKey)
+        : !splitTasks && modelResult ? modelResult.ci
+        : noGrouping ? getRunMetricConfidence(representativeRun, metricKey)
+        : groupRuns.length === 1 ? getRunMetricConfidence(representativeRun, metricKey) : aggregate.ci,
+    };
+  });
+}
 
-  const tasks = [...new Set(source.map((entry) => asTrimmedString(entry.run.task)).filter(Boolean))].sort((a, b) =>
-    a.localeCompare(b)
-  );
-  const models = [...new Set(source.map((entry) => asTrimmedString(entry.run.model)).filter(Boolean))].sort((a, b) =>
-    a.localeCompare(b)
-  );
-  const taskColorByName = new Map(tasks.map((task) => [task, getTaskSeriesColor(task)]));
-  const modelColorByName = new Map(models.map((model) => [model, getModelSeriesColor(model)]));
-  const modelShapeByName = new Map(models.map((model) => [model, getModelSeriesShape(model)]));
+function getScatterEntryStyle(entry, { groupBy, comparison, splitTasks }) {
+  const hollow = groupBy === "model" && Boolean(comparison) && !entry.ranked;
+  if (!state.scatterShowMarkers) return { shape: "circle", color: hollow ? "var(--muted)" : "var(--accent)", hollow };
+  if (groupBy === "task") return { shape: getTaskSeriesShape(entry.task), color: getTaskSeriesColor(entry.task), hollow };
+  const style = getModelSeriesStyle(entry.model);
+  return { ...style, color: groupBy === "none" && !splitTasks ? getTaskSeriesColor(entry.task) : style.color, hollow };
+}
 
-  const header = document.createElement("div");
-  header.className = "time-series-head";
+function getScatterEntryDetails(entry, view) {
+  const { axis, metricKey, comparison, splitTasks, groupBy } = view;
+  const count = entry.runs.length;
+  const xText = entry.hasKnownValue ? axis.format(entry.xValue) : axis.unknown;
+  return [
+    groupBy === "none" || splitTasks ? `${entry.task} / ${entry.label}` : entry.label,
+    count > 1 && entry.hasKnownValue ? `${axis.latest ? "latest" : "avg"} ${xText}` : xText,
+    entry.modelResult && !splitTasks ? getScatterModelScoreText(entry, comparison, metricKey)
+      : `${count > 1 ? "avg " : ""}${formatMetric(metricKey, entry.metricValue)}${entry.ci ? `, 95% interval ${formatInterval(metricKey, entry.ci)}` : ""}`,
+    entry.pareto ? "Pareto frontier" : "",
+    groupBy === "none" ? `${providerLabel(entry.representativeRun.apiProvider)}, ${formatTs(entry.representativeRun.timestamp)}`
+      : splitTasks ? `${formatNum(count, 0)} ${count === 1 ? "run" : "runs"}`
+      : formatGroupedAggregateCount(count, entry.unitCount, groupBy === "task" ? "model" : "task", groupBy === "task" ? "models" : "tasks"),
+    axis.key === "speed" ? getRequestDurationSourceNote(entry.runs) : "",
+    !entry.hasKnownValue || !entry.unknownValueCount ? ""
+      : axis.latest ? `${formatNum(entry.unknownValueCount, 0)} run(s) without a date`
+      : `${formatNum(entry.unknownValueCount, 0)} run(s) omitted from average ${axis.noun}`,
+  ].filter(Boolean);
+}
 
-  const primaryControls = document.createElement("div");
-  primaryControls.className = "time-series-controls time-series-controls-primary";
-  const secondaryControls = document.createElement("div");
-  secondaryControls.className = "time-series-controls time-series-controls-secondary";
-
-  if (includeScatterAxisSwitch) {
-    appendLeaderboardScatterAxisControls(primaryControls);
-    appendTimeScatterModeControls(primaryControls);
+// The scale is shared by every panel, so split plots stay comparable.
+function buildScatterScale(entries, view) {
+  const { axis, metricKey } = view;
+  const xs = entries.filter((entry) => entry.hasKnownValue).map((entry) => entry.xValue);
+  const { full, auto } = getScatterMetricDomains(entries, metricKey);
+  const fullScale = state.scatterFullScale;
+  const low = Math.min(...xs);
+  const high = Math.max(...xs);
+  // A constant below the smallest positive value makes the scale logarithmic,
+  // while zero prices still get a place at its start.
+  const lowPositive = Math.min(...xs.filter((value) => value > 0));
+  const constant = axis.linear || !xs.length ? 1
+    : !fullScale && Number.isFinite(lowPositive) ? lowPositive / (low > 0 ? 20 : 2) : computeSymlogConstant(xs);
+  const project = (value) => axis.linear ? value : symlogTransform(value, constant);
+  const unproject = (value) => axis.linear ? value : symlogInverse(value, constant);
+  let domain = { xMin: 0, xMax: 1 };
+  if (xs.length) {
+    const span = project(high) - project(low) || (axis.linear ? 24 * 60 * 60 * 1000 : 0.5);
+    const start = project(low) - span * 0.04;
+    domain = {
+      xMin: axis.linear ? start : fullScale ? 0 : Math.max(0, unproject(start)),
+      xMax: unproject(project(high) + span * 0.04),
+    };
   }
-  appendScatterCiToggleControl(secondaryControls, supportsCi);
-  appendTimeSeriesLabelsToggleControl(secondaryControls);
-  secondaryControls.appendChild(
-    createTimeSeriesResetButton(
-      state.timeSeriesViewport ? "Reset Zoom" : "Auto Zoom",
-      () => state.timeSeriesViewport ? resetTimeSeriesZoom() : setTimeSeriesViewport({ ...autoViewport, auto: true }),
-      !state.timeSeriesViewport && !source.length
-    )
-  );
+  const y = fullScale ? full : auto;
+  domain = { ...domain, yMin: y.min, yMax: y.max };
+  const outer = {
+    xMin: axis.linear ? domain.xMin : 0, xMax: domain.xMax, yMin: full.min, yMax: full.max,
+  };
+  const zoom = xs.length ? clampTimeSeriesViewport(state[axis.viewportKey], outer, { x: axis.linear ? 1 : 1e-9, y: 1e-9 }) : null;
+  return { hasNumericAxis: xs.length > 0, project, unproject, domain: zoom || domain, zoomed: Boolean(zoom) };
+}
 
-  if (primaryControls.childElementCount) {
-    header.appendChild(primaryControls);
-  }
-  header.appendChild(secondaryControls);
-  container.appendChild(header);
-
-  if (!source.length) {
-    const empty = document.createElement("p");
-    empty.className = "muted";
-    empty.textContent = `No runs with both timestamp and ${metricLabel.toLowerCase()} in current filter.`;
-    container.appendChild(empty);
-    return;
-  }
-
-  const noteWrap = document.createElement("div");
-  noteWrap.className = "time-series-notes";
-  if (isLowerBetterMetric(metricKey)) {
-    const note = document.createElement("p");
-    note.className = "muted";
-    note.textContent = `${metricLabel} is lower-is-better.`;
-    noteWrap.appendChild(note);
-  }
-  if (supportsCi && showApproximateCi) {
-    const ciNote = document.createElement("p");
-    ciNote.className = "muted";
-    ciNote.textContent = "95% CI is approximated from each run's evaluated examples.";
-    noteWrap.appendChild(ciNote);
-  }
-  const zoomNote = document.createElement("p");
-  zoomNote.className = "muted";
-  zoomNote.textContent = state.timeSeriesViewport
-    ? "Drag on the chart to zoom again. Double-click to reset zoom."
-    : "Drag on the chart to zoom into a selected region. Double-click to reset zoom.";
-  noteWrap.appendChild(zoomNote);
-  if (noteWrap.childElementCount) {
-    container.appendChild(noteWrap);
-  }
-
-  const chartWrap = document.createElement("div");
-  chartWrap.className = "time-series-wrap";
-  container.appendChild(chartWrap);
-
-  const { compact, width, height, margin } = setupScatterLayout(container, 68);
-  const innerWidth = width - margin.left - margin.right;
-  const innerHeight = height - margin.top - margin.bottom;
+function drawScatterPlot(container, entries, view, scale, layout, index) {
+  const { axis, metricKey, showLabels } = view;
+  const { width, height, margin, compact, small } = layout;
+  const { domain, project, unproject, hasNumericAxis } = scale;
+  const wrap = document.createElement("div");
+  wrap.className = "time-series-wrap";
   const svg = createSvgNode("svg", {
     viewBox: `0 0 ${width} ${height}`,
     class: "time-series-svg",
-    "aria-label": `Time series scatterplot for ${metricLabel}`,
+    role: "group",
+    "aria-label": `${METRIC_LABELS[metricKey]} against ${axis.title}${layout.title ? `, ${layout.title}` : ""}`,
   });
-  chartWrap.appendChild(svg);
+  wrap.appendChild(svg);
+  container.appendChild(wrap);
 
-  let fullXMin = Math.min(...source.map((entry) => entry.timestampMs));
-  let fullXMax = Math.max(...source.map((entry) => entry.timestampMs));
-  if (fullXMin === fullXMax) {
-    fullXMin -= 1000 * 60 * 30;
-    fullXMax += 1000 * 60 * 30;
-  }
-  const fullXSpan = Math.max(fullXMax - fullXMin, 1);
+  const unknown = entries.filter((entry) => !entry.hasKnownValue);
+  const bandWidth = unknown.length || (layout.reserveBand && small) ? small || compact ? 52 : 80 : 0;
+  const bandGap = bandWidth && hasNumericAxis ? 10 : 0;
+  const plotLeft = margin.left + bandWidth + bandGap;
+  const right = width - margin.right;
+  const bottom = height - margin.bottom;
+  const plotWidth = Math.max(right - plotLeft, 1);
+  const plotHeight = bottom - margin.top;
+  const projectedMin = project(domain.xMin);
+  const projectedSpan = Math.max(project(domain.xMax) - projectedMin, 1e-9);
+  const xToPx = (value) => plotLeft + (project(value) - projectedMin) / projectedSpan * plotWidth;
+  const yToPx = (value) => bottom - (value - domain.yMin) / (domain.yMax - domain.yMin) * plotHeight;
+  const pxToX = (px) => unproject(projectedMin + (px - plotLeft) / plotWidth * projectedSpan);
+  const pxToY = (px) => domain.yMin + (bottom - px) / plotHeight * (domain.yMax - domain.yMin);
+  const text = (content, attributes) => {
+    const node = createSvgNode("text", attributes);
+    node.textContent = content;
+    svg.appendChild(node);
+    return node;
+  };
 
-  const { full: fullYDomain, auto: autoYDomain } = getScatterMetricDomains(source, metricKey);
-  const fullYMin = fullYDomain.min;
-  const fullYMax = fullYDomain.max;
-  const autoViewport = { xMin: fullXMin, xMax: fullXMax, yMin: autoYDomain.min, yMax: autoYDomain.max };
+  const clipId = `scatter-clip-${index}`;
+  const clip = createSvgNode("clipPath", { id: clipId });
+  clip.appendChild(createSvgNode("rect", { x: margin.left - 1, y: margin.top, width: right - margin.left + 2, height: plotHeight }));
+  const defs = createSvgNode("defs");
+  defs.appendChild(clip);
+  svg.appendChild(defs);
 
-  const clampedViewport = clampTimeSeriesViewport(state.timeSeriesViewport?.auto ? autoViewport : state.timeSeriesViewport, {
-    xMin: fullXMin,
-    xMax: fullXMax,
-    yMin: fullYMin,
-    yMax: fullYMax,
+  const yTicks = customAxisTicks(domain.yMin, domain.yMax, small ? 3 : 6);
+  yTicks.values.forEach((value) => {
+    svg.appendChild(createSvgNode("line", { x1: margin.left, x2: right, y1: yToPx(value), y2: yToPx(value), class: "time-series-grid-line" }));
+    text(`${formatNum(value, yTicks.digits)}${isPercentMetric(metricKey) ? "%" : ""}`,
+      { x: margin.left - 8, y: yToPx(value) + 4, "text-anchor": "end", class: "time-series-tick" });
   });
-  const xMin = clampedViewport ? clampedViewport.xMin : fullXMin;
-  const xMax = clampedViewport ? clampedViewport.xMax : fullXMax;
-  const yMin = clampedViewport ? clampedViewport.yMin : fullYMin;
-  const yMax = clampedViewport ? clampedViewport.yMax : fullYMax;
-  const xSpan = Math.max(xMax - xMin, 1);
-  const ySpan = Math.max(yMax - yMin, 1e-9);
-
-  const xToPx = (value) => margin.left + ((value - xMin) / xSpan) * innerWidth;
-  const yToPx = (value) => margin.top + innerHeight - ((value - yMin) / ySpan) * innerHeight;
-  const pxToX = (px) => xMin + ((px - margin.left) / innerWidth) * xSpan;
-  const pxToY = (px) => yMin + ((margin.top + innerHeight - px) / innerHeight) * ySpan;
-  const yTicks = isPercentMetric(metricKey) && !clampedViewport ? [0, 25, 50, 75, 100] : buildNumericTicks(yMin, yMax, 5);
-  const xTicks = buildNumericTicks(xMin, xMax, Math.min(compact ? 3 : 6, Math.max(2, source.length)));
-
-  yTicks.forEach((tickValue) => {
-    const y = yToPx(tickValue);
-    svg.appendChild(createSvgNode("line", { x1: margin.left, x2: width - margin.right, y1: y, y2: y, class: "time-series-grid-line" }));
-    const label = createSvgNode("text", { x: margin.left - 10, y: y + 4, "text-anchor": "end", class: "time-series-tick" });
-    label.textContent = isPercentMetric(metricKey) ? `${formatNum(tickValue, 0)}%` : formatNum(tickValue, 2);
-    svg.appendChild(label);
-  });
-
-  xTicks.forEach((tickValue) => {
-    const x = xToPx(tickValue);
-    svg.appendChild(createSvgNode("line", { x1: x, x2: x, y1: margin.top, y2: height - margin.bottom, class: "time-series-grid-line" }));
-    const label = createSvgNode("text", {
-      x,
-      y: height - margin.bottom + 20,
-      "text-anchor": "middle",
-      class: "time-series-tick",
+  svg.appendChild(createSvgNode("line", { x1: margin.left, x2: right, y1: bottom, y2: bottom, class: "time-series-axis" }));
+  if (hasNumericAxis) {
+    const maxTicks = Math.max(2, Math.floor(plotWidth / 90));
+    const ticks = axis.linear ? buildDateTicks(domain.xMin, domain.xMax, maxTicks)
+      : buildCompressedTicks(domain.xMin, domain.xMax, maxTicks).map((value) => ({ value, label: axis.tick(value) }));
+    let lastRight = -Infinity;
+    ticks.forEach(({ value, label }) => {
+      const x = xToPx(value);
+      const half = label.length * 3.4;
+      if (x - half < lastRight + 8 || x + half > width) return;
+      lastRight = x + half;
+      text(label, { x, y: bottom + 18, "text-anchor": "middle", class: "time-series-tick" });
     });
-    label.textContent = formatTimeSeriesTick(tickValue, xSpan);
-    svg.appendChild(label);
-  });
+  }
+  if (unknown.length) {
+    svg.appendChild(createSvgNode("line", { x1: plotLeft - bandGap / 2, x2: plotLeft - bandGap / 2, y1: margin.top, y2: bottom, class: "time-series-unknown-band" }));
+    text("Unknown", { x: margin.left + bandWidth / 2, y: bottom + 18, "text-anchor": "middle", class: "time-series-tick time-series-unknown-band-label" });
+  }
 
-  svg.appendChild(
-    createSvgNode("line", {
-      x1: margin.left,
-      x2: width - margin.right,
-      y1: height - margin.bottom,
-      y2: height - margin.bottom,
-      class: "time-series-axis",
-    })
-  );
-  svg.appendChild(
-    createSvgNode("line", {
-      x1: margin.left,
-      x2: margin.left,
-      y1: margin.top,
-      y2: height - margin.bottom,
-      class: "time-series-axis",
-    })
-  );
-
-  const xAxisLabel = createSvgNode("text", {
-    x: margin.left + innerWidth / 2,
-    y: height - 14,
-    "text-anchor": "middle",
-    class: "time-series-axis-label",
-  });
-  xAxisLabel.textContent = "Time";
-  svg.appendChild(xAxisLabel);
-
-  const yAxisLabel = createSvgNode("text", {
-    x: compact ? 11 : 18,
-    y: margin.top + innerHeight / 2,
-    transform: `rotate(-90 ${compact ? 11 : 18} ${margin.top + innerHeight / 2})`,
-    "text-anchor": "middle",
-    class: "time-series-axis-label",
-  });
-  yAxisLabel.textContent = metricLabel;
-  svg.appendChild(yAxisLabel);
-
-  const selectionOverlay = createSvgNode("rect", {
-    x: margin.left,
-    y: margin.top,
-    width: innerWidth,
-    height: innerHeight,
+  const overlay = createSvgNode("rect", {
+    x: plotLeft, y: margin.top, width: hasNumericAxis ? plotWidth : 0, height: plotHeight,
     class: "time-series-selection-overlay",
   });
-  svg.appendChild(selectionOverlay);
+  svg.appendChild(overlay);
+  appendScatterParetoFrontier(svg, view.frontier, xToPx, yToPx, clipId);
 
-  source.forEach((entry) => {
-    if (entry.ci && typeof entry.ci.low === "number" && typeof entry.ci.high === "number") {
-      const ciX = xToPx(entry.timestampMs);
-      const lowY = yToPx(entry.ci.low);
-      const highY = yToPx(entry.ci.high);
-      svg.appendChild(
-        createSvgNode("line", {
-          x1: ciX,
-          x2: ciX,
-          y1: lowY,
-          y2: highY,
-          class: "time-series-ci-line",
-        })
-      );
-      svg.appendChild(
-        createSvgNode("line", {
-          x1: ciX - 5,
-          x2: ciX + 5,
-          y1: lowY,
-          y2: lowY,
-          class: "time-series-ci-cap",
-        })
-      );
-      svg.appendChild(
-        createSvgNode("line", {
-          x1: ciX - 5,
-          x2: ciX + 5,
-          y1: highY,
-          y2: highY,
-          class: "time-series-ci-cap",
-        })
-      );
-    }
+  const { xMin, xMax, yMin, yMax } = domain;
+  const xSlack = (project(xMax) - project(xMin)) * 1e-6;
+  const visible = entries.filter((entry) => entry.metricValue >= yMin - 1e-9 && entry.metricValue <= yMax + 1e-9
+    && (!entry.hasKnownValue || (project(entry.xValue) >= project(xMin) - xSlack && project(entry.xValue) <= project(xMax) + xSlack)));
+  const placed = visible.map((entry) => ({
+    entry,
+    style: getScatterEntryStyle(entry, view),
+    x: entry.hasKnownValue ? xToPx(entry.xValue)
+      : margin.left + bandWidth / 2 + ((hashOrdinalKey(entry.groupKey) % 1000) / 999 - 0.5) * bandWidth * 0.6,
+    y: yToPx(entry.metricValue),
+  // Ranked models are drawn last so that they stay on top.
+  })).sort((a, b) => Number(a.entry.ranked) - Number(b.entry.ranked) || compareMetricNumbers(b.entry.metricValue, a.entry.metricValue, metricKey));
 
-    const pointGroup = createSvgNode("g", {
-      class: `time-series-point${entry.run.filePath === state.selectedRunPath ? " is-selected" : ""}`,
+  const tooltip = document.createElement("div");
+  tooltip.className = "scatter-tooltip";
+  tooltip.hidden = true;
+  tooltip.setAttribute("aria-hidden", "true");
+  const showTooltip = ({ entry, x, y }) => {
+    const [heading, ...lines] = getScatterEntryDetails(entry, view).flatMap((line) => line.split(" · "));
+    const title = document.createElement("strong");
+    title.textContent = heading;
+    tooltip.replaceChildren(title, ...lines.map((line) => {
+      const row = document.createElement("span");
+      row.textContent = line;
+      return row;
+    }));
+    tooltip.hidden = false;
+    const ratio = svg.clientWidth / width;
+    const left = x * ratio > svg.clientWidth / 2 ? x * ratio - tooltip.offsetWidth - 14 : x * ratio + 14;
+    tooltip.style.left = `${Math.max(0, Math.min(left, wrap.clientWidth - tooltip.offsetWidth))}px`;
+    tooltip.style.top = `${Math.max(0, Math.min(y * ratio - tooltip.offsetHeight / 2, wrap.clientHeight - tooltip.offsetHeight))}px`;
+  };
+
+  placed.forEach((point) => {
+    const { entry, style, x, y } = point;
+    const selected = entry.runs.some((run) => run.filePath === state.selectedRunPath) && getRunModalIsOpen();
+    const group = createSvgNode("g", {
+      class: `time-series-point${selected ? " is-selected" : ""}`,
       tabindex: "0",
       role: "button",
-      "aria-label": `${entry.run.task}, ${getRunModelDisplayName(entry.run)}, ${formatTs(entry.run.timestamp)}, ${formatMetric(metricKey, entry.metricValue)}${formatCiRange(entry.ci)}`,
+      "aria-label": getScatterEntryDetails(entry, view).join(", "),
     });
-    const pointX = xToPx(entry.timestampMs);
-    const pointY = yToPx(entry.metricValue);
-    appendTimeSeriesPointGlyph(pointGroup, {
-      shape: modelShapeByName.get(entry.run.model) || TIME_SERIES_MODEL_SHAPES[0],
-      cx: pointX,
-      cy: pointY,
-      size: 8.8,
-      fillColor: "var(--paper-strong)",
-      fillOpacity: 0.72,
-      outlineColor: modelColorByName.get(entry.run.model) || getModelSeriesColor(entry.run.model),
-      strokeWidth: 1.45,
-      innerDotColor: taskColorByName.get(entry.run.task) || TIME_SERIES_TASK_COLORS[0],
-      innerDotRadius: 2.3,
-      isSelected: entry.run.filePath === state.selectedRunPath,
-    });
-    const title = createSvgNode("title");
-    title.textContent = `${entry.run.task} | ${getRunModelDisplayName(entry.run)} | ${formatTs(entry.run.timestamp)} | ${formatMetric(
-      metricKey,
-      entry.metricValue
-    )}${formatCiRange(entry.ci)}`;
-    pointGroup.appendChild(title);
-    pointGroup.addEventListener("click", () => openRunModal(entry.run));
-    pointGroup.addEventListener("keydown", (event) => {
+    if (entry.model) group.dataset.model = entry.model;
+    if (entry.task) group.dataset.task = entry.task;
+    if (entry.modelResult) {
+      group.dataset.category = entry.ranked ? "ranked" : "other";
+      if (entry.ranked) group.dataset.rank = String(entry.modelResult.rank);
+    }
+    if (entry.pareto) group.dataset.pareto = "true";
+    group.dataset.x = String(x);
+    group.dataset.y = String(y);
+    if (entry.ci) {
+      group.appendChild(createSvgNode("line", {
+        x1: x, x2: x, y1: yToPx(entry.ci.low), y2: yToPx(entry.ci.high),
+        stroke: style.color, class: "time-series-ci-line", "clip-path": `url(#${clipId})`,
+      }));
+    }
+    group.appendChild(createSvgNode("circle", { cx: x, cy: y, r: small ? 7 : 9, class: "time-series-hit" }));
+    const mark = buildTimeSeriesShape(style.shape, x, y, small ? 8 : 11, style.hollow ? "var(--bg)" : style.color,
+      style.hollow ? style.color : "var(--bg)", style.hollow ? 1.6 : 1);
+    mark.classList.add("time-series-mark");
+    group.appendChild(mark);
+    group.addEventListener("mouseenter", () => { showTooltip(point); view.highlight(view.keysOf(entry)); });
+    group.addEventListener("mouseleave", () => { tooltip.hidden = true; view.highlight(null); });
+    group.addEventListener("focus", () => showTooltip(point));
+    group.addEventListener("blur", () => { tooltip.hidden = true; });
+    group.addEventListener("click", () => openRunModal(entry.representativeRun));
+    group.addEventListener("keydown", (event) => {
       if (event.key === "Enter" || event.key === " ") {
         event.preventDefault();
-        openRunModal(entry.run);
+        openRunModal(entry.representativeRun);
       }
     });
-    svg.appendChild(pointGroup);
+    svg.appendChild(group);
+  });
 
-    const visibleLabelText = getSelectionAwareScatterRunLabel(entry.run);
-    if (state.timeSeriesShowLabels && visibleLabelText) {
-      const label = createSvgNode("text", {
-        x: pointX + 7,
-        y: pointY - 8,
-        class: "time-series-point-label",
-      });
-      label.textContent = truncateTimeSeriesLabel(visibleLabelText, compact ? 18 : 26);
-      svg.appendChild(label);
-    }
-
-    if (showSelectedTagBadges && state.timeSeriesShowLabels) {
-      const pointTags = getSelectedTagsForRun(entry.run);
-      const badgeGroup = createTimeSeriesTagBadgeGroup(pointTags, selectedTagColorMap, pointX + 7, pointY + 6, {
-        minX: margin.left + 2,
-        maxX: width - margin.right - 2,
-        maxY: height - margin.bottom - 2,
-      });
-      if (badgeGroup) {
-        svg.appendChild(badgeGroup);
+  if (showLabels) {
+    // Frontier and top-ranked models get their labels first; a label without
+    // free room is left out and stays available in the tooltip and legend.
+    const occupied = placed.map(({ x, y }) => ({ left: x - 8, right: x + 8, top: y - 8, bottom: y + 8 }));
+    const tagColors = buildSelectedTagColorMap();
+    [...placed].sort((a, b) => Number(Boolean(b.entry.pareto)) - Number(Boolean(a.entry.pareto))
+      || (a.entry.modelResult?.rank ?? Infinity) - (b.entry.modelResult?.rank ?? Infinity)
+      || compareMetricNumbers(a.entry.metricValue, b.entry.metricValue, metricKey)
+    ).forEach(({ entry, x, y }) => {
+      const label = truncateTimeSeriesLabel(view.groupBy === "none" ? getSelectionAwareScatterRunLabel(entry.representativeRun) || entry.label : entry.label, compact ? 20 : 34);
+      const half = label.length * 3.3 + 3;
+      const center = Math.max(half + 2, Math.min(width - half - 2, x));
+      const box = [-24, 9].map((offset) => ({ left: center - half, right: center + half, top: y + offset, bottom: y + offset + 15 }))
+        .find((candidate) => candidate.top >= 0 && candidate.bottom <= bottom
+          && !occupied.some((other) => other.left < candidate.right && other.right > candidate.left && other.top < candidate.bottom && other.bottom > candidate.top));
+      if (box) {
+        occupied.push(box);
+        const node = text(label, { x: center, y: box.top + 11.5, "text-anchor": "middle", class: "time-series-point-label" });
+        if (entry.model) node.dataset.model = entry.model;
+        if (entry.task) node.dataset.task = entry.task;
       }
-    }
-  });
+      if (view.groupBy === "none" && hasMultipleSelectedTags()) {
+        const badges = createTimeSeriesTagBadgeGroup(getSelectedTagsForRun(entry.representativeRun), tagColors, x + 7, y + 6,
+          { minX: margin.left + 2, maxX: right - 2, maxY: bottom - 2 });
+        if (badges) svg.appendChild(badges);
+      }
+    });
+  }
+  wrap.appendChild(tooltip);
 
-  const selectionRect = createSvgNode("rect", {
-    class: "time-series-selection-box",
-    visibility: "hidden",
-  });
-  svg.appendChild(selectionRect);
-
-  const pointerState = {
-    dragging: false,
-    startX: 0,
-    startY: 0,
-    currentX: 0,
-    currentY: 0,
-  };
-
-  const svgPointForEvent = (event) => {
+  const selection = createSvgNode("rect", { class: "time-series-selection-box", visibility: "hidden" });
+  svg.appendChild(selection);
+  if (!hasNumericAxis) return;
+  let start = null;
+  const plotPoint = (event) => {
     const rect = svg.getBoundingClientRect();
-    const scaleX = width / Math.max(rect.width, 1);
-    const scaleY = height / Math.max(rect.height, 1);
     return {
-      x: (event.clientX - rect.left) * scaleX,
-      y: (event.clientY - rect.top) * scaleY,
+      x: Math.max(plotLeft, Math.min(right, (event.clientX - rect.left) * width / Math.max(rect.width, 1))),
+      y: Math.max(margin.top, Math.min(bottom, (event.clientY - rect.top) * height / Math.max(rect.height, 1))),
     };
   };
-
-  const clampPlotPoint = (point) => ({
-    x: Math.max(margin.left, Math.min(width - margin.right, point.x)),
-    y: Math.max(margin.top, Math.min(height - margin.bottom, point.y)),
+  const getBox = (event) => {
+    const end = plotPoint(event);
+    return { x: Math.min(start.x, end.x), y: Math.min(start.y, end.y), width: Math.abs(start.x - end.x), height: Math.abs(start.y - end.y) };
+  };
+  overlay.addEventListener("pointerdown", (event) => {
+    if (event.button !== 0 || !event.isPrimary) return;
+    start = plotPoint(event);
+    overlay.setPointerCapture(event.pointerId);
   });
-
-  const updateSelectionBox = () => {
-    const left = Math.min(pointerState.startX, pointerState.currentX);
-    const top = Math.min(pointerState.startY, pointerState.currentY);
-    const boxWidth = Math.abs(pointerState.currentX - pointerState.startX);
-    const boxHeight = Math.abs(pointerState.currentY - pointerState.startY);
-    selectionRect.setAttribute("x", String(left));
-    selectionRect.setAttribute("y", String(top));
-    selectionRect.setAttribute("width", String(boxWidth));
-    selectionRect.setAttribute("height", String(boxHeight));
-    selectionRect.setAttribute("visibility", boxWidth > 0 && boxHeight > 0 ? "visible" : "hidden");
-  };
-
-  const stopDragging = () => {
-    pointerState.dragging = false;
-    selectionRect.setAttribute("visibility", "hidden");
-    svg.classList.remove("is-brushing");
-  };
-
-  const handleWindowMouseUp = (event) => {
-    if (!pointerState.dragging) {
-      window.removeEventListener("mouseup", handleWindowMouseUp);
-      return;
-    }
-    const point = clampPlotPoint(svgPointForEvent(event));
-    pointerState.currentX = point.x;
-    pointerState.currentY = point.y;
-    const dx = Math.abs(pointerState.currentX - pointerState.startX);
-    const dy = Math.abs(pointerState.currentY - pointerState.startY);
-    stopDragging();
-    window.removeEventListener("mouseup", handleWindowMouseUp);
-
-    if (dx < 12 || dy < 12) {
-      return;
-    }
-
-    const left = Math.min(pointerState.startX, pointerState.currentX);
-    const right = Math.max(pointerState.startX, pointerState.currentX);
-    const top = Math.min(pointerState.startY, pointerState.currentY);
-    const bottom = Math.max(pointerState.startY, pointerState.currentY);
-    setTimeSeriesViewport({
-      xMin: pxToX(left),
-      xMax: pxToX(right),
-      yMin: pxToY(bottom),
-      yMax: pxToY(top),
+  overlay.addEventListener("pointermove", (event) => {
+    if (!start) return;
+    Object.entries(getBox(event)).forEach(([key, value]) => selection.setAttribute(key, value));
+    selection.setAttribute("visibility", "visible");
+  });
+  overlay.addEventListener("pointerup", (event) => {
+    if (!start) return;
+    const box = getBox(event);
+    if (box.width < 12 || box.height < 12) return;
+    setScatterViewport({
+      xMin: pxToX(box.x), xMax: pxToX(box.x + box.width),
+      yMin: pxToY(box.y + box.height), yMax: pxToY(box.y),
     });
+  });
+  overlay.addEventListener("lostpointercapture", () => {
+    start = null;
+    selection.setAttribute("visibility", "hidden");
+  });
+  svg.addEventListener("dblclick", () => setScatterViewport(null));
+}
+
+function createScatterLegend(title, note, items, view) {
+  const section = document.createElement("section");
+  section.className = "scatter-legend";
+  const head = document.createElement("header");
+  const heading = document.createElement("h2");
+  heading.textContent = title;
+  const detail = document.createElement("span");
+  detail.textContent = note;
+  head.append(heading, detail);
+  const list = document.createElement("div");
+  list.className = "scatter-legend-items";
+  items.forEach((item) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "scatter-legend-item";
+    button.title = item.tooltip;
+    button.dataset.legendKey = item.key;
+    const name = document.createElement("span");
+    name.className = "scatter-legend-name";
+    if (item.rank) {
+      const rank = document.createElement("span");
+      rank.className = "scatter-legend-rank";
+      rank.textContent = `${item.rank} `;
+      name.append(rank);
+    }
+    name.append(item.label);
+    const x = document.createElement("span");
+    x.className = "scatter-legend-x";
+    x.textContent = item.x;
+    const score = document.createElement("span");
+    score.className = "scatter-legend-score";
+    score.textContent = item.score;
+    button.append(createSeriesMark(item.style), name, x, score);
+    button.setAttribute("aria-pressed", String(state.scatterPinnedSeries === item.key));
+    button.addEventListener("click", () => {
+      state.scatterPinnedSeries = state.scatterPinnedSeries === item.key ? null : item.key;
+      view.highlight(null);
+    });
+    button.addEventListener("mouseenter", () => view.highlight([item.key]));
+    button.addEventListener("mouseleave", () => view.highlight(null));
+    button.addEventListener("focus", () => view.highlight([item.key]));
+    button.addEventListener("blur", () => view.highlight(null));
+    list.appendChild(button);
+  });
+  section.append(head, list);
+  return section;
+}
+
+function renderScatterLegends(container, runs, entries, view) {
+  const { axis, metricKey, groupBy, splitTasks, comparison } = view;
+  const missingX = (list) => {
+    const count = list.filter((entry) => !entry.hasKnownValue).length;
+    return count ? `, ${count} without a known ${axis.noun}` : "";
   };
-
-  selectionOverlay.addEventListener("mousedown", (event) => {
-    if (event.button !== 0) {
-      return;
+  const byScore = (a, b) => compareMetricNumbers(a.metricValue, b.metricValue, metricKey) || a.label.localeCompare(b.label);
+  const toItem = (entry, overrides = {}) => ({
+    key: entry.model ? `model:${entry.model}` : `task:${entry.task}`,
+    label: entry.label,
+    rank: entry.ranked ? entry.modelResult.rank : null,
+    style: getScatterEntryStyle(entry, view),
+    x: entry.hasKnownValue ? axis.short(entry.xValue) : axis.missing,
+    score: formatScore(metricKey, entry.metricValue),
+    tooltip: [
+      ...getScatterEntryDetails(entry, { ...view, groupBy: entry.model ? "model" : "task", splitTasks: false }),
+      ...(entry.model ? [buildModelLegendPricingTooltip(entry.model, entry.runs)] : []),
+    ].filter(Boolean).join("\n"),
+    ...overrides,
+  });
+  const collect = (kind) => buildScatterEntries(runs, { ...view, groupBy: kind, splitTasks: false });
+  const add = (title, note, items) => {
+    if (items.length) container.appendChild(createScatterLegend(title, note, items, view));
+  };
+  if (groupBy === "task") {
+    add("Tasks", `mean over models${missingX(entries)}`, [...entries].sort(byScore).map((entry) => toItem(entry)));
+    return;
+  }
+  if (groupBy === "none") {
+    const marks = state.scatterShowMarkers;
+    if (!splitTasks) {
+      add("Tasks", marks ? "by colour, with the mean over models" : "mean over models", collect("task").sort((a, b) => a.label.localeCompare(b.label))
+        .map((entry) => toItem(entry, { style: { shape: "circle", color: marks ? getTaskSeriesColor(entry.task) : "var(--accent)" } })));
     }
-    const point = clampPlotPoint(svgPointForEvent(event));
-    pointerState.dragging = true;
-    pointerState.startX = point.x;
-    pointerState.startY = point.y;
-    pointerState.currentX = point.x;
-    pointerState.currentY = point.y;
-    svg.classList.add("is-brushing");
-    updateSelectionBox();
-    window.addEventListener("mouseup", handleWindowMouseUp);
-    event.preventDefault();
-  });
+    add("Models", !marks ? "observed mean" : splitTasks ? "colour is the producer, shape the model" : "by shape, with the observed mean",
+      collect("model").sort((a, b) => a.label.localeCompare(b.label)).map((entry) => toItem(entry, {
+        style: marks ? { ...getModelSeriesStyle(entry.model), ...(splitTasks ? {} : { color: "var(--muted)" }) } : { shape: "circle", color: "var(--accent)" },
+      })));
+    return;
+  }
+  const models = splitTasks ? collect("model") : entries;
+  if (!comparison) {
+    add("Models", `observed score${missingX(models)}`, [...models].sort(byScore).map((entry) => toItem(entry)));
+    return;
+  }
+  const ranked = models.filter((entry) => entry.ranked);
+  const other = models.filter((entry) => !entry.ranked);
+  add("Ranked models", `adjusted score, filled markers${missingX(ranked)}`,
+    ranked.sort((a, b) => a.modelResult.rank - b.modelResult.rank || a.label.localeCompare(b.label)).map((entry) => toItem(entry)));
+  add("Too few tasks", `observed score, hollow markers${missingX(other)}`, other.sort(byScore).map((entry) => toItem(entry)));
+}
 
-  svg.addEventListener("mousemove", (event) => {
-    if (!pointerState.dragging) {
-      return;
-    }
-    const point = clampPlotPoint(svgPointForEvent(event));
-    pointerState.currentX = point.x;
-    pointerState.currentY = point.y;
-    updateSelectionBox();
-  });
+function renderScatterControls(view, scale) {
+  const { groupBy, splitTasks } = view;
+  const options = els.leaderboardChartToggle;
+  options.append(createViewOption("scatter-markers", "Markers", state.scatterShowMarkers,
+    (value) => setScatterOption("scatterShowMarkers", value), "Tell models and tasks apart by colour and shape"));
+  if (groupBy !== "task") {
+    options.append(createViewOption("scatter-split", "Split by task", splitTasks,
+      (value) => setScatterOption("scatterSplitTasks", value), "One small plot per task, all on the same scale"));
+  }
+  if (supportsApproximateCi(view.metricKey) || view.comparison) {
+    options.append(createViewOption("show-intervals", "Intervals", state.scatterShowCi, setScatterShowCi,
+      "95% confidence intervals and prediction ranges"));
+  }
+  options.append(createViewOption("scatter-labels", "Labels", view.showLabels,
+    (value) => setScatterOption("timeSeriesShowLabels", value), "Names beside the points, where there is room"));
+  if (groupBy === "model") {
+    options.append(createViewOption("task-adjusted", "Task-adjusted", state.leaderboardChartTaskAdjusted, setLeaderboardChartTaskAdjusted,
+      "Use task-adjusted scores for ranked models and observed means for unranked models"));
+  }
+  if (scale?.zoomed) {
+    els.viewActions.append(createViewAction("reset-zoom", "Reset zoom", () => setScatterViewport(null)));
+  }
+  els.viewActions.append(createViewAction("scatter-scale", state.scatterFullScale ? "Fit to points" : "Full scale", () => {
+    state[view.axis.viewportKey] = null;
+    setScatterOption("scatterFullScale", !state.scatterFullScale);
+  }));
+}
 
-  svg.addEventListener("dblclick", () => {
-    resetTimeSeriesZoom();
-  });
-
-  const legends = document.createElement("div");
-  legends.className = "time-series-legends";
-  legends.appendChild(
-      createTimeSeriesLegend(
-      "Tasks (color)",
-      tasks.map((task) => ({
-        type: "task",
-        color: taskColorByName.get(task),
-        label: task,
-      }))
-    )
-  );
-  legends.appendChild(
-      createTimeSeriesLegend(
-      "Models (shape + outline)",
-      models.map((model) => ({
-        type: "model",
-        shape: modelShapeByName.get(model),
-        fillOpacity: 0.72,
-        strokeColor: modelColorByName.get(model),
-        label: model,
-      }))
-    )
-  );
-  container.appendChild(legends);
+function renderScatterCaption(runs, entries, view, scale) {
+  const { axis, metricKey, comparison, splitTasks, groupBy, frontier } = view;
+  const caption = document.createElement("p");
+  caption.className = "leaderboard-caption";
+  caption.textContent = [
+    axis.note,
+    isLowerBetterMetric(metricKey) ? `${METRIC_LABELS[metricKey]} is lower-is-better.` : "",
+    frontier.length > 1 ? "The dotted line joins ranked models that nothing further left beats." : "",
+    scale.hasNumericAxis ? "Drag to zoom, double-click to reset." : `None of these points has a known ${axis.noun}.`,
+  ].filter(Boolean).join(" ");
+  const notes = [
+    comparison && comparison.tasks.length ? `Filled markers are ranked models. A rank needs at least ${comparison.minimumObservedTasks} of ${comparison.tasks.length} eligible tasks.` : "",
+    comparison && !comparison.tasks.length ? "No eligible completed scores for the regression." : "",
+    groupBy !== "none" && !splitTasks ? axis.latest ? "Dates show the latest scored run in each group." : `A model's ${axis.noun} is the mean over its tasks with recorded values, each task counted once.` : "",
+    state.scatterShowCi && supportsApproximateCi(metricKey) ? "Vertical lines are 95% confidence intervals from evaluated example counts." : "",
+    state.scatterShowCi && !splitTasks && entries.some((entry) => entry.ranked && entry.modelResult.adjustment.predictionRange) ? "For models with estimated task scores they are 95% prediction ranges." : "",
+    axis.key === "speed" ? ["Failed retry attempts and resume gaps are excluded. Each batch counts as one request.", getRequestDurationSourceNote(runs)].filter(Boolean).join(" ") : "",
+    entries.some((entry) => !entry.hasKnownValue) ? `Points without a known ${axis.noun} stand at the left, under "Unknown".` : "",
+    "Select a point for the details of its best run, or a legend entry to highlight it.",
+  ].filter(Boolean);
+  const details = document.createElement("details");
+  details.className = "leaderboard-method";
+  const summary = document.createElement("summary");
+  summary.className = "leaderboard-method-trigger";
+  summary.textContent = "How to read this plot";
+  const body = document.createElement("p");
+  body.textContent = notes.join(" ");
+  details.append(summary, body);
+  return [caption, details];
 }
 
 function expandNumericDomain(minValue, maxValue, options = {}) {
@@ -7225,32 +7071,6 @@ function getRequestDurationSourceNote(runs) {
   ].filter(Boolean).join("; ");
 }
 
-function setTimeScatterMode(mode) {
-  if (!["date", "per_prediction"].includes(mode) || state.timeScatterMode === mode) return;
-  state.timeScatterMode = mode;
-  persistUiState();
-  renderLeaderboard(state.filtered);
-}
-
-function appendTimeScatterModeControls(controls) {
-  controls.appendChild(createTimeSeriesSegmentedControl("Time display mode", [
-    { label: "Date", active: state.timeScatterMode === "date", onClick: () => setTimeScatterMode("date") },
-    { label: "Avg speed", active: state.timeScatterMode === "per_prediction", onClick: () => setTimeScatterMode("per_prediction") },
-  ]));
-}
-
-function getPriceScatterCostModeLabel(mode = state.priceScatterCostMode) {
-  return mode === "per_prompt" ? "Average Cost per Prediction (USD)" : "Estimated Cost (USD)";
-}
-
-function getPriceScatterUnknownLabel(mode = state.priceScatterCostMode) {
-  return mode === "per_prompt" ? "Unknown Avg/Prediction" : "Unknown Cost";
-}
-
-function getPriceScatterUnknownValueText(mode = state.priceScatterCostMode) {
-  return mode === "per_prompt" ? "Unknown avg/prediction cost" : "Unknown cost";
-}
-
 function getPriceScatterValueForRun(run, mode = state.priceScatterCostMode) {
   const estimatedCostUsd = safeNum(run && run.estimatedCostUsd);
   if (estimatedCostUsd == null) {
@@ -7260,7 +7080,7 @@ function getPriceScatterValueForRun(run, mode = state.priceScatterCostMode) {
     return estimatedCostUsd;
   }
   const predictions = toNonNegativeNumber(getPredictionCountForRun(run));
-  return predictions > 0 ? estimatedCostUsd / predictions : null;
+  return predictions > 0 ? estimatedCostUsd / predictions * 1000 : null;
 }
 
 function getRankedScatterInterval(row, metricKey) {
@@ -7280,16 +7100,10 @@ function getScatterModelScoreText(entry, comparison, metricKey) {
   details.push(comparison.tasks.length ? `${row.coverage}/${comparison.tasks.length} eligible tasks` : "No eligible tasks");
   if (entry.ci) {
     const intervalType = ranked && row.adjustment.predictionRange ? "prediction range" : "confidence interval";
-    details.push(`95% ${intervalType} ${formatMetric(metricKey, entry.ci.low)}–${formatMetric(metricKey, entry.ci.high)}`);
+    details.push(`95% ${intervalType} ${formatInterval(metricKey, entry.ci)}`);
   }
   if (!ranked) details.push(row.adjustment?.reason || "No eligible completed scores for the regression");
   return details.join(" · ");
-}
-
-function getScatterRankGlyphStyle(row, color) {
-  return row.rank !== null
-    ? { fillColor: color, fillOpacity: 0.94, strokeWidth: 1.8 }
-    : { fillColor: "var(--paper-strong)", fillOpacity: 1, strokeWidth: 1.6, strokeDasharray: "2.5 1.5" };
 }
 
 function getRankedScatterParetoFrontier(entries, metricKey) {
@@ -7310,861 +7124,14 @@ function getRankedScatterParetoFrontier(entries, metricKey) {
   return frontier;
 }
 
-function appendScatterParetoFrontier(svg, frontier, xToPx, yToPx, plotBounds) {
-  if (!frontier.length) return;
-
-  const clip = createSvgNode("clipPath", { id: "leaderboard-pareto-clip" });
-  clip.appendChild(createSvgNode("rect", plotBounds));
-  const defs = createSvgNode("defs");
-  defs.appendChild(clip);
-  svg.appendChild(defs);
-
-  const layer = createSvgNode("g", {
-    class: "scatter-pareto-frontier",
-    "clip-path": "url(#leaderboard-pareto-clip)",
+function appendScatterParetoFrontier(svg, frontier, xToPx, yToPx, clipId) {
+  if (frontier.length < 2) return;
+  svg.appendChild(createSvgNode("polyline", {
+    class: "scatter-pareto-line",
+    "clip-path": `url(#${clipId})`,
     "aria-hidden": "true",
-  });
-  const vertices = frontier.map((entry) => ({ x: xToPx(entry.xValue), y: yToPx(entry.metricValue) }));
-  if (vertices.length > 1) {
-    layer.appendChild(createSvgNode("polyline", {
-      class: "scatter-pareto-line",
-      points: vertices.map(({ x, y }) => `${x},${y}`).join(" "),
-    }));
-  }
-  vertices.forEach(({ x, y }) => {
-    layer.appendChild(createSvgNode("circle", { cx: x, cy: y, r: 8.5, class: "scatter-pareto-marker" }));
-  });
-  svg.appendChild(layer);
-}
-
-function appendScatterRankingNotes(container, comparison, source, paretoCount, paretoTitle) {
-  const rankedCount = source.filter((entry) => entry.modelResult?.rank != null).length;
-  const key = document.createElement("p");
-  key.className = "scatter-ranking-key";
-  const ranked = document.createElement("span");
-  ranked.className = "scatter-key-ranked";
-  ranked.textContent = `Ranked (${rankedCount}) · adjusted score`;
-  const unranked = document.createElement("span");
-  unranked.className = "scatter-key-unranked";
-  unranked.textContent = `Unranked (${source.length - rankedCount}) · observed mean`;
-  key.append(ranked, unranked);
-  if (paretoCount) {
-    const pareto = document.createElement("span");
-    pareto.className = "scatter-key-pareto";
-    pareto.textContent = `Pareto frontier (${paretoCount} ranked)`;
-    pareto.title = paretoTitle;
-    key.appendChild(pareto);
-  }
-  container.appendChild(key);
-  const note = document.createElement("p");
-  note.className = "muted";
-  note.textContent = comparison.tasks.length
-    ? `Task-adjusted ranking requires at least ${comparison.minimumObservedTasks}/${comparison.tasks.length} eligible tasks.`
-    : "No eligible completed scores for the regression.";
-  container.appendChild(note);
-}
-
-function renderLeaderboardValueScatter(container, runs, options = {}) {
-  const { includeScatterAxisSwitch = false, averageSpeed = false, groupDates = false } = options;
-  const scatterViewport = groupDates ? state.timeSeriesViewport
-    : averageSpeed ? state.speedScatterViewport : state.priceScatterViewport;
-  const setViewport = (viewport) => {
-    if (groupDates) return setTimeSeriesViewport(viewport);
-    if (!averageSpeed) return setPriceScatterViewport(viewport);
-    state.speedScatterViewport = normalizeTimeSeriesViewport(viewport);
-    persistUiState();
-    renderLeaderboard(state.filtered);
-  };
-  const resetZoom = () => {
-    if (groupDates) return resetTimeSeriesZoom();
-    return averageSpeed ? setViewport(null) : resetPriceScatterZoom();
-  };
-  const valueKind = groupDates ? "date" : averageSpeed ? "speed" : "price";
-  const formatValue = groupDates ? (value) => formatTs(new Date(value).toISOString())
-    : averageSpeed ? (value) => `${formatNum(value, 3)} s/request` : formatUsd;
-  const metricKey = state.sortBy;
-  const metricLabel = METRIC_LABELS[metricKey] || metricKey;
-  const supportsCi = supportsApproximateCi(metricKey);
-  const showApproximateCi = supportsCi && state.scatterShowCi;
-  const priceScatterCostMode = state.priceScatterCostMode;
-  const xAxisTitle = groupDates ? "Latest scored run date"
-    : averageSpeed ? "Mean Successful Request Duration (seconds; lower is faster)" : getPriceScatterCostModeLabel(priceScatterCostMode);
-  const unknownBandLabelText = groupDates ? "Unknown Date" : averageSpeed ? "Unknown Speed" : getPriceScatterUnknownLabel(priceScatterCostMode);
-  const unknownValueText = groupDates ? "Unknown date" : averageSpeed ? "Unknown speed" : getPriceScatterUnknownValueText(priceScatterCostMode);
-  const averagedValueLabel = averageSpeed ? "speed" : priceScatterCostMode === "per_prompt" ? "avg/prediction cost" : "cost";
-  const groupBy = state.leaderboardScatterGroupBy;
-  const noGrouping = groupBy === "none";
-  const comparison = groupBy === "model" ? getLeaderboardTaskAdjustment(metricKey) : null;
-  const modelResults = new Map(comparison ? buildModelLeaderboardRows(runs, comparison, metricKey).map((row) => [row.model, row]) : []);
-  const entriesWithMetric = runs
-    .map((run) => {
-      const metricValue = getMetricValueForRun(run, metricKey);
-      if (typeof metricValue !== "number" || !Number.isFinite(metricValue)) {
-        return null;
-      }
-      const xValue = groupDates ? parseRunTimestampMs(run)
-        : averageSpeed ? getAverageSpeedForRun(run) : getPriceScatterValueForRun(run, priceScatterCostMode);
-      const hasKnownValue = Number.isFinite(xValue);
-      return {
-        run,
-        metricValue,
-        xValue: hasKnownValue ? xValue : null,
-        hasKnownValue,
-      };
-    })
-    .filter(Boolean);
-
-  const tasks = [...new Set(entriesWithMetric.map((entry) => asTrimmedString(entry.run.task)).filter(Boolean))].sort((a, b) =>
-    a.localeCompare(b)
-  );
-  const models = [...new Set(entriesWithMetric.map((entry) => asTrimmedString(entry.run.model)).filter(Boolean))].sort((a, b) =>
-    a.localeCompare(b)
-  );
-  const modelRunsByName = new Map();
-  entriesWithMetric.forEach((entry) => {
-    const modelName = asTrimmedString(entry.run.model);
-    if (!modelName) {
-      return;
-    }
-    if (!modelRunsByName.has(modelName)) {
-      modelRunsByName.set(modelName, []);
-    }
-    modelRunsByName.get(modelName).push(entry.run);
-  });
-  const taskColorByName = new Map(tasks.map((task) => [task, getTaskSeriesColor(task)]));
-  const modelColorByName = new Map(models.map((model) => [model, getModelSeriesColor(model)]));
-  const modelShapeByName = new Map(models.map((model) => [model, getModelSeriesShape(model)]));
-  const groups = new Map();
-  entriesWithMetric.forEach((entry) => {
-    const groupKey =
-      noGrouping
-        ? entry.run.filePath
-        : groupBy === "task"
-        ? asTrimmedString(entry.run.task) || "Unknown task"
-        : asTrimmedString(entry.run.model) || "Unknown model";
-    if (!groups.has(groupKey)) {
-      groups.set(groupKey, []);
-    }
-    groups.get(groupKey).push(entry);
-  });
-  const source = Array.from(groups.entries())
-    .map(([groupKey, groupEntries]) => {
-      const representative = [...groupEntries].sort((a, b) => {
-        const diff = compareMetricNumbers(a.metricValue, b.metricValue, metricKey);
-        if (diff !== 0) {
-          return diff;
-        }
-        return parseRunTimestampMs(b.run) - parseRunTimestampMs(a.run);
-      })[0];
-      const knownValues = groupEntries.filter((entry) => entry.hasKnownValue).map((entry) => entry.xValue);
-      const groupRuns = groupEntries.map((entry) => entry.run);
-      const aggregationUnitKey =
-        noGrouping
-          ? null
-          : groupBy === "task"
-          ? (entry) => asTrimmedString(entry.run.model) || "Unknown model"
-          : (entry) => asTrimmedString(entry.run.task) || "Unknown task";
-      const balancedAggregate =
-        noGrouping
-          ? null
-          : buildBalancedGroupAggregate(groupEntries, {
-              getUnitKey: aggregationUnitKey,
-              getMetricValue: (entry) => entry.metricValue,
-              getPriceValue: (entry) => entry.xValue,
-              getConfidenceRows: (unitEntries) =>
-                unitEntries.map((entry) => getRunMetricConfidence(entry.run, metricKey)),
-            });
-      const modelResult = modelResults.get(groupKey);
-      const ranked = modelResult?.rank != null;
-      const observedMetric = modelResult ? modelResult.observed : noGrouping
-        ? groupEntries.reduce((sum, entry) => sum + entry.metricValue, 0) / groupEntries.length
-        : balancedAggregate.metricValue;
-      let interval = null;
-      if (state.scatterShowCi && ranked) {
-        interval = getRankedScatterInterval(modelResult, metricKey);
-      } else if (showApproximateCi) {
-        interval = modelResult ? modelResult.ci
-          : groupEntries.length === 1 ? getRunMetricConfidence(representative.run, metricKey)
-          : noGrouping ? getMeanMetricConfidence(groupRuns, metricKey, observedMetric) : balancedAggregate.ci;
-      }
-      const xValue = groupDates
-        ? knownValues.length ? Math.max(...knownValues) : null
-        : noGrouping ? averageFiniteNumbers(knownValues) : balancedAggregate.priceValue;
-      const sharedSuffix = groupBy === "model" ? getSharedRunEffortSuffix(groupRuns) : "";
-      const label =
-        noGrouping
-          ? `${representative.run.task} / ${getRunModelDisplayName(representative.run)}`
-          : groupBy === "model"
-          ? `${groupKey}${sharedSuffix ? ` ${sharedSuffix}` : ""}`
-          : groupKey;
-      return {
-        groupKey,
-        label,
-        count: groupEntries.length,
-        xValue,
-        hasKnownValue: knownValues.length > 0,
-        modelResult,
-        metricValue: ranked ? modelResult.adjustment.score : observedMetric,
-        ci: interval,
-        unknownValueCount: groupEntries.length - knownValues.length,
-        representativeRun: representative.run,
-        unitCount: noGrouping ? groupEntries.length : balancedAggregate.unitCount,
-        runs: groupRuns,
-      };
-    })
-    .sort((a, b) => {
-      if (a.hasKnownValue !== b.hasKnownValue) {
-        return a.hasKnownValue ? 1 : -1;
-      }
-      if (a.xValue !== b.xValue) {
-        return a.xValue - b.xValue;
-      }
-      const diff = compareMetricNumbers(a.metricValue, b.metricValue, metricKey);
-      if (diff !== 0) {
-        return diff;
-      }
-      return a.label.localeCompare(b.label);
-    });
-  const numericSource = source.filter((entry) => entry.hasKnownValue);
-  const unknownBandSource = source.filter((entry) => !entry.hasKnownValue);
-  const paretoFrontier = getRankedScatterParetoFrontier(numericSource, metricKey);
-  const paretoEntries = new Set(paretoFrontier);
-  const paretoXObjective = groupDates ? "earlier scored run dates" : averageSpeed ? "shorter request duration" : "lower price";
-  const paretoYObjective = `${isLowerBetterMetric(metricKey) ? "lower" : "higher"} ${metricLabel}`;
-  const paretoTitle = `Nondominated ranked models by ${paretoXObjective} and ${paretoYObjective}.`;
-
-  const header = document.createElement("div");
-  header.className = "time-series-head";
-  const primaryControls = document.createElement("div");
-  primaryControls.className = "time-series-controls time-series-controls-primary";
-  const secondaryControls = document.createElement("div");
-  secondaryControls.className = "time-series-controls time-series-controls-secondary";
-  if (includeScatterAxisSwitch) {
-    appendLeaderboardScatterAxisControls(primaryControls);
-  }
-  if (averageSpeed || groupDates) {
-    appendTimeScatterModeControls(primaryControls);
-  } else {
-    primaryControls.appendChild(
-      createTimeSeriesSegmentedControl("Price aggregation mode", [
-        {
-          label: "Total",
-          active: priceScatterCostMode === "total",
-          onClick: () => setPriceScatterCostMode("total"),
-        },
-        {
-          label: "Avg Price",
-          active: priceScatterCostMode === "per_prompt",
-          onClick: () => setPriceScatterCostMode("per_prompt"),
-        },
-      ])
-    );
-  }
-  if (groupBy === "model" && metricsAggregationApi?.buildTaskAdjustedComparison) {
-    primaryControls.appendChild(createTaskAdjustedToggle("Use task-adjusted scores for ranked models and observed means for unranked models."));
-  }
-  const hasPredictionRanges = source.some((entry) => entry.modelResult?.rank != null && entry.modelResult.adjustment.predictionRange);
-  appendScatterCiToggleControl(secondaryControls, supportsCi || hasPredictionRanges, Boolean(comparison));
-  appendTimeSeriesLabelsToggleControl(secondaryControls);
-  secondaryControls.appendChild(
-    createTimeSeriesResetButton(
-      scatterViewport ? "Reset Zoom" : "Auto Zoom",
-      () => scatterViewport ? resetZoom() : setViewport({ ...autoViewport, auto: true }),
-      !scatterViewport && !numericSource.length
-    )
-  );
-  if (primaryControls.childElementCount) {
-    header.appendChild(primaryControls);
-  }
-  header.appendChild(secondaryControls);
-  container.appendChild(header);
-
-  if (!source.length) {
-    const empty = document.createElement("p");
-    empty.className = "muted";
-    empty.textContent = `No runs with ${metricLabel.toLowerCase()} in current filter.`;
-    container.appendChild(empty);
-    return;
-  }
-
-  const noteWrap = document.createElement("div");
-  noteWrap.className = "time-series-notes";
-  if (comparison) appendScatterRankingNotes(noteWrap, comparison, source, paretoFrontier.length, paretoTitle);
-  if (isLowerBetterMetric(metricKey)) {
-    const note = document.createElement("p");
-    note.className = "muted";
-    note.textContent = `${metricLabel} is lower-is-better.`;
-    noteWrap.appendChild(note);
-  }
-  if (groupDates || comparison) {
-    const xNote = document.createElement("p");
-    xNote.className = "muted";
-    xNote.textContent = groupDates ? "Dates show the latest scored run in each group."
-      : `${averageSpeed ? "Speed" : "Price"} averages use the tasks with recorded values.`;
-    noteWrap.appendChild(xNote);
-  }
-  if (state.scatterShowCi && (showApproximateCi || hasPredictionRanges)) {
-    const ciNote = document.createElement("p");
-    ciNote.className = "muted";
-    const intervals = [];
-    if (showApproximateCi) intervals.push("95% confidence intervals from evaluated example counts");
-    if (hasPredictionRanges) intervals.push("95% prediction ranges for estimated scores");
-    ciNote.textContent = `${intervals.join(" · ")}.`;
-    noteWrap.appendChild(ciNote);
-  }
-  if (averageSpeed) {
-    const speedNote = document.createElement("p");
-    speedNote.className = "muted";
-    speedNote.textContent = "Mean successful request duration, excluding failed retry attempts and resume gaps. Each batch counts as one request.";
-    const sourceNote = getRequestDurationSourceNote(runs);
-    if (sourceNote) speedNote.textContent += ` ${sourceNote}.`;
-    noteWrap.appendChild(speedNote);
-  }
-  const zoomNote = document.createElement("p");
-  zoomNote.className = "muted";
-  zoomNote.textContent = numericSource.length
-    ? scatterViewport
-      ? "Drag to zoom again. Double-click to reset."
-      : `Drag in the numeric ${valueKind} area to zoom. Double-click to reset.`
-    : `Zoom is unavailable because none of the visible points have a known numeric ${valueKind}.`;
-  noteWrap.appendChild(zoomNote);
-  if (noteWrap.childElementCount) {
-    container.appendChild(noteWrap);
-  }
-
-  const chartWrap = document.createElement("div");
-  chartWrap.className = "time-series-wrap";
-  container.appendChild(chartWrap);
-
-  const { compact, width, height, margin } = setupScatterLayout(container, 78);
-  const innerWidth = width - margin.left - margin.right;
-  const innerHeight = height - margin.top - margin.bottom;
-  const svg = createSvgNode("svg", {
-    viewBox: `0 0 ${width} ${height}`,
-    class: "time-series-svg",
-    "aria-label": `${xAxisTitle} versus ${metricLabel} scatterplot`,
-  });
-  chartWrap.appendChild(svg);
-
-  const hasNumericAxis = numericSource.length > 0;
-  const unknownBandWidth = unknownBandSource.length ? compact ? 60 : 88 : 0;
-  const unknownBandGap = unknownBandSource.length && hasNumericAxis ? compact ? 8 : 14 : 0;
-  const plotLeft = margin.left + unknownBandWidth + unknownBandGap;
-  const numericInnerWidth = width - margin.right - plotLeft;
-  const xValues = numericSource.map((entry) => entry.xValue);
-  let autoXDomain = { min: 0, max: 1 };
-  if (hasNumericAxis && groupDates) {
-    const min = Math.min(...xValues);
-    const max = Math.max(...xValues);
-    const pad = min === max ? 30 * 60 * 1000 : 0;
-    autoXDomain = { min: min - pad, max: max + pad };
-  } else if (hasNumericAxis) {
-    autoXDomain = expandNumericDomain(Math.min(...xValues), Math.max(...xValues), {
-        clampMin: 0,
-        fallbackPad: 0.01,
-    });
-  }
-  const fullXDomain = groupDates ? autoXDomain : { min: 0, max: autoXDomain.max };
-  const { full: fullYDomain, auto: autoYDomain } = getScatterMetricDomains(source, metricKey);
-  const autoViewport = {
-    xMin: autoXDomain.min, xMax: autoXDomain.max,
-    yMin: autoYDomain.min, yMax: autoYDomain.max,
-  };
-  const symlogConstant = hasNumericAxis && !groupDates ? computeSymlogConstant(xValues) : 1;
-  const projectX = (value) => groupDates ? value : symlogTransform(value, symlogConstant);
-  const unprojectX = (value) => groupDates ? value : symlogInverse(value, symlogConstant);
-  const clampedViewport = hasNumericAxis
-    ? clampTimeSeriesViewport(
-        scatterViewport?.auto ? autoViewport : scatterViewport,
-        {
-          xMin: fullXDomain.min,
-          xMax: fullXDomain.max,
-          yMin: fullYDomain.min,
-          yMax: fullYDomain.max,
-        },
-        {
-          x: groupDates ? 1 : 1e-9,
-          y: 1e-9,
-        }
-      )
-    : null;
-  const xDomain = clampedViewport
-    ? { min: clampedViewport.xMin, max: clampedViewport.xMax }
-    : fullXDomain;
-  const yDomain = clampedViewport
-    ? { min: clampedViewport.yMin, max: clampedViewport.yMax }
-    : fullYDomain;
-  const xDomainProjectedMin = projectX(xDomain.min);
-  const xDomainProjectedMax = projectX(xDomain.max);
-  const xProjectedSpan = Math.max(xDomainProjectedMax - xDomainProjectedMin, 1e-9);
-  const xToPx = (value) =>
-    plotLeft + ((projectX(value) - xDomainProjectedMin) / xProjectedSpan) * numericInnerWidth;
-  const yToPx = (value) => margin.top + innerHeight - ((value - yDomain.min) / (yDomain.max - yDomain.min)) * innerHeight;
-  const pxToX = (px) =>
-    unprojectX(xDomainProjectedMin + ((px - plotLeft) / Math.max(numericInnerWidth, 1)) * xProjectedSpan);
-  const pxToY = (px) => yDomain.min + ((margin.top + innerHeight - px) / innerHeight) * (yDomain.max - yDomain.min);
-  const unknownBandCenterX = margin.left + unknownBandWidth / 2;
-  const unknownBandJitter = Math.min(unknownBandWidth * 0.23, 18);
-
-  const yTicks = buildNumericTicks(yDomain.min, yDomain.max, 5);
-  const xTicks = !hasNumericAxis ? [] : groupDates
-    ? buildNumericTicks(xDomain.min, xDomain.max, Math.min(compact ? 3 : 6, Math.max(2, numericSource.length)))
-    : buildSymlogPriceTicks(xDomain.min, xDomain.max, symlogConstant, compact ? 4 : 6);
-
-  yTicks.forEach((tickValue) => {
-    const y = yToPx(tickValue);
-    svg.appendChild(createSvgNode("line", { x1: margin.left, x2: width - margin.right, y1: y, y2: y, class: "time-series-grid-line" }));
-    const label = createSvgNode("text", { x: margin.left - 10, y: y + 4, "text-anchor": "end", class: "time-series-tick" });
-    label.textContent = isPercentMetric(metricKey) ? `${formatNum(tickValue, 0)}%` : formatNum(tickValue, 2);
-    svg.appendChild(label);
-  });
-
-  if (unknownBandSource.length) {
-    svg.appendChild(
-      createSvgNode("rect", {
-        x: margin.left,
-        y: margin.top,
-        width: unknownBandWidth,
-        height: innerHeight,
-        class: "time-series-unknown-band",
-      })
-    );
-    const unknownBandLabel = createSvgNode("text", {
-      x: unknownBandCenterX,
-      y: margin.top + 14,
-      "text-anchor": "middle",
-      class: "time-series-unknown-band-label",
-    });
-    unknownBandLabel.textContent = compact ? "Unknown" : unknownBandLabelText;
-    svg.appendChild(unknownBandLabel);
-    const unknownBandTick = createSvgNode("text", {
-      x: unknownBandCenterX,
-      y: height - margin.bottom + 20,
-      "text-anchor": "middle",
-      class: "time-series-tick",
-    });
-    unknownBandTick.textContent = "Unknown";
-    svg.appendChild(unknownBandTick);
-  }
-
-  xTicks.forEach((tickValue) => {
-    const x = xToPx(tickValue);
-    svg.appendChild(createSvgNode("line", { x1: x, x2: x, y1: margin.top, y2: height - margin.bottom, class: "time-series-grid-line" }));
-    const label = createSvgNode("text", {
-      x,
-      y: height - margin.bottom + 20,
-      "text-anchor": "middle",
-      class: "time-series-tick",
-    });
-    label.textContent = groupDates ? formatTimeSeriesTick(tickValue, xDomain.max - xDomain.min)
-      : averageSpeed ? formatNum(tickValue, 3) : formatUsdAxisTick(tickValue);
-    svg.appendChild(label);
-  });
-
-  svg.appendChild(
-    createSvgNode("line", {
-      x1: margin.left,
-      x2: width - margin.right,
-      y1: height - margin.bottom,
-      y2: height - margin.bottom,
-      class: "time-series-axis",
-    })
-  );
-  svg.appendChild(
-    createSvgNode("line", {
-      x1: margin.left,
-      x2: margin.left,
-      y1: margin.top,
-      y2: height - margin.bottom,
-      class: "time-series-axis",
-    })
-  );
-
-  const xAxisLabel = createSvgNode("text", {
-    x: hasNumericAxis
-      ? plotLeft + numericInnerWidth / 2
-      : margin.left + (unknownBandWidth ? unknownBandWidth / 2 : innerWidth / 2),
-    y: height - 18,
-    "text-anchor": "middle",
-    class: "time-series-axis-label",
-  });
-  xAxisLabel.textContent = compact && averageSpeed ? "Mean request duration (s)" : xAxisTitle;
-  svg.appendChild(xAxisLabel);
-  if (!groupDates) {
-    const xAxisSubLabel = createSvgNode("text", {
-      x: hasNumericAxis
-        ? plotLeft + numericInnerWidth / 2
-        : margin.left + (unknownBandWidth ? unknownBandWidth / 2 : innerWidth / 2),
-      y: height - 4,
-      "text-anchor": "middle",
-      class: "time-series-tick",
-    });
-    xAxisSubLabel.textContent = "(compressed symlog scale)";
-    svg.appendChild(xAxisSubLabel);
-  }
-
-  const yAxisLabel = createSvgNode("text", {
-    x: compact ? 11 : 18,
-    y: margin.top + innerHeight / 2,
-    transform: `rotate(-90 ${compact ? 11 : 18} ${margin.top + innerHeight / 2})`,
-    "text-anchor": "middle",
-    class: "time-series-axis-label",
-  });
-  yAxisLabel.textContent = comparison ? `${metricLabel} (adjusted / observed)` : metricLabel;
-  svg.appendChild(yAxisLabel);
-
-  const selectionOverlay = createSvgNode("rect", {
-    x: plotLeft,
-    y: margin.top,
-    width: hasNumericAxis ? numericInnerWidth : 0,
-    height: innerHeight,
-    class: "time-series-selection-overlay",
-  });
-  svg.appendChild(selectionOverlay);
-
-  appendScatterParetoFrontier(svg, paretoFrontier, xToPx, yToPx, {
-    x: plotLeft,
-    y: margin.top,
-    width: numericInnerWidth,
-    height: innerHeight,
-  });
-
-  const getUnknownBandX = (entry) => {
-    const jitterSeed = hashOrdinalKey(`${entry.groupKey}|${entry.label}|${entry.count}`);
-    const jitterRatio = (jitterSeed % 1000) / 999;
-    return unknownBandCenterX + (jitterRatio - 0.5) * 2 * unknownBandJitter;
-  };
-
-  source.forEach((entry) => {
-    const isSelected = entry.runs.some((run) => run.filePath === state.selectedRunPath);
-    const ranked = entry.modelResult?.rank != null;
-    const isPareto = paretoEntries.has(entry);
-    const valueLabelText = entry.hasKnownValue ? formatValue(entry.xValue) : unknownValueText;
-    const valueDetailText = [
-      averageSpeed ? getRequestDurationSourceNote(entry.runs) : "",
-      entry.hasKnownValue
-        ? entry.unknownValueCount
-          ? groupDates ? `${formatNum(entry.unknownValueCount, 0)} run(s) without a date`
-            : `${formatNum(entry.unknownValueCount, 0)} run(s) omitted from average ${averagedValueLabel}`
-          : ""
-        : `Shown in ${unknownBandLabelText} band`,
-    ].filter(Boolean).join("; ");
-    const metricText = entry.modelResult ? getScatterModelScoreText(entry, comparison, metricKey)
-      : `${entry.count > 1 ? "avg " : ""}${formatMetric(metricKey, entry.metricValue)}${formatCiRange(entry.ci)}`;
-    const pointDetails = [
-      entry.label,
-      entry.count > 1 && entry.hasKnownValue ? `${groupDates ? "latest" : "avg"} ${valueLabelText}` : valueLabelText,
-      metricText,
-      isPareto ? "Pareto frontier" : "",
-      noGrouping
-        ? `${formatNum(entry.count, 0)} run(s)`
-        : formatGroupedAggregateCount(
-            entry.count,
-            entry.unitCount,
-            groupBy === "task" ? "model" : "task",
-            groupBy === "task" ? "models" : "tasks"
-          ),
-      valueDetailText,
-    ].filter(Boolean);
-    const pointGroup = createSvgNode("g", {
-      class: `time-series-point${isSelected ? " is-selected" : ""}`,
-      tabindex: "0",
-      role: "button",
-      "aria-label": pointDetails.join(", "),
-    });
-    if (groupBy === "model") pointGroup.dataset.model = entry.groupKey;
-    if (entry.modelResult) {
-      pointGroup.dataset.category = ranked ? "ranked" : "other";
-      if (ranked) pointGroup.dataset.rank = String(entry.modelResult.rank);
-    }
-    if (isPareto) pointGroup.dataset.pareto = "true";
-    const pointX = entry.hasKnownValue ? xToPx(entry.xValue) : getUnknownBandX(entry);
-    const pointY = yToPx(entry.metricValue);
-    if (entry.ci && typeof entry.ci.low === "number" && typeof entry.ci.high === "number") {
-      const lowY = yToPx(entry.ci.low);
-      const highY = yToPx(entry.ci.high);
-      svg.appendChild(
-        createSvgNode("line", {
-          x1: pointX,
-          x2: pointX,
-          y1: lowY,
-          y2: highY,
-          class: "time-series-ci-line",
-        })
-      );
-      svg.appendChild(
-        createSvgNode("line", {
-          x1: pointX - 5,
-          x2: pointX + 5,
-          y1: lowY,
-          y2: lowY,
-          class: "time-series-ci-cap",
-        })
-      );
-      svg.appendChild(
-        createSvgNode("line", {
-          x1: pointX - 5,
-          x2: pointX + 5,
-          y1: highY,
-          y2: highY,
-          class: "time-series-ci-cap",
-        })
-      );
-    }
-    const fillColor =
-      noGrouping
-        ? "var(--paper-strong)"
-        : groupBy === "task"
-        ? taskColorByName.get(entry.groupKey) || TIME_SERIES_TASK_COLORS[0]
-        : "var(--paper-strong)";
-    const outlineColor =
-      noGrouping
-        ? modelColorByName.get(entry.representativeRun.model) || getModelSeriesColor(entry.representativeRun.model)
-        : groupBy === "model"
-        ? modelColorByName.get(entry.groupKey) || getModelSeriesColor(entry.groupKey)
-        : "var(--ink)";
-    const shape =
-      noGrouping
-        ? modelShapeByName.get(entry.representativeRun.model) || TIME_SERIES_MODEL_SHAPES[0]
-        : groupBy === "model"
-        ? modelShapeByName.get(entry.groupKey) || TIME_SERIES_MODEL_SHAPES[0]
-        : "circle";
-    appendTimeSeriesPointGlyph(pointGroup, {
-      shape,
-      cx: pointX,
-      cy: pointY,
-      size: entry.modelResult ? ranked ? 12 : 9.5 : entry.count > 1 ? 10.5 : 8.6,
-      fillColor,
-      fillOpacity: groupBy === "task" ? 0.88 : 0.74,
-      outlineColor,
-      strokeWidth: groupBy === "task" ? 1.35 : 1.55,
-      innerDotColor:
-        noGrouping
-          ? taskColorByName.get(asTrimmedString(entry.representativeRun.task)) || TIME_SERIES_TASK_COLORS[0]
-          : "",
-      innerDotRadius: noGrouping ? 2.2 : null,
-      isSelected,
-      ...(entry.modelResult ? getScatterRankGlyphStyle(entry.modelResult, outlineColor) : {}),
-    });
-    const title = createSvgNode("title");
-    title.textContent = pointDetails.join(" | ");
-    pointGroup.appendChild(title);
-    pointGroup.addEventListener("click", () => openRunModal(entry.representativeRun));
-    pointGroup.addEventListener("keydown", (event) => {
-      if (event.key === "Enter" || event.key === " ") {
-        event.preventDefault();
-        openRunModal(entry.representativeRun);
-      }
-    });
-    svg.appendChild(pointGroup);
-
-    if (state.timeSeriesShowLabels) {
-      const visibleLabelText = buildGroupedScatterPointLabelText(entry, groupBy, valueLabelText);
-      const label = createSvgNode("text", {
-        x: pointX + 7,
-        y: pointY - 8,
-        class: "time-series-point-label",
-      });
-      label.textContent = truncateTimeSeriesLabel(ranked ? `#${entry.modelResult.rank} ${visibleLabelText}` : visibleLabelText, compact ? 20 : 30);
-      svg.appendChild(label);
-    }
-  });
-
-  const selectionRect = createSvgNode("rect", {
-    class: "time-series-selection-box",
-    visibility: "hidden",
-  });
-  svg.appendChild(selectionRect);
-
-  const pointerState = {
-    dragging: false,
-    startX: 0,
-    startY: 0,
-    currentX: 0,
-    currentY: 0,
-  };
-
-  const svgPointForEvent = (event) => {
-    const rect = svg.getBoundingClientRect();
-    const scaleX = width / Math.max(rect.width, 1);
-    const scaleY = height / Math.max(rect.height, 1);
-    return {
-      x: (event.clientX - rect.left) * scaleX,
-      y: (event.clientY - rect.top) * scaleY,
-    };
-  };
-
-  const clampPlotPoint = (point) => ({
-    x: Math.max(plotLeft, Math.min(width - margin.right, point.x)),
-    y: Math.max(margin.top, Math.min(height - margin.bottom, point.y)),
-  });
-
-  const updateSelectionBox = () => {
-    const left = Math.min(pointerState.startX, pointerState.currentX);
-    const top = Math.min(pointerState.startY, pointerState.currentY);
-    const boxWidth = Math.abs(pointerState.currentX - pointerState.startX);
-    const boxHeight = Math.abs(pointerState.currentY - pointerState.startY);
-    selectionRect.setAttribute("x", String(left));
-    selectionRect.setAttribute("y", String(top));
-    selectionRect.setAttribute("width", String(boxWidth));
-    selectionRect.setAttribute("height", String(boxHeight));
-    selectionRect.setAttribute("visibility", boxWidth > 0 && boxHeight > 0 ? "visible" : "hidden");
-  };
-
-  const stopDragging = () => {
-    pointerState.dragging = false;
-    selectionRect.setAttribute("visibility", "hidden");
-    svg.classList.remove("is-brushing");
-  };
-
-  const handleWindowMouseUp = (event) => {
-    if (!pointerState.dragging) {
-      window.removeEventListener("mouseup", handleWindowMouseUp);
-      return;
-    }
-    const point = clampPlotPoint(svgPointForEvent(event));
-    pointerState.currentX = point.x;
-    pointerState.currentY = point.y;
-    const dx = Math.abs(pointerState.currentX - pointerState.startX);
-    const dy = Math.abs(pointerState.currentY - pointerState.startY);
-    stopDragging();
-    window.removeEventListener("mouseup", handleWindowMouseUp);
-
-    if (dx < 12 || dy < 12) {
-      return;
-    }
-
-    const left = Math.min(pointerState.startX, pointerState.currentX);
-    const right = Math.max(pointerState.startX, pointerState.currentX);
-    const top = Math.min(pointerState.startY, pointerState.currentY);
-    const bottom = Math.max(pointerState.startY, pointerState.currentY);
-    setViewport({
-      xMin: pxToX(left),
-      xMax: pxToX(right),
-      yMin: pxToY(bottom),
-      yMax: pxToY(top),
-    });
-  };
-
-  if (hasNumericAxis) {
-    selectionOverlay.addEventListener("mousedown", (event) => {
-      if (event.button !== 0) {
-        return;
-      }
-      const point = clampPlotPoint(svgPointForEvent(event));
-      pointerState.dragging = true;
-      pointerState.startX = point.x;
-      pointerState.startY = point.y;
-      pointerState.currentX = point.x;
-      pointerState.currentY = point.y;
-      svg.classList.add("is-brushing");
-      updateSelectionBox();
-      window.addEventListener("mouseup", handleWindowMouseUp);
-      event.preventDefault();
-    });
-
-    svg.addEventListener("mousemove", (event) => {
-      if (!pointerState.dragging) {
-        return;
-      }
-      const point = clampPlotPoint(svgPointForEvent(event));
-      pointerState.currentX = point.x;
-      pointerState.currentY = point.y;
-      updateSelectionBox();
-    });
-  }
-
-  svg.addEventListener("dblclick", () => {
-    resetZoom();
-  });
-
-  const legends = document.createElement("div");
-  legends.className = "time-series-legends";
-  if (noGrouping) {
-    legends.appendChild(
-      createTimeSeriesLegend(
-        "Tasks (color)",
-        tasks.map((task) => ({
-          type: "task",
-          color: taskColorByName.get(task),
-          label: task,
-        }))
-      )
-    );
-    legends.appendChild(
-      createTimeSeriesLegend(
-        "Models (shape + outline, hover to see pricing)",
-        models.map((model) => ({
-          type: "model",
-          shape: modelShapeByName.get(model),
-          fillOpacity: 0.72,
-          strokeColor: modelColorByName.get(model),
-          label: model,
-          tooltip: buildModelLegendPricingTooltip(model, modelRunsByName.get(model) || []),
-        }))
-      )
-    );
-  } else if (groupBy === "task") {
-    legends.appendChild(
-      createTimeSeriesLegend(
-        "Tasks (color)",
-        tasks.map((task) => ({
-          type: "task",
-          color: taskColorByName.get(task),
-          label: task,
-        }))
-      )
-    );
-  } else {
-    legends.classList.add("time-series-model-legends");
-    const xColumnLabel = groupDates ? "Latest date" : averageSpeed ? "Avg speed (s)"
-      : priceScatterCostMode === "per_prompt" ? "Avg $/pred." : "Total price";
-    const xColumnTitle = groupDates ? xAxisTitle
-      : `${xAxisTitle}, with equal weight for tasks with recorded values.`;
-    const formatLegendX = (value) => {
-      if (!Number.isFinite(value)) return "N/A";
-      if (groupDates) return formatValue(value);
-      if (averageSpeed) return formatNum(value, 3);
-      return `$${value.toLocaleString(undefined, { maximumSignificantDigits: 3 })}`;
-    };
-    const columns = [
-      { key: "axisValue", label: xColumnLabel, title: xColumnTitle },
-      { key: "observedScore", label: "Observed", title: `Observed ${metricLabel}` },
-      { key: "adjustedScore", label: "Adjusted", title: `Task-adjusted ${metricLabel}. Unranked models may have an estimate below the ranking coverage requirement.` },
-    ];
-    const legendRow = (entry) => {
-      const model = entry.groupKey;
-      const color = modelColorByName.get(model);
-      return {
-        type: "model",
-        shape: modelShapeByName.get(model),
-        strokeColor: color,
-        ...(entry.modelResult ? getScatterRankGlyphStyle(entry.modelResult, color) : {}),
-        label: entry.modelResult?.rank != null ? `#${entry.modelResult.rank} ${entry.label}` : entry.label,
-        axisValue: formatLegendX(entry.xValue),
-        observedScore: formatMetric(metricKey, entry.modelResult?.observed ?? entry.metricValue),
-        adjustedScore: formatMetric(metricKey, entry.modelResult?.adjustment?.score),
-        tooltip: [
-          `${xAxisTitle}: ${entry.hasKnownValue ? valueKind === "price" ? formatDetailedUsd(entry.xValue) : formatValue(entry.xValue) : "N/A"}`,
-          entry.modelResult ? getScatterModelScoreText(entry, comparison, metricKey) : "",
-          paretoEntries.has(entry) ? "Pareto frontier" : "",
-          buildModelLegendPricingTooltip(model, entry.runs),
-        ].filter(Boolean).join("\n"),
-      };
-    };
-    if (comparison) {
-      const ranked = source.filter((entry) => entry.modelResult?.rank != null)
-        .sort((a, b) => a.modelResult.rank - b.modelResult.rank || a.label.localeCompare(b.label));
-      const unranked = source.filter((entry) => entry.modelResult?.rank == null)
-        .sort((a, b) => compareMetricNumbers(a.metricValue, b.metricValue, metricKey) || a.label.localeCompare(b.label));
-      if (ranked.length) legends.appendChild(createTimeSeriesLegend("Ranked models · adjusted score", ranked.map(legendRow), columns));
-      if (unranked.length) legends.appendChild(createTimeSeriesLegend("Unranked models · observed mean", unranked.map(legendRow), columns));
-    } else {
-      const orderedModels = [...source].sort((a, b) => a.label.localeCompare(b.label));
-      legends.appendChild(createTimeSeriesLegend("Models", orderedModels.map(legendRow), columns));
-    }
-  }
-  container.appendChild(legends);
+    points: frontier.map((entry) => `${xToPx(entry.xValue)},${yToPx(entry.metricValue)}`).join(" "),
+  }));
 }
 
 function cleanupLeaderboardMetricsScrollAffordance() {
@@ -8280,14 +7247,7 @@ function renderLeaderboardMetricsTable(container, runs) {
     tr.tabIndex = 0;
     tr.dataset.runPath = run.filePath;
     tr.setAttribute("aria-label", `Open run details for ${getLeaderboardMetricsTableRunLabel(run)} · ${run.fileName}`);
-    if (run.filePath === state.selectedRunPath) {
-      tr.classList.add("selected-row");
-    }
-    const open = () => {
-      openRunModal(run);
-      tbody.querySelector(".selected-row")?.classList.remove("selected-row");
-      tr.classList.add("selected-row");
-    };
+    const open = () => openRunModal(run);
     tr.addEventListener("click", open);
     tr.addEventListener("keydown", (event) => {
       if (event.key === "Enter" || event.key === " ") {
@@ -8342,22 +7302,87 @@ function renderLeaderboardMetricsTable(container, runs) {
 }
 
 function renderLeaderboardScatter(container, runs) {
-  if (state.leaderboardScatterXAxis === "time") {
-    if (state.timeScatterMode === "per_prediction") {
-      renderLeaderboardValueScatter(container, runs, { includeScatterAxisSwitch: true, averageSpeed: true });
-    } else if (state.leaderboardScatterGroupBy !== "none") {
-      renderLeaderboardValueScatter(container, runs, { includeScatterAxisSwitch: true, groupDates: true });
-    } else {
-      renderLeaderboardTimeSeries(container, runs, { includeScatterAxisSwitch: true });
-    }
+  const metricKey = state.sortBy;
+  const groupBy = state.leaderboardScatterGroupBy;
+  const axisKey = getScatterAxisKey();
+  const splitTasks = state.scatterSplitTasks && groupBy !== "task";
+  const view = {
+    metricKey, groupBy, splitTasks,
+    axis: { key: axisKey, ...SCATTER_AXES[axisKey] },
+    comparison: groupBy === "model" ? getLeaderboardTaskAdjustment(metricKey) : null,
+    showLabels: state.timeSeriesShowLabels ?? (groupBy !== "none" && !splitTasks),
+    frontier: [],
+    keysOf: (entry) => groupBy === "task" || (groupBy === "none" && !splitTasks) ? [`task:${entry.task}`] : [`model:${entry.model}`],
+  };
+  const entries = buildScatterEntries(runs, view);
+  state.scatterHollowModels = new Map(groupBy === "task" ? [] : entries.map((entry) => [entry.model, Boolean(view.comparison) && !entry.ranked]));
+  renderSidebarMarks();
+  if (!entries.length) {
+    renderScatterControls(view, null);
+    const empty = document.createElement("p");
+    empty.className = "muted";
+    empty.textContent = `No runs with ${getMetricPhrase(metricKey)} in the current filter.`;
+    container.appendChild(empty);
     return;
   }
-  renderLeaderboardValueScatter(container, runs, { includeScatterAxisSwitch: true });
+  if (view.comparison && !splitTasks) {
+    view.frontier = getRankedScatterParetoFrontier(entries, metricKey);
+    view.frontier.forEach((entry) => { entry.pareto = true; });
+  }
+  // Hovering previews one series; a selected legend entry stays highlighted.
+  view.highlight = (keys) => {
+    const active = keys || (state.scatterPinnedSeries ? [state.scatterPinnedSeries] : null);
+    container.classList.toggle("has-highlight", Boolean(active));
+    const matches = (node) => active && active.some((key) => key === `model:${node.dataset.model}` || key === `task:${node.dataset.task}`);
+    container.querySelectorAll(".time-series-point, .time-series-point-label").forEach((node) => node.classList.toggle("is-highlighted", Boolean(matches(node))));
+    container.querySelectorAll(".scatter-legend-item").forEach((node) => {
+      node.classList.toggle("is-highlighted", Boolean(active?.includes(node.dataset.legendKey)));
+      node.setAttribute("aria-pressed", String(state.scatterPinnedSeries === node.dataset.legendKey));
+    });
+  };
+
+  const scale = buildScatterScale(entries, view);
+  renderScatterControls(view, scale);
+  const { width, compact } = setupScatterLayout(container);
+  const plots = document.createElement("div");
+  plots.className = "scatter-plots";
+  container.appendChild(plots);
+  if (!splitTasks) {
+    drawScatterPlot(plots, entries, view, scale, {
+      width, compact, height: compact ? 340 : 460, margin: { top: 18, right: compact ? 10 : 16, bottom: 28, left: compact ? 40 : 46 },
+    }, 0);
+  } else {
+    const columns = Math.max(1, Math.min(4, Math.floor((width + 32) / 260)));
+    const panelWidth = Math.floor((width - (columns - 1) * 32) / columns);
+    plots.classList.add("is-split");
+    plots.style.gridTemplateColumns = `repeat(${columns}, minmax(0, 1fr))`;
+    const reserveBand = entries.some((entry) => !entry.hasKnownValue);
+    [...groupRunsBy(entries, "task")].sort(([a], [b]) => a.localeCompare(b)).forEach(([task, taskEntries], index) => {
+      const panel = document.createElement("section");
+      const heading = document.createElement("h2");
+      heading.textContent = task;
+      heading.title = task;
+      panel.appendChild(heading);
+      plots.appendChild(panel);
+      drawScatterPlot(panel, taskEntries, view, scale, {
+        width: panelWidth, height: 230, compact, small: true, reserveBand, title: task,
+        margin: { top: 10, right: 8, bottom: 26, left: 40 },
+      }, index);
+    });
+  }
+  container.append(...renderScatterCaption(runs, entries, view, scale));
+  const legends = document.createElement("div");
+  legends.className = "scatter-legends";
+  renderScatterLegends(legends, runs, entries, view);
+  container.appendChild(legends);
+  if (state.scatterPinnedSeries && !legends.querySelector(`[data-legend-key="${CSS.escape(state.scatterPinnedSeries)}"]`)) {
+    state.scatterPinnedSeries = null;
+  }
+  view.highlight(null);
 }
 
 function renderLeaderboard(runs) {
-  modelLeaderboardResizeObserver?.disconnect();
-  modelLeaderboardResizeObserver = null;
+  const focusedControl = document.activeElement?.dataset?.viewControl;
   scatterLayoutResizeObserver?.disconnect();
   scatterLayoutResizeObserver = null;
   customChartResizeObserver?.disconnect();
@@ -8369,49 +7394,13 @@ function renderLeaderboard(runs) {
   els.leaderboardChart.innerHTML = "";
 
   const panel = document.createElement("div");
-  panel.className = `leaderboard-panel${
-    state.leaderboardTab === "radar"
-      ? " leaderboard-panel-radar"
-      : state.leaderboardTab === "scatter"
-        ? " leaderboard-panel-time-series"
-        : ""
-  }`;
+  panel.className = `leaderboard-panel leaderboard-panel-${state.leaderboardTab}`;
   els.leaderboardChart.appendChild(panel);
-
-  if (state.leaderboardTab === "custom") {
-    renderCustomLeaderboard(panel, runs);
-    return;
+  renderLeaderboardView(panel, viewRuns);
+  markSelectedRun();
+  if (focusedControl) {
+    document.querySelector(`[data-view-control="${focusedControl}"]`)?.focus({ preventScroll: true });
   }
-  if (state.leaderboardTab === "scatter") {
-    renderLeaderboardScatter(panel, runs);
-    return;
-  }
-  if (state.leaderboardTab === "table") {
-    panel.classList.add("run-table-panel");
-    renderLeaderboardMetricsTable(panel, viewRuns);
-    return;
-  }
-  if (state.leaderboardTab === "radar") {
-    renderRadarPanel(panel, runs);
-    return;
-  }
-  if (state.leaderboardTab === "agreement") {
-    renderAgreement(panel, runs);
-    return;
-  }
-  if (state.leaderboardTab === "chart") {
-    if (state.leaderboardChartBestByTask) {
-      renderBestByTask(panel, runs);
-      return;
-    }
-    if (state.leaderboardChartGroupBy === "model" && state.leaderboardModelLayout !== "chart") {
-      renderModelLeaderboard(panel, runs);
-      return;
-    }
-    renderLeaderboardChart(panel, runs);
-    return;
-  }
-  renderLeaderboardChart(panel, runs);
 }
 
 function setAgreementRepresentativePolicy(policy) {
@@ -9424,55 +8413,21 @@ function requestDeferredAgreementClusters() {
 
 function renderBestByTask(container, runs) {
   const metricKey = state.sortBy;
-  const metricLabel = METRIC_LABELS[metricKey] || metricKey;
-  const bestByTask = {};
-  const metricIsLowerBetter = isLowerBetterMetric(metricKey);
-
-  runs.forEach((run) => {
-    const metricValue = getMetricValueForRun(run, metricKey);
-    if (metricValue === null || Number.isNaN(metricValue)) return;
-    const current = bestByTask[run.task];
-    if (!current || compareMetricNumbers(metricValue, current.metricValue, metricKey) < 0) {
-      bestByTask[run.task] = { run, metricValue };
-    }
-  });
-
-  const items = Object.values(bestByTask)
-    .sort((a, b) => compareMetricNumbers(a.metricValue, b.metricValue, metricKey));
-
+  const items = [...groupRunsBy(sortRunsByMetric(
+    runs.filter((run) => Number.isFinite(getMetricValueForRun(run, metricKey))), metricKey), "task").values()].map((taskRuns) => taskRuns[0]);
   if (!items.length) {
-    container.innerHTML = `<p class="muted">No task-level ${metricLabel.toLowerCase()} data found.</p>`;
+    container.innerHTML = `<p class="muted">No task-level ${getMetricPhrase(metricKey)} data found.</p>`;
     return;
   }
-
-  if (metricIsLowerBetter) {
-    const note = document.createElement("p");
-    note.className = "leaderboard-ci-note muted";
-    note.textContent = `${metricLabel} is lower-is-better.`;
-    container.appendChild(note);
-  }
-
-  const max = resolveLeaderboardBarMax(
-    metricKey,
-    items.map((item) => item.metricValue)
-  );
   const visibleCount = getVisibleItemCount("bestByTaskVisibleCount", BEST_BY_TASK_PAGE_SIZE, items.length);
-  items.slice(0, visibleCount).forEach(({ run, metricValue }) => {
-    container.appendChild(
-      createBarRow(
-        `${run.task} / ${getRunModelDisplayName(run)}`,
-        metricValue,
-        max,
-        (value) => formatMetric(metricKey, value),
-        "warm",
-        () => openRunModal(run),
-        null,
-        "",
-        { metricKey }
-      )
-    );
-  });
-
+  mountScoreTable(container, () => ({
+    label: "Best run per task", nameHeading: "Task", metricKey,
+    nodes: items.slice(0, visibleCount).map((run) => ({
+      ...createScoreRunNode(run, metricKey, null, run.task),
+      sub: getRunModelDisplayName(run),
+    })),
+    columns: [{ key: "observed", label: "Score" }],
+  }));
   if (items.length > visibleCount) {
     container.appendChild(
       createMetricRevealControls({
@@ -9491,6 +8446,7 @@ function renderBestByTask(container, runs) {
       })
     );
   }
+  renderScoreCaption(`The single best run for each task, by any model.${isLowerBetterMetric(metricKey) ? " Lower is better." : ""}`, null, metricKey, "How scores work");
 }
 
 function getPredictionCountForRun(run) {
@@ -9498,57 +8454,33 @@ function getPredictionCountForRun(run) {
 }
 
 const TOKEN_SEGMENTS = [
-  { key: "uncached", label: "Uncached input", color: "#6ea8ff" },
-  { key: "cached", label: "Cached input", color: "#50e3c2" },
-  { key: "output", label: "Output excluding thinking", color: "#ffb36b" },
-  { key: "thinking", label: "Thinking", color: "#f472b6" },
+  { key: "uncached", label: "Uncached input", color: "var(--accent)" },
+  { key: "cached", label: "Cached input", color: "color-mix(in srgb, var(--accent) 68%, var(--bg))" },
+  { key: "output", label: "Output excluding thinking", color: "color-mix(in srgb, var(--accent) 44%, var(--bg))" },
+  { key: "thinking", label: "Thinking", color: "color-mix(in srgb, var(--accent) 24%, var(--bg))" },
 ];
 
-const RADAR_COLORS = ["#6ea8ff", "#50e3c2", "#ffb36b", "#f472b6", "#facc15", "#22d3ee", "#fb7185", "#4ade80"];
-const TIME_SERIES_TASK_COLORS = [
-  "#6ea8ff",
-  "#50e3c2",
-  "#ffb36b",
-  "#f472b6",
-  "#facc15",
-  "#22d3ee",
-  "#fb7185",
-  "#4ade80",
-  "#f97316",
-  "#38bdf8",
-  "#e879f9",
-  "#34d399",
-];
-const TIME_SERIES_MODEL_OUTLINE_COLORS = [
-  "#93c5fd",
-  "#fca5a5",
-  "#fde047",
-  "#86efac",
-  "#c4b5fd",
-  "#fb7185",
-  "#67e8f9",
-  "#fdba74",
-  "#bef264",
-  "#818cf8",
-  "#f0abfc",
-  "#6ee7b7",
-  "#f87171",
-  "#f59e0b",
-  "#2dd4bf",
-  "#d8b4fe",
-  "#60a5fa",
-  "#fb923c",
-  "#84cc16",
-  "#e879f9",
-  "#38bdf8",
-  "#ef4444",
-  "#facc15",
-  "#22c55e",
-];
-const TIME_SERIES_MODEL_SHAPES = ["circle", "square", "diamond", "triangle", "triangle_down", "hexagon", "pentagon", "octagon"];
+const RADAR_COLORS = [1, 2, 3, 4, 5, 6, 7, 8].map((index) => `var(--c${index})`);
+const PRODUCER_SERIES_ORDER = ["OpenAI", "Google", "Anthropic", "Alibaba", "DeepSeek", "Moonshot AI", "Z.ai"];
+const TASK_SERIES_COLORS = ["--c1", "--c2", "--c3", "--c4", "--c5", "--c6", "--c7", "--c8", "--c0", "--ink"].map((name) => `var(${name})`);
+// Outlines about 11 units wide around the origin.
+const SERIES_SHAPES = {
+  circle: "M-4.5 0a4.5 4.5 0 1 0 9 0a4.5 4.5 0 1 0-9 0Z",
+  square: "M-4-4H4V4H-4Z",
+  diamond: "M0-5.6L5.6 0L0 5.6L-5.6 0Z",
+  triangle: "M0-5L5.2 4H-5.2Z",
+  triangle_down: "M0 5L5.2-4H-5.2Z",
+  plus: "M-1.7-5H1.7V-1.7H5V1.7H1.7V5H-1.7V1.7H-5V-1.7H-1.7Z",
+  star: "M0-5.6L1.5-1.9L5.3-1.7L2.4.8L3.3 4.6L0 2.5L-3.3 4.6L-2.4.8L-5.3-1.7L-1.5-1.9Z",
+  triangle_right: "M5 0L-4 5.2V-5.2Z",
+  triangle_left: "M-5 0L4 5.2V-5.2Z",
+  cross: "M-5-2.8L-2.8-5L0-2.2L2.8-5L5-2.8L2.2 0L5 2.8L2.8 5L0 2.2L-2.8 5L-5 2.8L-2.2 0Z",
+  pentagon: "M0-5.2L5-1.6L3.1 4.3H-3.1L-5-1.6Z",
+  bow_tie: "M-5-4.4L0-1.2L5-4.4V4.4L0 1.2L-5 4.4Z",
+  hexagon: "M-5 0L-2.5-4.4H2.5L5 0L2.5 4.4H-2.5Z",
+};
 const SELECTED_TAG_BADGE_COLORS = ["#6ea8ff", "#50e3c2", "#ffb36b", "#f472b6", "#facc15", "#22d3ee", "#fb7185", "#4ade80"];
-let cachedModelSeriesStyleUniverseKey = "";
-let cachedModelSeriesStyleMap = new Map();
+let modelSeriesStyleCache = { runs: null, styles: new Map() };
 
 function hashOrdinalKey(value) {
   const text = String(value || "");
@@ -9578,72 +8510,117 @@ function getStableOrdinalIndex(value, paletteSize, universe = [], namespace = ""
 }
 
 function getTaskSeriesColor(taskName) {
-  return TIME_SERIES_TASK_COLORS[
-    getStableOrdinalIndex(taskName, TIME_SERIES_TASK_COLORS.length, state.tasks, "task-color")
-  ] || TIME_SERIES_TASK_COLORS[0];
+  return TASK_SERIES_COLORS[getStableOrdinalIndex(taskName, TASK_SERIES_COLORS.length, state.tasks, "task-color")];
 }
 
-function buildModelSeriesStyleMap(universe = state.models) {
-  const normalizedUniverse = uniqueNonEmptyStrings(universe);
-  const universeKey = normalizedUniverse.join("\u001f");
-  if (cachedModelSeriesStyleUniverseKey === universeKey) {
-    return cachedModelSeriesStyleMap;
-  }
+function getTaskSeriesShape(taskName) {
+  const shapes = Object.keys(SERIES_SHAPES);
+  return shapes[getStableOrdinalIndex(taskName, shapes.length, state.tasks, "task-shape")];
+}
 
-  const shapeBuckets = new Map();
-  normalizedUniverse.forEach((modelName) => {
-    const shapeIndex = getStableOrdinalIndex(modelName, TIME_SERIES_MODEL_SHAPES.length, normalizedUniverse, "model-shape");
-    if (!shapeBuckets.has(shapeIndex)) {
-      shapeBuckets.set(shapeIndex, []);
-    }
-    shapeBuckets.get(shapeIndex).push(modelName);
+function getProducerColor(producer) {
+  const index = PRODUCER_SERIES_ORDER.indexOf(producer);
+  return index < 0 ? "var(--c0)" : `var(--c${index + 1})`;
+}
+
+function areModelMarksShown() {
+  return state.leaderboardTab === "scatter" && state.scatterShowMarkers && state.leaderboardScatterGroupBy !== "task"
+    && (state.leaderboardScatterGroupBy !== "none" || state.scatterSplitTasks);
+}
+
+// Colour is the producer and shape the model. Shapes repeat only after 13
+// models of one producer. Models with scores on at least half of the tasks
+// come first, so a repeated shape usually differs in being filled or hollow.
+// The full catalogue decides, so filters never change a model's shape.
+function buildModelSeriesStyleMap() {
+  if (modelSeriesStyleCache.runs === state.runs) return modelSeriesStyleCache.styles;
+  const shapes = Object.keys(SERIES_SHAPES);
+  const comparable = state.runs.filter((run) => run.accuracy !== null && !isTemperatureOverrideRun(run));
+  const needed = Math.ceil(new Set(comparable.map((run) => run.task)).size / 2);
+  const tasksByModel = groupRunsBy(comparable, "model");
+  const used = new Map();
+  const styles = new Map();
+  const models = [...state.models].map((model) => ({
+    model, covered: new Set((tasksByModel.get(model) || []).map((run) => run.task)).size >= needed,
+  }));
+  models.sort((a, b) => Number(b.covered) - Number(a.covered)).forEach(({ model, covered }) => {
+    const producers = getModelProducers(model);
+    const producer = PRODUCER_SERIES_ORDER.find((name) => producers.has(name)) || "";
+    const index = used.get(producer) || 0;
+    used.set(producer, index + 1);
+    styles.set(model, { color: getProducerColor(producer), shape: shapes[index % shapes.length], covered });
   });
-
-  const nextMap = new Map();
-  shapeBuckets.forEach((bucketModels, shapeIndex) => {
-    bucketModels.forEach((modelName, bucketIndex) => {
-      const colorIndex = (shapeIndex * 5 + bucketIndex * 11) % TIME_SERIES_MODEL_OUTLINE_COLORS.length;
-      nextMap.set(modelName, {
-        color: TIME_SERIES_MODEL_OUTLINE_COLORS[colorIndex] || TIME_SERIES_MODEL_OUTLINE_COLORS[0],
-        shape: TIME_SERIES_MODEL_SHAPES[shapeIndex] || TIME_SERIES_MODEL_SHAPES[0],
-      });
-    });
-  });
-
-  cachedModelSeriesStyleUniverseKey = universeKey;
-  cachedModelSeriesStyleMap = nextMap;
-  return cachedModelSeriesStyleMap;
+  modelSeriesStyleCache = { runs: state.runs, styles };
+  return styles;
 }
 
 function getModelSeriesStyle(modelName) {
   const normalized = asTrimmedString(modelName);
-  if (!normalized) {
-    return {
-      color: TIME_SERIES_MODEL_OUTLINE_COLORS[0],
-      shape: TIME_SERIES_MODEL_SHAPES[0],
-    };
-  }
-
-  const styleMap = buildModelSeriesStyleMap(state.models);
-  if (styleMap.has(normalized)) {
-    return styleMap.get(normalized);
-  }
-
-  const shapeIndex = getStableOrdinalIndex(normalized, TIME_SERIES_MODEL_SHAPES.length, [], "model-shape");
-  const colorOffset = getStableOrdinalIndex(normalized, TIME_SERIES_MODEL_OUTLINE_COLORS.length, [], "model-color");
-  const colorIndex = (shapeIndex * 5 + colorOffset * 11) % TIME_SERIES_MODEL_OUTLINE_COLORS.length;
-  return {
-    color: TIME_SERIES_MODEL_OUTLINE_COLORS[colorIndex] || TIME_SERIES_MODEL_OUTLINE_COLORS[0],
-    shape: TIME_SERIES_MODEL_SHAPES[shapeIndex] || TIME_SERIES_MODEL_SHAPES[0],
-  };
+  const shapes = Object.keys(SERIES_SHAPES);
+  return buildModelSeriesStyleMap().get(normalized)
+    || { color: "var(--c0)", shape: shapes[getStableOrdinalIndex(normalized, shapes.length, [], "model-shape")] };
 }
 
-function getModelSeriesColor(modelName) {
-  return getModelSeriesStyle(modelName).color;
+function formatScatterUsd(value) {
+  if (value === 0) return "$0";
+  return `$${value.toLocaleString(undefined, value >= 100 ? { maximumFractionDigits: 2, minimumFractionDigits: 2 } : value >= 1
+    ? { maximumFractionDigits: 2, minimumFractionDigits: 2 } : { maximumSignificantDigits: 2, minimumSignificantDigits: 2 })}`;
 }
 
-function getModelSeriesShape(modelName) {
-  return getModelSeriesStyle(modelName).shape;
+function formatUsdTick(value) {
+  return `$${Number(value.toPrecision(3)).toLocaleString(undefined, { maximumFractionDigits: 6 })}`;
+}
+
+function formatScatterDate(ms) {
+  return new Date(ms).toLocaleDateString(getPreferredLocales(), { day: "numeric", month: "short", year: "numeric" });
+}
+
+// 1-2-5 steps on the compressed scale. Decades win when there is little room.
+function buildCompressedTicks(min, max, maxTicks) {
+  const candidates = min <= 0 && max >= 0 ? [0] : [];
+  for (let exponent = -6; exponent <= 6; exponent += 1) {
+    [1, 2, 5].forEach((multiplier) => {
+      const tick = Number(`${multiplier}e${exponent}`);
+      if (tick >= min && tick <= max) candidates.push(tick);
+    });
+  }
+  const positive = candidates.filter((value) => value > 0);
+  if (positive.length < 2) return customAxisTicks(min, max, Math.min(4, maxTicks)).values;
+  if (candidates.length <= maxTicks) return candidates;
+  const decades = candidates.filter((value) => value === 0 || Number.isInteger(Math.round(Math.log10(value) * 1e6) / 1e6));
+  let chosen = decades.length >= 3 ? decades : candidates;
+  while (chosen.length > maxTicks) chosen = chosen.filter((_, index) => index % 2 === 0);
+  return chosen;
+}
+
+function buildDateTicks(min, max, maxTicks) {
+  const day = 24 * 60 * 60 * 1000;
+  const days = (max - min) / day;
+  const locales = getPreferredLocales();
+  if (days <= 2) {
+    return customAxisTicks(min, max, Math.min(3, maxTicks)).values.map((value) => ({
+      value, label: new Date(value).toLocaleString(locales, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }),
+    }));
+  }
+  const ticks = [];
+  const start = new Date(min);
+  if (days <= 150) {
+    const step = [1, 2, 5, 7, 14, 28, 56].find((size) => days / size <= maxTicks) || 56;
+    for (let offset = 1; ; offset += step) {
+      const value = new Date(start.getFullYear(), start.getMonth(), start.getDate() + offset).getTime();
+      if (value > max) break;
+      ticks.push({ value, label: new Date(value).toLocaleDateString(locales, { day: "numeric", month: "short" }) });
+    }
+    return ticks;
+  }
+  const step = [1, 2, 3, 6, 12, 24].find((size) => days / 30.4 / size <= maxTicks) || 48;
+  const firstMonth = start.getFullYear() * 12 + start.getMonth() + 1;
+  for (let month = Math.ceil(firstMonth / step) * step; ; month += step) {
+    const value = new Date(Math.floor(month / 12), month % 12, 1).getTime();
+    if (value > max) break;
+    ticks.push({ value, label: new Date(value).toLocaleDateString(locales, { month: "short", year: "numeric" }) });
+  }
+  return ticks;
 }
 
 function toNonNegativeNumber(value) {
@@ -9784,14 +8761,6 @@ function createRunTokenProfile(run) {
   return section;
 }
 
-function truncateAxisLabel(label, maxChars = 14) {
-  const text = String(label || "");
-  if (text.length <= maxChars) {
-    return text;
-  }
-  return `${text.slice(0, maxChars - 1)}...`;
-}
-
 function truncateRadarAxisLabel(label, maxChars = 22) {
   const text = String(label || "").replace(/\s+/g, " ").trim();
   if (text.length <= maxChars) {
@@ -9800,12 +8769,10 @@ function truncateRadarAxisLabel(label, maxChars = 22) {
   return `${text.slice(0, maxChars - 1)}...`;
 }
 
-function getRadarSeriesColor(index, totalCount) {
-  if (totalCount <= RADAR_COLORS.length) {
-    return RADAR_COLORS[index % RADAR_COLORS.length];
-  }
-  const hue = Math.round((210 + (index * 360) / totalCount) % 360);
-  return `hsl(${hue}, 76%, 60%)`;
+function getRadarSeriesColor(index) {
+  // The first profiles take the shared series colours; further ones turn the
+  // colour wheel by the golden angle, so neighbours stay apart.
+  return RADAR_COLORS[index] || `hsl(${Math.round(index * 137.5) % 360}, 65%, 55%)`;
 }
 
 function buildRadarAxisDataset(runs, metricKey, axisMode) {
@@ -9829,7 +8796,8 @@ function buildRadarAxisDataset(runs, metricKey, axisMode) {
     )
   );
 
-  const modelCandidates = (state.selectedModels.length
+  const namedModelsOnly = state.selectedModels.length > 0 && !state.modelFilters.producers.length;
+  const modelCandidates = (namedModelsOnly
     ? state.selectedModels
     : [...new Set(runs.map((run) => run.model))].sort((a, b) => a.localeCompare(b))
   ).filter((model) => runs.some((run) => run.model === model));
@@ -9858,7 +8826,7 @@ function buildRadarAxisDataset(runs, metricKey, axisMode) {
     row.values.some((value) => typeof value === "number" && Number.isFinite(value))
   );
 
-  const usesAutoRanking = state.selectedModels.length === 0;
+  const usesAutoRanking = !namedModelsOnly;
   const orderedSeries = usesAutoRanking
     ? [...populatedSeries].sort((a, b) => {
         const diff = compareMetricNumbers(a.mean, b.mean, metricKey);
@@ -9921,7 +8889,7 @@ function setActiveRadarSeries(svg, activePolygon) {
   });
 }
 
-function buildRadarSvg(tasks, seriesRows, metricKey, scaleMode, colorCount = seriesRows.length) {
+function buildRadarSvg(tasks, seriesRows, metricKey, scaleMode) {
   const ns = "http://www.w3.org/2000/svg";
   const size = 360;
   const center = size / 2;
@@ -9988,7 +8956,7 @@ function buildRadarSvg(tasks, seriesRows, metricKey, scaleMode, colorCount = ser
   });
 
   seriesRows.forEach((row, idx) => {
-    const color = getRadarSeriesColor(idx, colorCount);
+    const color = getRadarSeriesColor(idx);
     const points = tasks
       .map((_, axisIndex) => {
         const rawValue = row.values[axisIndex];
@@ -10079,7 +9047,7 @@ function renderRadarPanel(panel, runs) {
 
   const wrap = document.createElement("div");
   wrap.className = "radar-wrap";
-  const svg = buildRadarSvg(dataset.axes, dataset.series, metricKey, scaleMode, dataset.totalSeriesCount);
+  const svg = buildRadarSvg(dataset.axes, dataset.series, metricKey, scaleMode);
   wrap.appendChild(svg);
 
   const legend = document.createElement("div");
@@ -10089,7 +9057,7 @@ function renderRadarPanel(panel, runs) {
     entry.className = "radar-legend-row";
     const line = document.createElement("span");
     line.className = "radar-legend-line";
-    line.style.background = getRadarSeriesColor(idx, dataset.totalSeriesCount);
+    line.style.background = getRadarSeriesColor(idx);
     const text = document.createElement("span");
     text.className = "mono";
     text.textContent = `${row.model} | avg ${row.mean == null ? "N/A" : formatMetric(metricKey, row.mean)}`;
@@ -10235,7 +9203,7 @@ function buildRunCostTooltip(run) {
 
   lines.push(`Estimated total: ${formatDetailedUsd(calculation.totalUsd)}`);
   return {
-    title: pricing.pricingBasis === "api_equivalent" ? "API-equivalent pricing calculation" : "Pricing calculation",
+    title: pricing.pricingBasis === "api_equivalent" ? "API-equivalent pricing calculation (current catalogue)" : "Pricing calculation (current catalogue)",
     lines,
   };
 }
@@ -10355,7 +9323,6 @@ function createRunDetailGroup(title, preview = "", open = false) {
 
 function fillRunDetailsContent(run, detailsMessage = "") {
   if (!run) {
-    els.runModalTitle.textContent = "Run Details";
     els.runModalMeta.textContent = "No run selected.";
     els.runModalContent.innerHTML = "";
     return;
@@ -10388,9 +9355,8 @@ function fillRunDetailsContent(run, detailsMessage = "") {
   const stopReason = raw.stop_reason;
   const status = stopReason ? `Stopped: ${stopReason}` : "No recorded stop reason";
   const costLabel = run.pricing?.pricingBasis === "api_equivalent"
-    ? "API-Equivalent Cost Estimate"
-    : "Estimated Cost (current catalogue)";
-  els.runModalTitle.textContent = `${run.task} / ${run.model}`;
+    ? "Cost at API Rates"
+    : "Estimated Cost";
   els.runModalMeta.textContent = run.fileName;
   els.runModalContent.innerHTML = "";
 
@@ -10551,7 +9517,9 @@ function openRunModal(run, options = {}) {
     return;
   }
   state.selectedRunPath = run.filePath;
+  dockRunModal(canDockRunModal());
   els.runModal.classList.remove("hidden");
+  markSelectedRun();
   if (run.catalogueOnly && !run.fullDetails) {
     fillRunDetailsContent(run);
     if (!run.detailsRequest) {
@@ -10576,6 +9544,37 @@ function openRunModal(run, options = {}) {
   }
   if (options.syncUrl !== false) {
     updateUrlFromState();
+  }
+}
+
+// Marks the rows of the run whose details were opened last.
+function markSelectedRun() {
+  els.leaderboardChart.querySelectorAll("[data-run-path]").forEach((row) => {
+    row.classList.toggle("selected-row", row.dataset.runPath === state.selectedRunPath);
+  });
+}
+
+// With enough room the Leaderboard and Runs views show the details beside the
+// table, so the next run is one click away. Elsewhere they open as a dialog.
+function canDockRunModal() {
+  return ["chart", "table"].includes(state.leaderboardTab) && els.leaderboardCard.clientWidth >= RUN_DOCK_MIN_WIDTH;
+}
+
+function isRunDocked() {
+  return els.runModal.classList.contains("is-docked") && getRunModalIsOpen();
+}
+
+function dockRunModal(docked) {
+  if (els.runModal.classList.contains("is-docked") === docked) return;
+  els.runModal.classList.toggle("is-docked", docked);
+  if (docked) {
+    els.runModal.setAttribute("role", "region");
+    els.runModal.removeAttribute("aria-modal");
+    els.runDock.append(els.runModal);
+  } else {
+    els.runModal.setAttribute("role", "dialog");
+    els.runModal.setAttribute("aria-modal", "true");
+    document.body.append(els.runModal);
   }
 }
 
@@ -10713,6 +9712,12 @@ function closeAgreementClusterModal() {
 }
 
 function setupModalControls() {
+  // Open run details move between the dock and a dialog as the room changes.
+  if (typeof ResizeObserver === "function") {
+    new ResizeObserver(() => {
+      if (getRunModalIsOpen()) dockRunModal(canDockRunModal());
+    }).observe(els.leaderboardCard);
+  }
   els.runModalClose.addEventListener("click", closeRunModal);
   els.runModal.addEventListener("click", (event) => {
     if (event.target === els.runModal) {
@@ -10745,23 +9750,19 @@ function render() {
   renderFilterSearchControl();
   renderTaskControls();
   renderModelControls();
-  renderModelFilterControls();
   renderTagControls();
   renderRunFilterControls(inspectableRuns.length);
+  renderActiveFilters();
+  renderSidebarRail();
   updateMobileFilterSummary();
   updateResetFiltersButton();
   renderLeaderboard(state.filtered);
-  requestAnimationFrame(() => {
-    updateSidebarScrollAffordances();
-  });
 }
 
 function renderError(message, preserveExisting = false) {
   els.sourceMessage.textContent = message;
   els.sourceMessage.hidden = false;
   if (!preserveExisting) {
-    modelLeaderboardResizeObserver?.disconnect();
-    modelLeaderboardResizeObserver = null;
     scatterLayoutResizeObserver?.disconnect();
     scatterLayoutResizeObserver = null;
     customChartResizeObserver?.disconnect();
@@ -10795,6 +9796,7 @@ function indexModelFacets(runs) {
     producers.add(run.modelProducer);
     providers.add(run.apiProvider);
   }
+  state.modelProducerSets = producersByModel;
   state.modelProducers = new Map([...producersByModel].map(([model, values]) => {
     const known = [...values].filter((value) => value !== "Unknown").sort((a, b) => a.localeCompare(b));
     return [model, known.join(", ")];
@@ -10836,6 +9838,7 @@ function applyLoadedResult(result) {
   state.selectedModels = sanitizeSelections(selectedModels, state.models);
   state.modelFilters.producers = sanitizeSelections(state.modelFilters.producers, state.modelFacetOptions.producers);
   state.modelFilters.providers = sanitizeSelections(state.modelFilters.providers, state.modelFacetOptions.providers);
+  convertLegacyModelSelection();
   state.selectedTags = sanitizeSelections(state.selectedTags, state.tags);
   const selectedRun = findRunByPath(state.selectedRunPath);
   if (state.selectedRunPath && !selectedRun) {

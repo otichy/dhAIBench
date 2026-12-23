@@ -62,35 +62,38 @@ try {
   state.selectedModels = []; state.selectedTasks = []; state.selectedTags = [];
   state.timeRanges = []; state.hideNoAccuracy = false;
   const chips = () => Array.from(els.tagChips.children);
+  const clearTags = () => {
+    for (let chip; (chip = chips().find(button => button.classList.contains('active')));) chip.click();
+  };
   const labels = () => chips().map(button => button.textContent).join('|');
   // Keep real filter setters, click handlers and tag rendering; omit unrelated charts.
   render = () => { state.filtered = getFilteredRuns(); renderTagControls(); };
   render();
-  assert(labels() === 'All Tags (4)|red (2)|blue (1)|green (2)', 'Initial counts');
+  assert(labels() === 'red 2|blue 1|green 2', 'Initial counts');
   setSelectedModels(['M1']);
-  assert(labels() === 'All Tags (3)|red (1)|blue (1)|green (1)', 'Model counts');
+  assert(labels() === 'red 1|blue 1|green 1', 'Model counts');
   setSelectedTasks(['A']);
-  assert(labels() === 'All Tags (2)|red (1)|blue (1)|green (0)', 'Combined counts');
-  assert(chips()[3].disabled, 'Zero tag must be disabled');
-  assert(getComputedStyle(chips()[3]).opacity < getComputedStyle(chips()[1]).opacity,
+  assert(labels() === 'red 1|blue 1|green 0', 'Combined counts');
+  assert(chips()[2].disabled, 'Zero tag must be disabled');
+  assert(getComputedStyle(chips()[2]).opacity < getComputedStyle(chips()[0]).opacity,
     'Disabled tag must be visibly dimmed');
-  chips()[3].click();
-  assert(state.selectedTags.length === 0, 'Disabled tag click changed selection');
-  chips()[1].click();
-  assert(state.filtered.length === 1, 'Tag click did not filter runs');
-  assert(labels() === 'All Tags (2)|red (1)|blue (1)|green (0)', 'Tag selection changed counts');
   chips()[2].click();
+  assert(state.selectedTags.length === 0, 'Disabled tag click changed selection');
+  chips()[0].click();
+  assert(state.filtered.length === 1, 'Tag click did not filter runs');
+  assert(labels() === 'red 1|blue 1|green 0', 'Tag selection changed counts');
+  chips()[1].click();
   assert(state.filtered.length === 2, 'Other tags must remain selectable');
   setSelectedModels(['M2']);
-  assert(chips().length === 4 && chips().slice(1).every(button => button.disabled),
-    'Empty model/task intersection must preserve all tags and disable them');
-  assert(!chips()[0].disabled, 'All Tags must allow clearing unavailable selections');
-  chips()[0].click();
-  assert(state.selectedTags.length === 0, 'All Tags did not clear selection');
+  assert(chips().length === 3 && chips().every(button => button.disabled !== button.classList.contains('active')),
+    'Empty model/task intersection must preserve all tags and disable the unselected ones');
+  assert(!els.clearTagSelection.hidden, 'Clear must allow clearing unavailable selections');
+  clearTags();
+  assert(state.selectedTags.length === 0, 'Selected tags without runs must stay removable');
   setSelectedTasks([]);
-  assert(labels() === 'All Tags (1)|red (1)|blue (0)|green (1)', 'Model-only counts');
+  assert(labels() === 'red 1|blue 0|green 1', 'Model-only counts');
   setSelectedModels([]); setSelectedTasks(['B']);
-  assert(labels() === 'All Tags (2)|red (1)|blue (0)|green (2)', 'Task-only counts');
+  assert(labels() === 'red 1|blue 0|green 2', 'Task-only counts');
   // Explicit temperatures remain inspectable even when comparison views omit them.
   const zero = fixture('zero', 'M1', 'A', 'red;temp_0.0');
   zero.runConfig.temperature = 0;
@@ -99,17 +102,17 @@ try {
   state.runs.push(zero, one);
   state.tags.push('temp_0.0', 'temp_1.0');
   setSelectedTasks([]);
-  assert(labels() === 'All Tags (6)|red (3)|blue (1)|green (3)|temp_0.0 (1)|temp_1.0 (1)',
+  assert(labels() === 'red 3|blue 1|green 3|temp_0.0 1|temp_1.0 1',
     'Temperature runs missing from counts with all filters cleared');
-  assert(!chips()[4].disabled && !chips()[5].disabled, 'Temperature chips must be selectable');
+  assert(!chips()[3].disabled && !chips()[4].disabled, 'Temperature chips must be selectable');
   assert(state.filtered.length === 4, 'Temperature overrides entered comparisons');
-  chips()[4].click();
+  chips()[3].click();
   assert(state.selectedTags.includes('temp_0.0'), 'Temperature tag click did not select');
   assert(getFilteredRuns({includeTemperatureOverrides: true}).length === 1,
     'Temperature tag must reveal its run in the runs table');
   assert(state.filtered.length === 1 && state.filtered[0] === zero,
     'Selected temperature run must enter leaderboard and comparison inputs');
-  assert(chips()[4].classList.contains('active') && chips()[4].getAttribute('aria-pressed') === 'true',
+  assert(chips()[3].classList.contains('active') && chips()[3].getAttribute('aria-pressed') === 'true',
     'Clicked temperature tag must visibly indicate selection');
   // Simulate hover with a class of identical specificity in the real CSS rules.
   // This exercises the cascade deterministically without pointer coordinates.
@@ -121,22 +124,27 @@ try {
       }
     }
   }
-  chips()[4].classList.add('test-hover');
-  assert(getComputedStyle(chips()[4]).backgroundImage.includes('linear-gradient'),
-    'Hover must preserve the selected tag gradient');
-  chips()[5].click();
-  assert(state.filtered.length === 2, 'Multiple temperature tags must match with OR');
-  chips()[0].click();
-  assert(state.filtered.length === 4, 'Clearing temperature selections must restore baseline comparisons');
+  const selectedBackground = getComputedStyle(chips()[3]).backgroundColor;
+  assert(selectedBackground !== getComputedStyle(chips()[4]).backgroundColor, 'Selected tag must be filled');
+  chips()[3].classList.add('test-hover');
+  assert(getComputedStyle(chips()[3]).backgroundColor === selectedBackground,
+    'Hover must preserve the selected tag background');
   chips()[4].click();
-  assert(chips()[5].textContent === 'temp_1.0 (1)' && !chips()[5].disabled,
+  assert(state.filtered.length === 2, 'Multiple temperature tags must match with OR');
+  clearTags();
+  assert(state.filtered.length === 4, 'Clearing temperature selections must restore baseline comparisons');
+  chips()[3].click();
+  assert(chips()[4].textContent === 'temp_1.0 1' && !chips()[4].disabled,
     'Tag selection must not hide other temperature tags');
   setSelectedModels(['M1']);
-  assert(chips()[4].textContent === 'temp_0.0 (1)' && !chips()[4].disabled,
+  assert(chips()[3].textContent === 'temp_0.0 1' && !chips()[3].disabled,
     'Matching model must retain temperature chip');
-  assert(chips()[5].disabled, 'Model filter must disable unavailable temperature');
+  assert(chips()[4].disabled, 'Model filter must disable unavailable temperature');
   setSelectedTasks(['B']);
-  assert(chips()[4].disabled, 'Task filter must disable unavailable temperature');
+  assert(chips()[3].textContent === 'temp_0.0 0' && !chips()[3].disabled,
+    'A selected temperature without runs must stay removable');
+  chips()[3].click();
+  assert(chips()[3].disabled, 'Task filter must disable unavailable temperature');
   document.getElementById('tagTestResult').textContent = JSON.stringify({passed: true});
 } catch (error) {
   document.getElementById('tagTestResult').textContent = JSON.stringify({passed: false, error: error.stack});

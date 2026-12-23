@@ -15,11 +15,9 @@ The dashboard loads metrics files and derives a run catalogue with:
 
 The main screen includes:
 
-- a filter sidebar for task, model, producer, API provider, open weights, tags, time range, and missing accuracy
-- a leaderboard area with multiple views
-- an agreement area for repeated-run and cross-model alpha
-- a configurable Run table
-- a run-detail modal with a per-run token profile, links and previews
+- a collapsible filter sidebar for tasks, models, producers, API providers, open weights, dates, missing accuracy and tags
+- five views: `Leaderboard`, `Runs`, `Scatter`, `Radar` and `Agreement`
+- run details with a token profile, links and previews
 
 ## Starting The Dashboard
 
@@ -167,7 +165,7 @@ The status line reports:
 - number of loaded files
 - warning count
 
-Warnings are summarized inside the menu so you can inspect malformed or skipped files. `Share` copies the link for the current view.
+Warnings are summarized inside the menu so you can inspect malformed or skipped files. `Share` copies the link for the current view, and the button next to it switches between the light and dark themes.
 
 ## Navigating The Dashboard
 
@@ -181,10 +179,11 @@ charts and model rankings, custom rankings and coverage matching, radar, price/t
 scatterplots, agreement views and the comparison run count. Precomputed
 agreement values are shown only when all contributing runs are loaded and eligible
 for the current temperature selection.
-The header shows counts for the comparison, with a second count when additional
-runs or models are available for inspection under the same filters.
+The header shows the task, model and run counts for the current view. Where
+something is left out, it adds the total in the loaded catalogue, as in
+`330 of 380` runs.
 
-The Run table includes all runs matching the same sidebar filters for inspection,
+The Runs view includes all runs matching the same sidebar filters for inspection,
 including explicit-temperature runs, missing metrics and individual-run charts.
 Tag counts include these inspectable runs, so temperature tags remain selectable
 even though those runs are excluded from general comparisons.
@@ -195,40 +194,38 @@ all contributing runs to be loaded.
 
 ## Filters
 
-The left sidebar controls the active subset of runs:
+The left sidebar controls the active subset of runs. Its sections `Tasks`, `Models`, `Runs` and `Tags` are open by default and fold when you click their headings.
 
-- Each task shows its run count and the number of distinct models with runs on that task. Each model shows its run count and the number of distinct tasks it ran on. Both counts reflect the other active filters.
-- Select `A–Z` to sort tasks or models alphabetically. Click a count column to sort highest first, with alphabetical order for ties. Clicking the active count column again also returns to A–Z.
-- The Models filter icon opens producer, API provider, and open-weights options. Active choices appear as removable chips.
-- The Runs filter icon opens the date ranges and `Hide runs without accuracy` option.
-- `Tags`: clickable chips derived from semicolon-delimited run tags
+- The search field at the top finds tasks, models and tags by name.
+- Each task shows its number of distinct models and its run count. Each model shows its number of distinct tasks and its run count. Both counts reflect the other active filters.
+- Click `A–Z` to sort tasks or models by name, or a count heading to sort highest first, with alphabetical order for ties. Clicking the active count heading again returns to A–Z.
+- `Producer` and `Provider` above the model list group the models by who made them or by the API that served them. Tick a group to filter by the whole producer or provider, or open it and tick single models. `All` shows one plain list.
+- `Open weights` uses known model releases and publication metadata, including the benchmark's `open source` tag.
+- `Runs` holds the date ranges (`Add range`) and `Only with accuracy`.
+- `Tags` are derived from semicolon-delimited run tags. The small number is the run count.
 
 Useful behavior:
 
-- click individual checkboxes or use Shift-click to select a range
-- choices with no runs under the other filters stay visible and dimmed. Selected tasks, models, and model facets can still be cleared individually
-- multiple producers or multiple API providers match any of the checked choices in that group. Runs must satisfy both groups when both are set
-- `Open weights only` uses known model releases and publication metadata, including the benchmark's `open source` tag
-- time ranges are additive, not exclusive
-- `Reset All Filters` clears the current selection
-- use the panel icon on the sidebar's edge to collapse or reopen it. On smaller screens the `Filters` button opens the filter drawer
-
-The view tabs have a compact summary of the current task, model and run counts
-over the total counts in the loaded catalogue. On smaller screens the summary
-sits above the tabs.
+- use Shift-click to select a range of tasks or models
+- choices with no runs under the other filters stay visible and dimmed. Selected ones can still be cleared individually
+- a model is included when it is ticked itself or its producer is ticked. When providers are ticked too, runs must also come from one of those providers
+- several time ranges are combined with OR, as are several tags
+- active filters are listed at the top as removable chips. `Clear` empties one section and `Clear all` removes every filter and the search
+- the button on the sidebar's edge collapses it to a narrow rail and reopens it. On smaller screens the `Filters` button opens the filters as a drawer, closed with `Done` or Escape
 
 The dashboard persists most UI state in browser storage, including filters, selected tab, grouping mode, and theme.
 
-The share button in the source toolbar copies a URL for the current view. The
-URL stores filters, selected tags, leaderboard tab, Run table columns and sorting, agreement mode, open run or
-agreement-tree detail modals, and scatter/time-series zoom windows. Shared links
+`Share` in the header copies a URL for the current view. The URL stores filters,
+selected tags, the selected view and its options, Runs columns and sorting,
+agreement mode, open run or agreement-tree details, and scatter zoom windows.
+Links made with earlier versions of the dashboard still open. Shared links
 restore fully when the recipient loads the same published server metrics. For
 locally selected folders or files, the recipient must load the same local metrics
 source first because browsers cannot reopen local files from a URL.
 
 ## Leaderboard
 
-The leaderboard is the main analysis area. `Metric` changes the ranking basis in the Leaderboard, Scatter plot and Radar views:
+The leaderboard is the main analysis area. `Metric` changes the ranking basis in the Leaderboard, Scatter and Radar views:
 
 - Accuracy
 - Cohen's Kappa
@@ -239,15 +236,15 @@ The leaderboard is the main analysis area. `Metric` changes the ranking basis in
 
 Available tabs:
 
-- `Leaderboard`: model rankings, task and run charts, best runs per task and the custom leaderboard
-- `Run table`: configurable sortable per-run table
-- `Scatter plot`: either metric vs price or metric vs time
+- `Leaderboard`: model rankings, task and run results, best runs per task and the custom leaderboard
+- `Runs`: configurable sortable per-run table
+- `Scatter`: the metric against price, date or speed
 - `Radar`: model profiles across tasks or tags
 - `Agreement`: repeated-run and cross-model agreement
 
 ### Custom Leaderboard
 
-Select `Custom Leaderboard` in the Leaderboard toolbar, next to `View options`.
+Select `Custom weights` in the Leaderboard view.
 Choose tasks and models in the sidebar and expand `Task weights` to enter relative
 weights. The weight fields start collapsed so the plot is visible immediately.
 Use `Back to Leaderboard` to return to the main model rankings.
@@ -272,8 +269,8 @@ Both actions honor the tag, date, and missing-accuracy filters.
 Scores are averaged within each model and task first, then combined
 as `sum(weight * task_score) / sum(weight)`. Repeat counts and dataset sizes do not
 change task importance. Runs with the same model name are grouped across providers,
-service tiers and generation settings, matching `Group By: Model` in the Chart
-tab. The leaderboard lists providers under each model, and run details show
+service tiers and generation settings, matching the `Model` grouping in the Leaderboard
+view. The leaderboard lists providers under each model, and run details show
 the provider and configuration. The OpenRouter `gpt-oss-120b:free` route is
 grouped under `gpt-oss-120b` with its original request identifier and free
 pricing available in the run details. Claude Haiku 5.5 runs use
@@ -320,7 +317,7 @@ appears when a label has to move farther from its point. Very dense plots can st
 have overlaps when no free position is available.
 
 Each model has a matching color and shape in the chart, model legend
-and leaderboard table. These markers remain stable when weights, rankings or
+and leaderboard table, the same as in the Scatter view. These markers remain stable when weights, rankings or
 filters change within the loaded catalogue. A small center dot marks each point's
 actual coordinate, and hovering or focusing a point shows guides to the axes.
 Hover or focus a point, legend entry
@@ -341,36 +338,37 @@ not displayed because repeated runs may evaluate the same examples.
 
 ### Leaderboard Tab
 
-The default model view uses **Task-adjusted** ordering, based on the two-way
-regression used for the paper's task-adjusted family comparison. On wide screens,
-the overall ranking and other model results are displayed side by side. The
-overall ranking shows adjusted and observed scores and eligible task counts.
-Other results show observed scores and task coverage, with sorting by either
-column. Select `Observed` or `Eligible tasks` in the overall ranking to reorder
-its models while preserving their assigned ranks. Select `Adjusted` to return
-to overall rank order. Models without the selected metric are accessible through the missing
-score disclosure when present.
-The muted row background bars represent adjusted scores for ranked models and
-measured means for other models, using the same metric scale throughout the table.
+`Group by` selects what each row stands for: `Model`, `Task` or `No group`. All
+three are one table with the same scale of the selected metric.
 
-On narrower screens, a single table provides model counts, category filters and
-sorting by overall rank, observed score or task coverage. The overall ranks remain
-visible when the table is sorted by another column. Expand a model for per-task
-means, estimates, uncertainty, run counts and links to individual run details.
-Tasks and their runs are indented under the model. Task bars show the selected
-metric and approximate confidence intervals where available. Patterned bars
-identify estimated task scores. Measured values are displayed directly.
-`Estimate` has a hover explanation of the regression used to fill missing scores.
-An `Eligible mean` appears when the mean of valid, completed runs used for the
-ranking differs from the displayed mean across all scored runs. Hover over the
-label for the eligibility explanation.
+The default model table uses **Task-adjusted** ordering, based on the two-way
+regression used for the paper's task-adjusted family comparison. It lists
+adjusted and observed scores and task counts. In each row the dot is the
+task-adjusted score, the tick the observed mean and the band the 95% interval.
 
-`View options` offers `Automatic`, `Single table` and `Detailed chart` model
-layouts, as well as `Task-adjusted` and `Best run per task`. The detailed chart
-retains the observed score bars, task labels, distributions and confidence
-intervals. Layout, sorting and category choices persist in browser storage and
-in shared URLs. `How ranking works` opens a description of the method and included
-tasks.
+- The filters next to the title show `Ranked` models, models with `Too few tasks`
+  for a rank, models with `No score`, or `All`, each with its count. The table
+  starts with the ranked models, or with all of them when models are ticked in
+  the sidebar.
+- Click `Adjusted`, `Observed` or `Tasks` to sort. Models keep their overall rank
+  in every order.
+- Expand a model to see its tasks, and a task to see its runs. Hollow dots mark
+  estimated scores for tasks the model has not run, and `Estimate` has a hover
+  explanation. Click a run, or a task with a single run, to open its details. They
+  appear beside the table on wide windows and in a dialog on narrower ones.
+- An `Eligible mean` appears when the mean of valid, completed runs used for the
+  ranking differs from the displayed mean across all scored runs. Hover over the
+  label for the explanation.
+
+Options below the title:
+
+- `Task-adjusted` (model table) switches between the adjusted ranking and observed means
+- `Best run per task` lists the best run for each task
+- `Intervals` shows or hides the confidence intervals and prediction ranges
+- `Detailed chart` replaces the table with bars that retain the spread of results, task labels and selected tags
+
+Sorting, category and options persist in browser storage and in shared URLs.
+`How ranking works` opens a description of the method and included tasks.
 
 - Repeated completed runs are averaged within each model and task. A
   least-squares regression with model and task effects is fit to these observed
@@ -389,60 +387,71 @@ tasks.
   tasks, with a minimum of two distinct tasks. Missing scores can be estimated
   with two observed tasks when the observed model/task combinations connect all
   target tasks and provide residual degrees of freedom. Ranked models have
-  numbered positions ordered by adjusted performance. Other model results are
+  numbered positions ordered by adjusted performance. Other models are
   ordered by observed performance by default, with eligible task counts visible.
   In the detailed chart, unranked models follow below a divider in descending
   order of eligible task coverage, with alphabetical order for ties.
   Known partial runs are excluded from the regression and remain in the observed
   scores.
-- The overall ranking and single table display adjusted scores when available,
-  with eligible task coverage and rank status. Expand a model to see the central
-  95% prediction range for missing-task
+- The table displays adjusted scores when available,
+  with eligible task coverage and rank status. Hover over a model to see its run and
+  task counts and the central 95% prediction range for missing-task
   estimates, calculated from 4,096 deterministic joint predictive draws. The
   range accounts for coefficient and residual uncertainty while holding observed
   task means fixed. The expanded groups retain all original run rows and links
-  to the run-detail modal.
+  to the run details.
 
 The adjustment assumes that task names identify comparable benchmark variants
 and additive model and task effects describe their performance. Switch
-`Task-adjusted` off in `View options` to compare observed means. The setting is saved
+`Task-adjusted` off to compare observed means. The setting is saved
 with the view and included in shared URLs.
 
-- `Group By` supports `None`, `Model`, and `Task`
-- observed-means grouped rows average repeated runs within each task/model first so each task/model contributes once to the grouped summary
-- a `TOP` badge marks the best individual run for the current metric when that distinction is relevant
-- `Best run per task` switches to a compact task-leader view
-- clicking an individual run in a model's expanded results or the detailed chart opens the run-detail modal
+Grouped observed means average repeated runs within each task and model first, so each task/model contributes once to the grouped summary.
 
 For metrics where lower is better, such as calibration error, the dashboard labels that explicitly.
 
-For accuracy-like metrics, the observed-means chart and individual-run rows can
+For accuracy-like metrics, observed means and individual runs can
 also draw approximate 95% confidence intervals derived from the evaluated sample
 size.
 
-### Scatter Plot Tab
+### Scatter Tab
 
-The scatter tab has two x-axis modes:
+The scatter plot compares the current metric with one of four horizontal axes:
+`Price per task`, `Price per 1,000 predictions`, `Date` (of the latest scored run)
+or `Seconds per request`. Prices and durations use a compressed scale.
 
-- `Price`: compare the current metric against estimated total cost or average cost per prediction
-- `Time`: compare the current metric over run timestamps or mean successful request duration
+Points stand for `Models` (default), `Tasks` or `Single runs`. Options below the title:
 
-Shared controls include:
+- `Markers` tells models and tasks apart by colour and shape. For models, the colour is the producer and the shape the model. Seven producers have their own colour and the others share grey. For single runs, the colour is the task and the shape the model. Switched off, all points look alike
+- `Split by task` draws one small plot per task, all on the same scale
+- `Intervals` shows the regression's 95% prediction ranges and approximate confidence intervals for measured scores
+- `Labels` writes names beside the points where there is room
+- `Task-adjusted` switches model points between the leaderboard's adjusted comparison and observed means
 
-- `Group By` for `No Group`, `Model`, and `Task`, with `Model` selected by default
-- grouped model points use the same task-adjusted comparison, eligible task requirements, and rank order as the model leaderboard. Filled markers show ranked models at their adjusted scores, and hollow dashed markers show unranked models at their observed task means. `Task-adjusted` switches between this view and observed means in both the scatter plot and leaderboard
-- grouped price and speed averages weight tasks equally for model groups and models equally for task groups, using recorded values. Grouped dates use the latest scored run timestamp for the group
-- the Pareto frontier connects nondominated ranked models with known x-axis values. It favours lower cost, shorter request duration or earlier scored run dates, together with the preferred direction of the selected metric. The frontier follows the active filters and stays consistent when zooming
-- the model legend tables show the selected x-axis value (total price, average price per prediction, latest scored run date or mean request duration), the observed score and the task-adjusted score when available
-- `Intervals` in the task-adjusted model view toggles the regression's 95% prediction ranges and approximate confidence intervals for measured scores. Other views have a `CI` toggle when the metric supports approximate confidence intervals
-- `Labels` toggle for point labels
-- `Auto Zoom` fits all points and their displayed confidence intervals; while zoomed, this becomes `Reset Zoom`
+With task adjustment, filled markers show ranked models at their adjusted scores
+and hollow markers show models with too few tasks at their observed means. Ranks
+and eligibility are the same as in the leaderboard. Grouped prices and speeds
+weight tasks equally for models and models equally for tasks, using recorded
+values. Points without a known value stand at the left, under `Unknown`.
 
-The default view uses the full metric scale (0–100% for percentage metrics). You can zoom automatically or by dragging a selection over the plotted area. Reset Zoom or a double-click restores the default view. Clicking a point opens the run-detail modal.
+The dotted line is the Pareto frontier. It connects nondominated ranked models
+with known horizontal values, favouring lower cost, shorter requests or earlier
+dates together with the preferred direction of the metric. It follows the active
+filters and stays the same when zooming.
 
-### Run Table Tab
+The full legend below the plot lists every model or task with its marker, the
+selected horizontal value and its score. Ranked models are in rank order. Hover
+over an entry to highlight its points, or click it to keep them highlighted. The
+tooltip adds the remaining scores and pricing details.
 
-The Run table gives a dense sortable comparison across all runs matching the
+The axes are fitted to the points. Drag across the plot to zoom, and double-click
+or select `Reset zoom` to return. `Full scale` shows the metric's full range
+(0–100% for percentage metrics) and `Fit to points` goes back. Clicking a point
+opens the details of its run, or of the best run in its group.
+
+### Runs Tab
+
+The Runs view gives a dense sortable comparison across all runs matching the
 sidebar filters, including runs with explicit temperatures or missing scores.
 Its column selection and sorting are independent of the leaderboard's main metric.
 
@@ -452,7 +461,7 @@ Its column selection and sorting are independent of the leaderboard's main metri
 - highlighted cells mark the preferred value for that metric in the current selection
 - `Repeat α` is filled only for runs that belong to a repeated same-model agreement group
 - row labels may include selected tag badges
-- clicking a row opens the run-detail modal
+- clicking a row opens the run details, beside the table on wide windows and in a dialog on narrower ones
 
 The table supports vertical scrolling through all runs and horizontal scrolling
 through additional columns on narrow screens or with wide metric sets.
@@ -475,7 +484,7 @@ The `Agreement` tab reads the precomputed `agreement_summary.json` artifact.
 
 The radar view compares model profiles across multiple tasks or tags.
 
-- `Group By` selects task or tag axes, with `Task` selected by default
+- the `Task` and `Tag` switch selects the axes, with `Task` selected by default
 - the chart plots average metric values for each model across the selected axes
 - `Scale` switches between `Linear` and `Contrast`
 - at least three axes are required to render the radar
@@ -483,9 +492,9 @@ The radar view compares model profiles across multiple tasks or tags.
 
 For lower-is-better metrics, smaller shapes represent better values.
 
-## Run Detail Modal
+## Run Details
 
-The modal opens from individual runs in the leaderboard, scatter points, and Run table rows.
+Run details open from individual runs in the leaderboard, scatter points, and rows in the Runs view.
 
 The always-visible summary shows task, model, provider, timestamp, recorded
 stop status, accuracy, macro F1, evaluated examples, and estimated cost.

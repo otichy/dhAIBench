@@ -247,7 +247,7 @@ class MetricsCatalogueBrowserTests(unittest.TestCase):
                     self.assertIn("1 ranked models", page.locator(".custom-summary").inner_text())
                     page.locator("#customLeaderboardToggle").click()
 
-                    page.get_by_role("button", name="Run table", exact=True).click()
+                    page.locator('#leaderboardTabs [data-tab="table"]').click()
                     row = page.locator(f'tr.clickable-row[data-run-path$="{first.name}"]')
                     row.click()
                     page.wait_for_function(
