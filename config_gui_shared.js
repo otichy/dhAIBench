@@ -3316,7 +3316,7 @@
           command.pushFlag("--validator_args", shellQuote(validatorArgs));
         }
         const validatorTimeout = data.get("validator_timeout")?.toString().trim() ?? "";
-        if (validatorTimeout && validatorTimeout !== defaultValues.validator_timeout) {
+        if (validatorTimeout) {
           command.pushFlag("--validator_timeout", validatorTimeout);
         }
         const maxCandidates = data.get("validator_prompt_max_candidates")?.toString().trim() ?? "";
@@ -3612,7 +3612,7 @@
             command.pushFlag("--validator_args", shellQuote(validatorArgs));
           }
           const validatorTimeout = data.get("validator_timeout")?.toString().trim() ?? "";
-          if (validatorTimeout && validatorTimeout !== defaultValues.validator_timeout) {
+          if (validatorTimeout) {
             command.pushFlag("--validator_timeout", validatorTimeout);
           }
           const maxCandidates = data.get("validator_prompt_max_candidates")?.toString().trim() ?? "";

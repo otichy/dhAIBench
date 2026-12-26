@@ -4,6 +4,7 @@ config_models.js
 /tests/*
 !/tests/test_required_system_prompt.py
 !/tests/test_required_system_prompt_gui.js
+!/tests/test_validator_timeout_gui.js
 !/tests/test_config_gui_model_picker.py
 !/tests/test_jev.py
 !/tests/test_jev_gui_browser.py
