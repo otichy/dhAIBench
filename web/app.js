@@ -4821,16 +4821,11 @@ function createBarRow(
   labelEl.textContent = labelText;
   labelEl.title = `${labelText}${labelSuffix}`;
 
-  const rowClass = asTrimmedString(options.rowClass);
-  if (rowClass) {
-    node.classList.add(rowClass);
-  }
-
   const normalizeTrackPosition = (rawValue) => normalizeLeaderboardBarPosition(metricKey, rawValue, max);
   const ratio = normalizeTrackPosition(value);
   fillEl.style.width = `${ratio * 100}%`;
 
-  const badges = Array.isArray(options.badges) ? options.badges.filter((badge) => asTrimmedString(badge)) : [];
+  const badges = Array.isArray(options.badges) ? options.badges : [];
   if (badges.length || labelSuffix) {
     labelEl.textContent = "";
     const textNode = document.createElement("span");
@@ -4849,8 +4844,9 @@ function createBarRow(
     badgesWrap.className = "bar-label-badges";
     badges.forEach((badge) => {
       const token = document.createElement("span");
-      token.className = `bar-label-badge bar-label-badge-${String(badge).toLowerCase()}`;
-      token.textContent = badge;
+      token.className = "bar-label-badge";
+      token.textContent = badge.text;
+      token.title = badge.title;
       badgesWrap.appendChild(token);
     });
     labelEl.appendChild(badgesWrap);
@@ -5156,7 +5152,7 @@ function appendTaskAdjustedMethodology(container, comparison, metricKey) {
   const uncertainty = document.createElement("p");
   uncertainty.textContent = "Prediction ranges for adjusted scores are the central 95% of joint predictive draws while holding measured scores fixed. Hover over a model to see its range. Estimates require at least two observed tasks, connected task coverage and residual degrees of freedom. Ranking requires at least half the included tasks (a minimum of two for a multi-task comparison).";
   const reference = document.createElement("p");
-  reference.textContent = "The regression follows task, tag, date and model-facet filters and includes models outside the model-name selection. Known partial runs are excluded from the regression and remain in the observed scores. With no task selection, tasks with eligible scores define the comparison. TOP identifies the best individual run.";
+  reference.textContent = "The regression follows task, tag, date and model-facet filters and includes models outside the model-name selection. Known partial runs are excluded from the regression and remain in the observed scores. With no task selection, tasks with eligible scores define the comparison.";
   const taskList = document.createElement("p");
   taskList.textContent = `Included tasks (${comparison.tasks.length}) · ${comparison.tasks.join(" · ")}`;
   container.append(method, uncertainty, reference, taskList);
@@ -5344,15 +5340,43 @@ function createScoreTrack(node, axis, metricKey) {
   return track;
 }
 
-function getRunMarkers(run, topRunPath) {
+// Ranks every completed run among the runs for its task; equal scores share a
+// rank. Model-name selections hide rows without changing the ranks.
+function buildTaskRunRanks(metricKey) {
+  const ranks = new Map();
+  const eligible = getMatchingRuns({ ignoreModels: true }).filter((run) =>
+    Number.isFinite(getMetricValueForRun(run, metricKey)) && !metricsAggregationApi?.isKnownPartialRun?.(run));
+  groupRunsBy(eligible, "task").forEach((taskRuns) => {
+    let rank = 0;
+    let lastScore = null;
+    sortRunsByMetric(taskRuns, metricKey).forEach((run, index) => {
+      const score = getMetricValueForRun(run, metricKey);
+      if (score !== lastScore) {
+        rank = index + 1;
+        lastScore = score;
+      }
+      ranks.set(run.filePath, { rank, count: taskRuns.length });
+    });
+  });
+  return ranks;
+}
+
+// Several runs show the rank of the best one.
+function getTaskRank(runs, taskRanks) {
+  const best = runs.map((run) => taskRanks.get(run.filePath)).filter(Boolean).sort((a, b) => a.rank - b.rank)[0];
+  if (!best) return { text: "", title: runs.length ? "No task rank. Only completed runs with a score are ranked." : "" };
+  const position = `${formatNum(best.rank, 0)} of ${formatNum(best.count, 0)} ${best.count === 1 ? "run" : "runs"} for ${runs[0].task}`;
+  return { text: String(best.rank), title: runs.length === 1 ? `Task rank ${position}` : `Best task rank ${position}` };
+}
+
+function getRunMarkers(run) {
   const markers = [];
   if (metricsAggregationApi?.isKnownPartialRun?.(run)) markers.push(["Partial run", "The run stopped early or evaluated only some examples"]);
-  if (run.filePath === topRunPath) markers.push(["TOP", "Best individual run in the current view"]);
   if (hasMultipleSelectedTags()) getSelectedTagsForRun(run).forEach((tag) => markers.push([tag, "Selected tag"]));
   return markers;
 }
 
-function createScoreRunNode(run, metricKey, topRunPath, label) {
+function createScoreRunNode(run, metricKey, label) {
   return {
     key: `run:${run.filePath}`,
     label,
@@ -5360,25 +5384,34 @@ function createScoreRunNode(run, metricKey, topRunPath, label) {
     value: getMetricValueForRun(run, metricKey),
     ci: getRunMetricConfidence(run, metricKey),
     observedText: formatScore(metricKey, getMetricValueForRun(run, metricKey)),
-    markers: getRunMarkers(run, topRunPath),
+    markers: getRunMarkers(run),
     run,
   };
 }
 
 // A task row lists its runs: one run opens its details directly, several
-// runs open as a further level.
-function createScoreRunsNode(node, runs, metricKey, topRunPath, modelLabel = "") {
+// runs open as a further level. With task ranks, the rows also show their rank.
+function createScoreRunsNode(node, runs, metricKey, modelLabel = "", taskRanks = null) {
+  const getRankCell = (rankedRuns) => {
+    if (!taskRanks) return {};
+    const { text, title } = getTaskRank(rankedRuns, taskRanks);
+    return { rankText: text, rankTitle: title };
+  };
   const count = `${formatNum(runs.length, 0)} ${runs.length === 1 ? "run" : "runs"}`;
   if (runs.length === 1) {
-    return { ...node, run: runs[0], markers: [...(node.markers || []), ...getRunMarkers(runs[0], topRunPath)], coverageText: count };
+    return { ...node, ...getRankCell(runs), run: runs[0], markers: [...(node.markers || []), ...getRunMarkers(runs[0])], coverageText: count };
   }
   return {
     ...node,
+    ...getRankCell(runs),
     coverageText: runs.length ? count : "",
     children: runs.length ? () => runs.map((run) => {
       const name = getRunModelDisplayName(run);
-      return createScoreRunNode(run, metricKey, topRunPath,
-        [name === modelLabel ? "" : name, providerLabel(run.apiProvider), formatDateOnly(run.timestamp)].filter(Boolean).join(", "));
+      return {
+        ...createScoreRunNode(run, metricKey,
+          [name === modelLabel ? "" : name, providerLabel(run.apiProvider), formatDateOnly(run.timestamp)].filter(Boolean).join(", ")),
+        ...getRankCell([run]),
+      };
     }) : null,
   };
 }
@@ -5391,7 +5424,7 @@ function sortRunsByMetric(runs, metricKey) {
 }
 
 function createModelTaskNodes(row, context) {
-  const { metricKey, comparison, topRunPath } = context;
+  const { metricKey, comparison, taskRanks } = context;
   const taskRuns = groupRunsBy(row.runs.map((run) => ({ run, task: asTrimmedString(run.task) || "Unknown task" })), "task");
   const observedUnits = new Map(row.units.map((unit) => [unit.key, unit]));
   const adjustedUnits = new Map((row.adjustment?.breakdown ?? []).map((unit) => [unit.task, unit]));
@@ -5429,7 +5462,7 @@ function createModelTaskNodes(row, context) {
     } else if (comparison?.tasks.includes(task)) {
       node.markers.push(["No eligible score", "This task has no completed run with a valid score for task-adjusted ranking."]);
     }
-    return createScoreRunsNode(node, (taskRuns.get(task) || []).map((entry) => entry.run), metricKey, topRunPath, row.label);
+    return createScoreRunsNode(node, (taskRuns.get(task) || []).map((entry) => entry.run), metricKey, row.label, taskRanks);
   });
 }
 
@@ -5620,6 +5653,8 @@ function createScoreTable({ label, nameHeading, columns, nodes, metricKey, sortK
   return table;
 }
 
+const TASK_RANK_NOTE = "A task rank is the place of a run among all completed runs for the same task under the current filters, including models outside the model-name selection. Equal scores share a rank, and a task with several runs of a model shows the best one.";
+
 function renderScoreCaption(caption, comparison, metricKey, summaryText = "How ranking works") {
   const note = document.createElement("p");
   note.className = "leaderboard-caption";
@@ -5636,6 +5671,7 @@ function renderScoreCaption(caption, comparison, metricKey, summaryText = "How r
   };
   details.appendChild(summary);
   add("Observed scores average repeated runs within each task first, then weight the scored tasks equally. Open a row for its task means and individual runs, and select a run for its details.");
+  add(TASK_RANK_NOTE);
   if (supportsApproximateCi(metricKey)) {
     add("Observed 95% confidence intervals are approximated from evaluated example counts.");
   }
@@ -5680,8 +5716,7 @@ function renderModelLeaderboard(container, runs) {
   const rows = buildModelLeaderboardRows(runs, comparison, metricKey);
   const taskCount = comparison ? comparison.tasks.length : state.selectedTasks.length
     || new Set(getMatchingRuns({ ignoreModels: true }).map((run) => run.task)).size;
-  const topRun = sortRunsByMetric(runs.filter((run) => Number.isFinite(getMetricValueForRun(run, metricKey))), metricKey)[0];
-  const context = { metricKey, comparison, taskCount, topRunPath: topRun?.filePath };
+  const context = { metricKey, comparison, taskCount, taskRanks: buildTaskRunRanks(metricKey) };
   const counts = { ranked: 0, other: 0, missing: 0, all: rows.length };
   rows.forEach((row) => { counts[row.category] += 1; });
   const observedOrder = (a, b) => compareMetricNumbers(a.observed, b.observed, metricKey) || a.label.localeCompare(b.label);
@@ -5756,7 +5791,7 @@ function renderModelLeaderboard(container, runs) {
   drawFilters();
   const direction = isLowerBetterMetric(metricKey) ? " Lower is better." : "";
   renderScoreCaption(comparison
-    ? `The dot is the task-adjusted score, the tick the observed mean and the band the 95% interval. Hollow dots are estimates for tasks a model has not run.${taskCount > 1 ? ` A rank needs at least ${comparison.minimumObservedTasks} of ${taskCount} tasks; other models show their observed mean.` : ""}${direction}`
+    ? `The dot is the task-adjusted score, the tick the observed mean and the band the 95% interval. Hollow dots are estimates for tasks a model has not run. Open a model for its rank in each task.${taskCount > 1 ? ` A rank needs at least ${comparison.minimumObservedTasks} of ${taskCount} tasks; other models show their observed mean.` : ""}${direction}`
     : `Observed means, with repeated runs averaged within each task first. The band is the 95% interval.${direction}`,
   comparison, metricKey, comparison ? "How ranking works" : "How scores work");
 }
@@ -5787,7 +5822,7 @@ function renderTaskLeaderboard(container, runs) {
           return createScoreRunsNode({
             key: `${key}|model:${unit.key}`, label, value: unit.metricValue, ci: unit.ci,
             observedText: formatScore(metricKey, unit.metricValue),
-          }, sorted, metricKey, null, label);
+          }, sorted, metricKey, label);
         }),
     };
   });
@@ -5814,16 +5849,22 @@ function renderRunLeaderboard(container, runs) {
     container.innerHTML = `<p class="muted">No runs with ${getMetricPhrase(metricKey)} in the current filter.</p>`;
     return;
   }
+  const taskRanks = buildTaskRunRanks(metricKey);
   mountScoreTable(container, () => ({
     label: "Run results", nameHeading: "Run", metricKey,
-    nodes: scored.map((run, index) => ({
-      ...createScoreRunNode(run, metricKey, scored[0].filePath, getRunModelDisplayName(run)),
-      sub: run.task,
-      rankText: String(index + 1),
-    })),
-    columns: [{ key: "observed", label: "Score" }],
+    nodes: scored.map((run, index) => {
+      const taskRank = getTaskRank([run], taskRanks);
+      return {
+        ...createScoreRunNode(run, metricKey, getRunModelDisplayName(run)),
+        sub: run.task,
+        rankText: String(index + 1),
+        coverageText: taskRank.text || "–",
+        coverageTitle: taskRank.title,
+      };
+    }),
+    columns: [{ key: "observed", label: "Score" }, { key: "coverage", label: "Task rank" }],
   }));
-  renderScoreCaption(`Every run on its own, best first.${isLowerBetterMetric(metricKey) ? " Lower is better." : ""}`, null, metricKey, "How scores work");
+  renderScoreCaption(`Every run on its own, best first. The task rank is its place among the runs for the same task.${isLowerBetterMetric(metricKey) ? " Lower is better." : ""}`, null, metricKey, "How scores work");
 }
 
 function renderLeaderboardChart(container, runs) {
@@ -5831,7 +5872,6 @@ function renderLeaderboardChart(container, runs) {
   const metricLabel = METRIC_LABELS[metricKey] || metricKey;
   const source = runs.filter((run) => getMetricValueForRun(run, metricKey) !== null);
   const metricIsLowerBetter = isLowerBetterMetric(metricKey);
-  const suppressTopMarkers = state.leaderboardChartGroupBy === "task";
   const showApproximateCi = supportsApproximateCi(metricKey);
   const showSelectedTagBadges = hasMultipleSelectedTags();
   const selectedTagColorMap = buildSelectedTagColorMap();
@@ -5972,14 +6012,12 @@ function renderLeaderboardChart(container, runs) {
   });
 
   const groupedEntries = entries.filter((entry) => entry.type === "group");
-  const rankedRuns = [...source].sort((a, b) => {
-    const diff = compareMetricNumbers(getMetricValueForRun(a, metricKey), getMetricValueForRun(b, metricKey), metricKey);
-    if (diff !== 0) {
-      return diff;
-    }
-    return parseRunTimestampMs(b) - parseRunTimestampMs(a);
-  });
-  const topRunPath = !suppressTopMarkers && rankedRuns.length ? rankedRuns[0].filePath : null;
+  const taskRanks = groupBy === "task" ? null : buildTaskRunRanks(metricKey);
+  const getTaskRankBadges = (rowRuns) => {
+    const singleTask = rowRuns.every((run) => run.task === rowRuns[0].task);
+    const { text, title } = taskRanks && singleTask ? getTaskRank(rowRuns, taskRanks) : {};
+    return text ? [{ text: `#${text} in task`, title }] : [];
+  };
 
   if (groupedEntries.length) {
     const groupedSummary = document.createElement("p");
@@ -6020,16 +6058,7 @@ function renderLeaderboardChart(container, runs) {
       }
     }
     if (entry.type === "run") {
-      const isTopRun = topRunPath && entry.run.filePath === topRunPath;
-      const badges = [];
-      if (isTopRun) {
-        badges.push("TOP");
-      }
       const trackBadges = showSelectedTagBadges ? getSelectedTagsForRun(entry.run) : [];
-      let rowClass = "";
-      if (isTopRun) {
-        rowClass = "bar-row-top";
-      }
       const bar = createBarRow(
         entry.label,
         entry.metricValue,
@@ -6039,7 +6068,7 @@ function renderLeaderboardChart(container, runs) {
         () => openRunModal(entry.run),
         entry.ci,
         groupBy === "task" ? getTaskGroupedTopRunLabel([entry.run], metricKey) : grouping.getSingleRowContextLabel(entry.run),
-        { badges, rowClass, trackBadges, trackBadgeColorMap: selectedTagColorMap, metricKey, runPath: entry.run.filePath }
+        { badges: getTaskRankBadges([entry.run]), trackBadges, trackBadgeColorMap: selectedTagColorMap, metricKey, runPath: entry.run.filePath }
       );
       if (taskAdjustment) {
         appendTaskAdjustedScore(bar, entry.adjustment, taskAdjustment.tasks.length, metricKey, rank);
@@ -6062,16 +6091,7 @@ function renderLeaderboardChart(container, runs) {
 
     const summary = document.createElement("summary");
     summary.className = "leaderboard-summary";
-    const groupHasTopRun = Boolean(topRunPath && entry.runs.some((run) => run.filePath === topRunPath));
-    const badges = [];
-    if (groupHasTopRun) {
-      badges.push("TOP");
-    }
     const groupTrackBadges = showSelectedTagBadges ? getSelectedTagsForRuns(entry.runs) : [];
-    let rowClass = "";
-    if (groupHasTopRun) {
-      rowClass = "bar-row-top";
-    }
     const distributionValues = Array.isArray(entry.distributionValues) ? entry.distributionValues : [];
     const bar = createBarRow(
       entry.label,
@@ -6083,8 +6103,7 @@ function renderLeaderboardChart(container, runs) {
       entry.ci,
       groupBy === "task" ? getTaskGroupedTopRunLabel(entry.runs, metricKey) : grouping.getGroupContextLabel(entry.runs),
       {
-        badges: suppressTopMarkers ? [] : badges,
-        rowClass: suppressTopMarkers ? "" : rowClass,
+        badges: getTaskRankBadges(entry.runs),
         trackBadges: groupTrackBadges,
         trackBadgeColorMap: selectedTagColorMap,
         metricKey,
@@ -6113,16 +6132,7 @@ function renderLeaderboardChart(container, runs) {
     }
     entry.runs.forEach((run) => {
       const runCi = getRunMetricConfidence(run, metricKey);
-      const showTopOnRun = Boolean(topRunPath && run.filePath === topRunPath);
-      const runBadges = [];
-      if (showTopOnRun) {
-        runBadges.push("TOP");
-      }
       const runTrackBadges = showSelectedTagBadges ? getSelectedTagsForRun(run) : [];
-      let runRowClass = "";
-      if (showTopOnRun) {
-        runRowClass = "bar-row-top";
-      }
       runsWrap.appendChild(
         createBarRow(
           grouping.getGroupedRunLabel(run),
@@ -6134,8 +6144,7 @@ function renderLeaderboardChart(container, runs) {
           runCi,
           grouping.getGroupedRunContextLabel(run),
           {
-            badges: suppressTopMarkers ? [] : runBadges,
-            rowClass: suppressTopMarkers ? "" : runRowClass,
+            badges: getTaskRankBadges([run]),
             trackBadges: runTrackBadges,
             trackBadgeColorMap: selectedTagColorMap,
             metricKey,
@@ -6638,6 +6647,34 @@ function buildScatterScale(entries, view) {
   return { hasNumericAxis: xs.length > 0, project, unproject, domain: zoom || domain, zoomed: Boolean(zoom) };
 }
 
+// A label goes above or below its point when there is room. A required label
+// otherwise takes the nearest free place, or the least crowded one.
+function placeScatterLabel({ x, y, half, width, bottom, occupied, required }) {
+  const boxAt = (centerX, top) => {
+    const center = Math.max(half + 2, Math.min(width - half - 2, centerX));
+    return { left: center - half, right: center + half, top, bottom: top + 15 };
+  };
+  const isInside = (box) => box.top >= 0 && box.bottom <= bottom;
+  const getOverlap = (box) => occupied.reduce((sum, other) => sum
+    + Math.max(0, Math.min(box.right, other.right) - Math.max(box.left, other.left))
+    * Math.max(0, Math.min(box.bottom, other.bottom) - Math.max(box.top, other.top)), 0);
+  const near = [boxAt(x, y - 24), boxAt(x, y + 9)].filter(isInside).find((box) => getOverlap(box) === 0);
+  if (near || !required) return near;
+
+  const candidates = [];
+  for (let offset = 0; offset <= 144; offset += 12) {
+    for (const centerX of [x, x - half / 2, x + half / 2, x - half - 10, x + half + 10, x - half - 40, x + half + 40]) {
+      candidates.push(boxAt(centerX, y - 7.5 - offset), boxAt(centerX, y - 7.5 + offset));
+    }
+  }
+  return candidates.filter(isInside).map((box) => ({
+    box,
+    overlap: getOverlap(box),
+    distance: Math.hypot(Math.max(box.left - x, 0, x - box.right), Math.max(box.top - y, 0, y - box.bottom)),
+  })).sort((a, b) => a.overlap - b.overlap || a.distance - b.distance)[0]?.box
+    ?? boxAt(x, Math.max(0, Math.min(bottom - 15, y - 24)));
+}
+
 function drawScatterPlot(container, entries, view, scale, layout, index) {
   const { axis, metricKey, showLabels } = view;
   const { width, height, margin, compact, small } = layout;
@@ -6791,34 +6828,43 @@ function drawScatterPlot(container, entries, view, scale, layout, index) {
     svg.appendChild(group);
   });
 
-  if (showLabels) {
-    // Frontier and top-ranked models get their labels first; a label without
-    // free room is left out and stays available in the tooltip and legend.
-    const occupied = placed.map(({ x, y }) => ({ left: x - 8, right: x + 8, top: y - 8, bottom: y + 8 }));
-    const tagColors = buildSelectedTagColorMap();
-    [...placed].sort((a, b) => Number(Boolean(b.entry.pareto)) - Number(Boolean(a.entry.pareto))
-      || (a.entry.modelResult?.rank ?? Infinity) - (b.entry.modelResult?.rank ?? Infinity)
-      || compareMetricNumbers(a.entry.metricValue, b.entry.metricValue, metricKey)
-    ).forEach(({ entry, x, y }) => {
-      const label = truncateTimeSeriesLabel(view.groupBy === "none" ? getSelectionAwareScatterRunLabel(entry.representativeRun) || entry.label : entry.label, compact ? 20 : 34);
-      const half = label.length * 3.3 + 3;
-      const center = Math.max(half + 2, Math.min(width - half - 2, x));
-      const box = [-24, 9].map((offset) => ({ left: center - half, right: center + half, top: y + offset, bottom: y + offset + 15 }))
-        .find((candidate) => candidate.top >= 0 && candidate.bottom <= bottom
-          && !occupied.some((other) => other.left < candidate.right && other.right > candidate.left && other.top < candidate.bottom && other.bottom > candidate.top));
-      if (box) {
-        occupied.push(box);
-        const node = text(label, { x: center, y: box.top + 11.5, "text-anchor": "middle", class: "time-series-point-label" });
+  // Frontier and top-ranked models get their labels first. Points on the
+  // frontier are always labelled; other labels without free room are left out
+  // and stay available in the tooltip and legend.
+  const labelled = placed.filter(({ entry }) => showLabels || entry.pareto);
+  const occupied = placed.map(({ x, y }) => ({ left: x - 8, right: x + 8, top: y - 8, bottom: y + 8 }));
+  const tagColors = buildSelectedTagColorMap();
+  labelled.sort((a, b) => Number(Boolean(b.entry.pareto)) - Number(Boolean(a.entry.pareto))
+    || (a.entry.modelResult?.rank ?? Infinity) - (b.entry.modelResult?.rank ?? Infinity)
+    || compareMetricNumbers(a.entry.metricValue, b.entry.metricValue, metricKey)
+  ).forEach(({ entry, x, y }) => {
+    const label = truncateTimeSeriesLabel(view.groupBy === "none" ? getSelectionAwareScatterRunLabel(entry.representativeRun) || entry.label : entry.label, compact ? 20 : 34);
+    const box = placeScatterLabel({ x, y, half: label.length * 3.3 + 3, width, bottom, occupied, required: Boolean(entry.pareto) });
+    if (box) {
+      occupied.push(box);
+      const nodes = [text(label, { x: (box.left + box.right) / 2, y: box.top + 11.5, "text-anchor": "middle", class: "time-series-point-label" })];
+      const endX = Math.max(box.left, Math.min(x, box.right));
+      const endY = Math.max(box.top, Math.min(y, box.bottom));
+      const distance = Math.hypot(endX - x, endY - y);
+      if (distance > 14) {
+        const connector = createSvgNode("line", {
+          x1: x + (endX - x) / distance * 7, y1: y + (endY - y) / distance * 7, x2: endX, y2: endY,
+          class: "time-series-label-connector", "aria-hidden": "true",
+        });
+        svg.insertBefore(connector, nodes[0]);
+        nodes.push(connector);
+      }
+      nodes.forEach((node) => {
         if (entry.model) node.dataset.model = entry.model;
         if (entry.task) node.dataset.task = entry.task;
-      }
-      if (view.groupBy === "none" && hasMultipleSelectedTags()) {
-        const badges = createTimeSeriesTagBadgeGroup(getSelectedTagsForRun(entry.representativeRun), tagColors, x + 7, y + 6,
-          { minX: margin.left + 2, maxX: right - 2, maxY: bottom - 2 });
-        if (badges) svg.appendChild(badges);
-      }
-    });
-  }
+      });
+    }
+    if (view.groupBy === "none" && hasMultipleSelectedTags()) {
+      const badges = createTimeSeriesTagBadgeGroup(getSelectedTagsForRun(entry.representativeRun), tagColors, x + 7, y + 6,
+        { minX: margin.left + 2, maxX: right - 2, maxY: bottom - 2 });
+      if (badges) svg.appendChild(badges);
+    }
+  });
   wrap.appendChild(tooltip);
 
   const selection = createSvgNode("rect", { class: "time-series-selection-box", visibility: "hidden" });
@@ -6973,7 +7019,7 @@ function renderScatterControls(view, scale) {
       "95% confidence intervals and prediction ranges"));
   }
   options.append(createViewOption("scatter-labels", "Labels", view.showLabels,
-    (value) => setScatterOption("timeSeriesShowLabels", value), "Names beside the points, where there is room"));
+    (value) => setScatterOption("timeSeriesShowLabels", value), "Names beside the points, where there is room. Points on the Pareto line always keep theirs."));
   if (groupBy === "model") {
     options.append(createViewOption("task-adjusted", "Task-adjusted", state.leaderboardChartTaskAdjusted, setLeaderboardChartTaskAdjusted,
       "Use task-adjusted scores for ranked models and observed means for unranked models"));
@@ -7340,7 +7386,7 @@ function renderLeaderboardScatter(container, runs) {
     const active = keys || (state.scatterPinnedSeries ? [state.scatterPinnedSeries] : null);
     container.classList.toggle("has-highlight", Boolean(active));
     const matches = (node) => active && active.some((key) => key === `model:${node.dataset.model}` || key === `task:${node.dataset.task}`);
-    container.querySelectorAll(".time-series-point, .time-series-point-label").forEach((node) => node.classList.toggle("is-highlighted", Boolean(matches(node))));
+    container.querySelectorAll(".time-series-point, .time-series-point-label, .time-series-label-connector").forEach((node) => node.classList.toggle("is-highlighted", Boolean(matches(node))));
     if (groupBy !== "none") {
       container.querySelectorAll(".time-series-point").forEach((node) => {
         const key = groupBy === "task" ? `task:${node.dataset.task}` : `model:${node.dataset.model}`;
@@ -8435,7 +8481,7 @@ function renderBestByTask(container, runs) {
   mountScoreTable(container, () => ({
     label: "Best run per task", nameHeading: "Task", metricKey,
     nodes: items.slice(0, visibleCount).map((run) => ({
-      ...createScoreRunNode(run, metricKey, null, run.task),
+      ...createScoreRunNode(run, metricKey, run.task),
       sub: getRunModelDisplayName(run),
     })),
     columns: [{ key: "observed", label: "Score" }],

@@ -5,6 +5,7 @@ import json
 import math
 import os
 from pathlib import Path
+import re
 import subprocess
 import threading
 import unittest
@@ -372,6 +373,22 @@ class TaskAdjustedBrowserTests(unittest.TestCase):
                 self.assertAlmostEqual(vertices[0][1], 18 + 414 * .35, places=4)
                 self.assertAlmostEqual(vertices[1][1], 18 + 414 * .30, places=4)
                 self.assertIn("Pareto frontier", partial_point.get_attribute("aria-label"))
+                # Points on the line keep their labels, whatever the setting or the room.
+                point_labels = page.locator(".time-series-point-label")
+                view_option("Labels").uncheck()
+                self.assertEqual(sorted(point_labels.all_text_contents()), ["complete", "partial"])
+                view_option("Labels").check()
+                crowded = page.evaluate("""() => {
+                    const point = { x: 200, y: 200, half: 40, width: 400, bottom: 400 };
+                    const wall = [{ left: 0, right: 400, top: 150, bottom: 250 }];
+                    const everywhere = [{ left: 0, right: 400, top: 0, bottom: 400 }];
+                    return [placeScatterLabel({ ...point, occupied: wall, required: false }) ?? null,
+                        placeScatterLabel({ ...point, occupied: wall, required: true }),
+                        placeScatterLabel({ ...point, occupied: everywhere, required: true })];
+                }""")
+                self.assertIsNone(crowded[0])
+                self.assertTrue(crowded[1]["bottom"] <= 150 or crowded[1]["top"] >= 250)
+                self.assertIsNotNone(crowded[2])
                 page.locator("#sortSelect").select_option("calibration_ece")
                 self.assertEqual(pareto_points.evaluate_all("nodes => nodes.map(node => node.dataset.model)"), ["complete", "partial"])
                 page.locator("#sortSelect").select_option("macro_recall")
@@ -452,6 +469,11 @@ class TaskAdjustedBrowserTests(unittest.TestCase):
                 self.assertEqual(task_rows.first.locator(".model-column-observed").inner_text(), "95.00")
                 self.assertEqual(task_rows.first.locator(".score-interval").count(), 1)
                 self.assertEqual(task_rows.first.locator(".model-score-annotation").count(), 0)
+                # Task A: 100 (singleton, complete), 98 (low-coverage), 95 (partial).
+                task_ranks = task_rows.locator(".model-column-rank")
+                self.assertEqual(task_ranks.all_inner_texts()[3:], ["", "", ""])
+                self.assertEqual(task_ranks.first.inner_text(), "4")
+                self.assertEqual(task_ranks.first.get_attribute("title"), "Task rank 4 of 6 runs for A")
                 estimates = detail.locator(".model-detail-task.is-estimated")
                 self.assertEqual(estimates.count(), 3)
                 self.assertEqual(estimates.first.locator(".model-column-adjusted").inner_text(), "65.00")
@@ -481,6 +503,13 @@ class TaskAdjustedBrowserTests(unittest.TestCase):
                 eligible_mean = complete_detail.locator(".model-score-annotation").filter(has_text="Eligible mean")
                 self.assertEqual(eligible_mean.inner_text(), "Eligible mean 90.00")
                 self.assertIn("partial or stopped", eligible_mean.get_attribute("title"))
+                # Repeated runs show the best rank, and the partial run has none.
+                first_task = complete_detail.locator(".model-detail-task").first
+                self.assertEqual(first_task.locator(".model-column-rank").inner_text(), "1")
+                self.assertEqual(first_task.locator(".model-column-rank").get_attribute("title"), "Best task rank 1 of 6 runs for A")
+                first_task.locator(".model-result-toggle").click()
+                self.assertEqual(sorted(complete_detail.locator(".score-level-2 .model-column-rank").all_inner_texts()), ["", "1", "5"])
+                first_task.locator(".model-result-toggle").click()
                 complete_toggle.click()
                 show("missing")
                 missing_toggle = compact_row("no-score").locator(".model-result-toggle")
@@ -495,6 +524,10 @@ class TaskAdjustedBrowserTests(unittest.TestCase):
                 self.assertEqual(compact_models(), ["partial"])
                 self.assertEqual(compact_row("partial").locator(".model-column-adjusted").inner_text(), "70.00")
                 self.assertEqual(compact_row("partial").locator(".model-column-coverage").inner_text(), "3/6")
+                # Selecting a model does not change its task ranks.
+                compact_row("partial").locator(".model-result-toggle").click()
+                self.assertEqual(compact.locator(".model-detail-task .model-column-rank").first.inner_text(), "4")
+                compact_row("partial").locator(".model-result-toggle").click()
                 self.assertEqual(summary_values.all_inner_texts(), ["3 of 6", "1 of 8", f"3 of {len(fixtures)}"])
                 page.get_by_role("button", name="Scatter", exact=True).click()
                 self.assertEqual(points.count(), 1)
@@ -554,6 +587,10 @@ class TaskAdjustedBrowserTests(unittest.TestCase):
                 self.assertEqual(compact.locator(".score-level-0").count(), len(TASKS))
                 group_by("none")
                 self.assertEqual(compact.locator(".score-level-0").count(), len(records))
+                self.assertEqual(compact.locator("th.model-column-coverage").inner_text(), "Task rank")
+                partial_run = compact.locator(".score-level-0").filter(has=page.locator(".model-detail-run", has_text=re.compile("^partial$"))).first
+                self.assertEqual(partial_run.locator(".model-column-coverage").inner_text(), "4")
+                self.assertEqual(compact.get_by_text("TOP", exact=True).count(), 0)
                 view_option("Best run per task").check()
                 self.assertEqual(compact.locator(".score-level-0").count(), len(TASKS))
                 view_option("Best run per task").uncheck()

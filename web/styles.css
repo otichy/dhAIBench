@@ -647,11 +647,12 @@ label.filter-choice > .filter-choice-name { flex: 1; }
   font-size: 12px;
   pointer-events: none;
 }
+.time-series-label-connector { stroke: var(--muted); opacity: 0.7; pointer-events: none; }
 .scatter-pareto-line { fill: none; stroke: var(--muted); stroke-width: 1.5; stroke-dasharray: 2 4; pointer-events: none; }
 .time-series-selection-overlay { fill: transparent; cursor: crosshair; touch-action: pan-y; }
 .time-series-selection-box { fill: color-mix(in srgb, var(--accent) 14%, transparent); stroke: var(--accent); pointer-events: none; }
 .time-series-tag-badge-text { fill: #04111d; font-size: 10px; }
-.has-highlight .time-series-point:not(.is-highlighted), .has-highlight .time-series-point-label:not(.is-highlighted) { opacity: 0.15; }
+.has-highlight .time-series-point:not(.is-highlighted), .has-highlight :is(.time-series-point-label, .time-series-label-connector):not(.is-highlighted) { opacity: 0.15; }
 .scatter-tooltip {
   position: absolute;
   z-index: 9;
@@ -1005,10 +1006,10 @@ label.filter-choice > .filter-choice-name { flex: 1; }
   .model-leaderboard-table:has(th.model-column-adjusted) .score-level-0 .model-column-track { grid-column: 2 / 4; }
   .model-leaderboard-table:has(th.model-column-adjusted) .score-level-0 .model-column-observed { grid-row: 2; font-size: 12px; }
   .score-track { margin: 0 4px; }
-  .model-leaderboard-table .score-level-1, .model-leaderboard-table .score-level-2 { display: flex; min-height: 34px; padding-left: 26px; }
+  .model-leaderboard-table .score-level-1, .model-leaderboard-table .score-level-2 { display: flex; min-height: 34px; }
   .score-level-1 .model-column-model, .score-level-2 .model-column-model { flex: 1; min-width: 0; }
-  .score-level-1 .model-column-rank, .score-level-1 .model-column-track, .score-level-1 td:empty,
-  .score-level-2 .model-column-rank, .score-level-2 .model-column-track, .score-level-2 td:empty { display: none; }
+  .score-level-1 .model-column-track, .score-level-1 td:empty, .score-level-2 .model-column-track, .score-level-2 td:empty { display: none; }
+  .model-leaderboard-table :is(.score-level-1, .score-level-2) .model-column-rank { display: block; flex: 0 0 26px; }
   .score-level-1 .model-column-observed, .score-level-1 .model-column-adjusted { order: 1; }
   .is-estimated .model-column-adjusted { order: 2 !important; }
   .score-name { padding: 0 !important; }
