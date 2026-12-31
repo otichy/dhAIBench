@@ -10,6 +10,41 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 class PublicationPricingTests(unittest.TestCase):
+    def test_latest_einfra_models_price_flex_cache_and_legacy_aliases(self):
+        script = r'''
+global.window = global;
+require('./config_prices.js');
+require('./web/pricing.js');
+const cases = [
+  ['e-infra', 'glm-5.4', 5.572], ['einfra', 'glm54', 5.572],
+  ['e-infra', 'nemochonk-flash', .773], ['einfra', 'nemochonkflash', .773],
+  ['requesty', 'zai/glm-5.4', 5.572], ['requesty', 'zaiglm54', 5.572],
+  ['requesty', 'mistral/mistral-5-flash', .773],
+  ['requesty', 'mistralmistral5flash', .773],
+];
+const results = [];
+for (const [provider, model, expected] of cases) {
+  for (const serviceTier of provider.startsWith('e') ? ['standard', 'flex'] : ['standard']) {
+    results.push({expected, serviceTier, estimate: DHAIBenchPricing.estimateRunCost(
+      MODEL_PRICING_CATALOG, {provider, model, serviceTier,
+        inputTokensTotal: 1000000, cachedInputTokensTotal: 200000,
+        outputTokensTotal: 1000000})});
+  }
+}
+process.stdout.write(JSON.stringify(results));
+'''
+        completed = subprocess.run(['node', '-e', script], cwd=ROOT,
+                                   capture_output=True, text=True, check=True)
+        for row in json.loads(completed.stdout):
+            with self.subTest(tier=row['serviceTier'], model=row['estimate'].get('resolvedKey')):
+                result = row['estimate']
+                self.assertEqual(result['status'], 'priced')
+                self.assertAlmostEqual(result['estimatedCostUsd'], row['expected'])
+                if row['serviceTier'] == 'flex':
+                    self.assertIn('no assumed tier discount', result['pricingCalculation']['referenceNote'])
+                self.assertTrue(any(source.get('checked_at') == '2026-12-31'
+                                    for source in result['pricingCalculation']['sources']))
+
     def test_kimi_k31_reference_prices_cached_input_and_resolves_aliases(self):
         script = r'''
 global.window = global;

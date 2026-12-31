@@ -1,5 +1,5 @@
 {
-  "verified_date": "2026-12-25",
+  "verified_date": "2026-12-31",
   "policy": {
     "verified_date": "2026-10-30",
     "primary_fallback": "Requesty",
@@ -16,7 +16,8 @@
     "2026-12-08: verified December pricing for Requesty Jev 1.14.0, OpenRouter Muse Ember, e-infra Ergo and Inkling 2 Mini, and UFAL Inkling 2 Small. Reference quotes use the published rates for the corresponding model variants.",
     "2026-12-10: added native API rates for GPT-6.1 Terra, Claude Sonnet 5.5, and Claude Haiku 5.5 for API-equivalent estimates on subscription runs. These rates include the published short-duration cache-write rates.",
     "2026-12-21: filled missing used-run pricing from existing local quotes. Ergo, Qwen4.0 35B and two OpenRouter Gemini routes use standard references for Flex without a discount. Qwen4.0 35B and GPT-6.2 Sol cache reads are valued conservatively at the full input rate because no cache quote is recorded; no provider cache tariff is asserted. GPT-6.2 Sol uses the local Requesty/OpenRouter quote for an API-equivalent subscription-run estimate.",
-    "2026-12-25: added Claude Opus 5.6 and Sonnet 5.6 standard global API rates, including cache reads and 5-minute cache writes, for API-equivalent Claude Code estimates."
+    "2026-12-25: added Claude Opus 5.6 and Sonnet 5.6 standard global API rates, including cache reads and 5-minute cache writes, for API-equivalent Claude Code estimates.",
+    "2026-12-31: added GLM-5.4 and NemoChonk Flash (Mistral 5 Flash 422B-A24B) Requesty reference rates, including cached input and explicit standard-rate references for e-infra Flex runs without an assumed discount. The Flash reference uses the published Flash quote rather than Nano pricing; other frozen entries retain their individual verification dates."
   ],
   "providers": {
     "anthropic": {
@@ -903,6 +904,97 @@
             "Flex uses the existing local standard quote as an explicit reference, not a quoted Flex tariff."
           ],
           "pricing_basis": "reference"
+        },
+        "glm-5.4": {
+          "service_tiers": {
+            "standard": {
+              "input_usd_per_mtokens": 1.4,
+              "cached_input_usd_per_mtokens": 0.26,
+              "output_usd_per_mtokens": 4.4,
+              "reference_note": "Requesty reference rates: zai/glm-5.4; token rates exclude gateway fees/tax."
+            },
+            "flex": {
+              "input_usd_per_mtokens": 1.4,
+              "cached_input_usd_per_mtokens": 0.26,
+              "output_usd_per_mtokens": 4.4,
+              "reference_note": "Requesty reference rates: zai/glm-5.4; token rates exclude gateway fees/tax. No published Flex quote for this route: standard reference rates, with no assumed tier discount."
+            }
+          },
+          "sources": [
+            {
+              "label": "Requesty public model catalog",
+              "url": "https://router.requesty.ai/v1/models",
+              "model_id": "zai/glm-5.4",
+              "checked_at": "2026-12-31",
+              "requested_tier": "standard",
+              "quoted_tier": "standard"
+            },
+            {
+              "label": "Requesty public model catalog",
+              "url": "https://router.requesty.ai/v1/models",
+              "model_id": "zai/glm-5.4",
+              "checked_at": "2026-12-31",
+              "requested_tier": "flex",
+              "quoted_tier": "standard"
+            }
+          ],
+          "notes": [
+            "Reference pricing, not actual e-infra hosting charges; hosting and quantization can differ.",
+            "Recorded local model glm-5.4 is compared with zai/glm-5.4.",
+            "Flex uses the published standard reference without a discount. Token rates exclude routing fees, taxes, and cache storage/writes."
+          ],
+          "pricing_basis": "reference",
+          "verified_at": "2026-12-31"
+        },
+        "glm54": {
+          "pricing_ref": "glm-5.4",
+          "alias_kind": "verified_benchmark_alias"
+        },
+        "nemochonk-flash": {
+          "service_tiers": {
+            "standard": {
+              "input_usd_per_mtokens": 0.21,
+              "cached_input_usd_per_mtokens": 0.025,
+              "output_usd_per_mtokens": 0.6,
+              "reference_note": "Requesty reference rates: mistral/mistral-5-flash; token rates exclude gateway fees/tax."
+            },
+            "flex": {
+              "input_usd_per_mtokens": 0.21,
+              "cached_input_usd_per_mtokens": 0.025,
+              "output_usd_per_mtokens": 0.6,
+              "reference_note": "Requesty reference rates: mistral/mistral-5-flash; token rates exclude gateway fees/tax. No published Flex quote for this route: standard reference rates, with no assumed tier discount."
+            }
+          },
+          "sources": [
+            {
+              "label": "Requesty public model catalog",
+              "url": "https://router.requesty.ai/v1/models",
+              "model_id": "mistral/mistral-5-flash",
+              "checked_at": "2026-12-31",
+              "requested_tier": "standard",
+              "quoted_tier": "standard"
+            },
+            {
+              "label": "Requesty public model catalog",
+              "url": "https://router.requesty.ai/v1/models",
+              "model_id": "mistral/mistral-5-flash",
+              "checked_at": "2026-12-31",
+              "requested_tier": "flex",
+              "quoted_tier": "standard"
+            }
+          ],
+          "notes": [
+            "Reference pricing, not actual e-infra hosting charges; hosting and quantization can differ.",
+            "Recorded local model nemochonk-flash is compared with mistral/mistral-5-flash.",
+            "Flex uses the published standard reference without a discount. Token rates exclude routing fees, taxes, and cache storage/writes.",
+            "NemoChonk Flash is the 422B-A24B Mistral 5 Flash preview. The imported e-infra input/output quote is lower than the published Requesty Flash reference; the Nano model is not used as a pricing substitute."
+          ],
+          "pricing_basis": "reference",
+          "verified_at": "2026-12-31"
+        },
+        "nemochonkflash": {
+          "pricing_ref": "nemochonk-flash",
+          "alias_kind": "verified_benchmark_alias"
         }
       }
     },
@@ -1369,6 +1461,62 @@
           ],
           "pricing_basis": "current_provider_rates",
           "verified_at": "2026-12-08"
+        },
+        "zai/glm-5.4": {
+          "service_tiers": {
+            "standard": {
+              "input_usd_per_mtokens": 1.4,
+              "cached_input_usd_per_mtokens": 0.26,
+              "output_usd_per_mtokens": 4.4
+            }
+          },
+          "sources": [
+            {
+              "label": "Requesty public model catalog",
+              "url": "https://router.requesty.ai/v1/models",
+              "model_id": "zai/glm-5.4",
+              "checked_at": "2026-12-31",
+              "requested_tier": "standard",
+              "quoted_tier": "standard"
+            }
+          ],
+          "notes": [
+            "Published Requesty token rates; routing fees, taxes and cache storage/writes are excluded."
+          ],
+          "pricing_basis": "current_provider_rates",
+          "verified_at": "2026-12-31"
+        },
+        "zaiglm54": {
+          "pricing_ref": "zai/glm-5.4",
+          "alias_kind": "verified_benchmark_alias"
+        },
+        "mistral/mistral-5-flash": {
+          "service_tiers": {
+            "standard": {
+              "input_usd_per_mtokens": 0.21,
+              "cached_input_usd_per_mtokens": 0.025,
+              "output_usd_per_mtokens": 0.6
+            }
+          },
+          "sources": [
+            {
+              "label": "Requesty public model catalog",
+              "url": "https://router.requesty.ai/v1/models",
+              "model_id": "mistral/mistral-5-flash",
+              "checked_at": "2026-12-31",
+              "requested_tier": "standard",
+              "quoted_tier": "standard"
+            }
+          ],
+          "notes": [
+            "Published Requesty token rates; routing fees, taxes and cache storage/writes are excluded."
+          ],
+          "pricing_basis": "current_provider_rates",
+          "verified_at": "2026-12-31"
+        },
+        "mistralmistral5flash": {
+          "pricing_ref": "mistral/mistral-5-flash",
+          "alias_kind": "verified_benchmark_alias"
         }
       }
     },
