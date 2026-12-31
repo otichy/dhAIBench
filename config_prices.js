@@ -5381,23 +5381,37 @@ window.MODEL_PRICING_CATALOG = {
           "service_tiers": {
             "standard": {
               "input_usd_per_mtokens": 2.0,
-              "cached_input_usd_per_mtokens": 2.0,
-              "output_usd_per_mtokens": 10.0,
-              "reference_note": "API-equivalent benchmark reference from the existing local Requesty/OpenRouter GPT-6.2 Sol quote. Cached input is conservatively valued at the full input rate because no cache quote is recorded; this is not a native OpenAI cache tariff or the subscription charge."
+              "cached_input_usd_per_mtokens": 0.1,
+              "cache_write_usd_per_mtokens": 2.5,
+              "output_usd_per_mtokens": 10.0
+            },
+            "priority": {
+              "input_usd_per_mtokens": 4.0,
+              "cached_input_usd_per_mtokens": 0.2,
+              "cache_write_usd_per_mtokens": 5.0,
+              "output_usd_per_mtokens": 20.0
+            },
+            "batch": {
+              "input_usd_per_mtokens": 1.0,
+              "cached_input_usd_per_mtokens": 0.05,
+              "cache_write_usd_per_mtokens": 1.25,
+              "output_usd_per_mtokens": 5.0
             }
           },
+          "reference_note": "OpenAI API rates for prompts up to 272,000 input tokens, with 30-minute cache writes. Codex subscription runs use these as API-equivalent estimates, not subscription charges.",
           "sources": [
             {
-              "label": "Provider model metadata",
-              "url": "https://openrouter.ai/api/v1"
+              "label": "Official OpenAI API pricing",
+              "url": "https://developers.openai.com/api/docs/pricing",
+              "model_id": "gpt-6.2-sol",
+              "checked_at": "2026-12-31"
             }
           ],
+          "verified_at": "2026-12-31",
+          "pricing_basis": "current_provider_rates",
           "notes": [
-            "Uses the existing local Requesty/OpenRouter standard quote for GPT-6.2 Sol.",
-            "Cached input uses the full input rate as a conservative reference; no cache discount is inferred.",
-            "Subscription charges are not measured by this API-equivalent estimate."
-          ],
-          "pricing_basis": "reference"
+            "OpenAI does not offer Flex processing for GPT-6.2 Sol, so no Flex rate is recorded."
+          ]
         },
         "gpt-6.2-sol-healthcare": {
           "reason": "Added by --update-models; fill in pricing manually in config_prices.js.",
@@ -22074,19 +22088,39 @@ window.MODEL_PRICING_CATALOG = {
           "service_tiers": {
             "standard": {
               "input_usd_per_mtokens": 0.07,
-              "cached_input_usd_per_mtokens": null,
+              "cached_input_usd_per_mtokens": 0.002,
               "output_usd_per_mtokens": 0.35
+            },
+            "flex": {
+              "input_usd_per_mtokens": 0.07,
+              "cached_input_usd_per_mtokens": 0.002,
+              "output_usd_per_mtokens": 0.35,
+              "reference_note": "No separate Flex rate is published for this model. The reported usage costs match these standard token rates."
             }
           },
           "sources": [
             {
-              "label": "Provider model metadata",
-              "url": "https://openrouter.ai/api/v1"
+              "label": "OpenRouter Muse Ember 1.1 endpoint pricing",
+              "url": "https://openrouter.ai/api/v1/models/meta/muse-ember-1.1/endpoints",
+              "model_id": "meta/muse-ember-1.1",
+              "checked_at": "2026-12-31",
+              "requested_tier": "standard",
+              "quoted_tier": "standard"
+            },
+            {
+              "label": "OpenRouter Muse Ember 1.1 endpoint pricing",
+              "url": "https://openrouter.ai/api/v1/models/meta/muse-ember-1.1/endpoints",
+              "model_id": "meta/muse-ember-1.1",
+              "checked_at": "2026-12-31",
+              "requested_tier": "flex",
+              "quoted_tier": "standard"
             }
           ],
           "notes": [
-            "Pricing was imported from provider model metadata."
-          ]
+            "The benchmark requested Flex. Available endpoints publish standard rates, which match the recorded costs."
+          ],
+          "pricing_basis": "current_provider_rates",
+          "verified_at": "2026-12-31"
         },
         "mistralai/mistral-5-flash": {
           "service_tiers": {
@@ -22258,7 +22292,7 @@ window.MODEL_PRICING_CATALOG = {
         },
         "metamuseember11": {
           "pricing_ref": "meta/muse-ember-1.1",
-          "alias_kind": "legacy_slug"
+          "alias_kind": "verified_benchmark_alias"
         },
         "mistralaimistral5flash": {
           "pricing_ref": "mistralai/mistral-5-flash",
@@ -22995,6 +23029,14 @@ window.MODEL_PRICING_CATALOG = {
         "tencenthy41flashtee": {
           "pricing_ref": "tencent/hy4.1-flash:tee",
           "alias_kind": "legacy_slug"
+        },
+        "muse-ember-1.1": {
+          "pricing_ref": "meta/muse-ember-1.1",
+          "alias_kind": "verified_benchmark_alias"
+        },
+        "museember11": {
+          "pricing_ref": "meta/muse-ember-1.1",
+          "alias_kind": "verified_benchmark_alias"
         }
       }
     },

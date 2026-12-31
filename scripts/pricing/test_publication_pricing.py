@@ -45,6 +45,31 @@ process.stdout.write(JSON.stringify(results));
                 self.assertTrue(any(source.get('checked_at') == '2026-12-31'
                                     for source in result['pricingCalculation']['sources']))
 
+    def test_muse_ember_11_and_gpt_62_sol_price_tiers_cache_and_aliases(self):
+        script = r'''
+global.window = global;
+require('./config_prices.js');
+require('./web/pricing.js');
+const cases = [
+  ['openrouter', 'meta/muse-ember-1.1', 'standard', .4064],
+  ['openrouter', 'muse-ember-1.1', 'flex', .4064],
+  ['openrouter', 'museember11', 'flex', .4064],
+  ['codex', 'gpt-6.2-sol', 'standard', 11.62],
+  ['openai', 'gpt-6.2-sol', 'batch', 5.81],
+];
+process.stdout.write(JSON.stringify(cases.map(([provider, model, serviceTier, expected]) => ({
+  model, serviceTier, expected, estimate: DHAIBenchPricing.estimateRunCost(
+    MODEL_PRICING_CATALOG, {provider, model, serviceTier,
+      inputTokensTotal: 1000000, cachedInputTokensTotal: 200000,
+      outputTokensTotal: 1000000})}))));
+'''
+        completed = subprocess.run(['node', '-e', script], cwd=ROOT,
+                                   capture_output=True, text=True, check=True)
+        for row in json.loads(completed.stdout):
+            with self.subTest(model=row['model'], tier=row['serviceTier']):
+                self.assertEqual(row['estimate']['status'], 'priced')
+                self.assertAlmostEqual(row['estimate']['estimatedCostUsd'], row['expected'])
+
     def test_kimi_k31_reference_prices_cached_input_and_resolves_aliases(self):
         script = r'''
 global.window = global;
