@@ -503,6 +503,12 @@ label.filter-choice > .filter-choice-name { flex: 1; }
 .score-level-1 .score-name { padding-left: 18px; }
 .score-level-1 .score-name-text { padding-left: 18px; }
 .score-level-2 .score-name { padding-left: 54px; }
+/* Task ranks inside an opened model start below the name they belong to. The
+   rank runs past its narrow column, and the names move over to make room. */
+.model-leaderboard-table:has(.model-leaderboard-row) :is(.score-level-1, .score-level-2) .model-column-rank { padding-left: 0; text-indent: 62px; white-space: nowrap; }
+.model-leaderboard-table:has(.model-leaderboard-row) .score-level-2 .model-column-rank { text-indent: 112px; }
+.model-leaderboard-table:has(.model-leaderboard-row) .score-level-1 .score-name { padding-left: 50px; }
+.model-leaderboard-table:has(.model-leaderboard-row) .score-level-2 .score-name { padding-left: 100px; }
 .score-name-text, .model-result-toggle > span, .score-name-sub {
   min-width: 0;
   overflow: hidden;
@@ -647,6 +653,7 @@ label.filter-choice > .filter-choice-name { flex: 1; }
   font-size: 12px;
   pointer-events: none;
 }
+.time-series-point-label.is-pareto { text-decoration: underline; text-underline-offset: 3px; }
 .time-series-label-connector { stroke: var(--muted); opacity: 0.7; pointer-events: none; }
 .scatter-pareto-line { fill: none; stroke: var(--muted); stroke-width: 1.5; stroke-dasharray: 2 4; pointer-events: none; }
 .time-series-selection-overlay { fill: transparent; cursor: crosshair; touch-action: pan-y; }
@@ -907,7 +914,8 @@ label.filter-choice > .filter-choice-name { flex: 1; }
 .run-detail-group-body > pre { max-height: 320px; margin: 0; overflow: auto; font-size: 12px; }
 
 @container dock (max-width: 480px) { .details-grid:not(.run-detail-overview) { grid-template-columns: minmax(0, 1fr); } }
-.run-dock { container: dock / inline-size; }
+/* As tall as the table, so that the sticky details follow the scrolling. */
+.run-dock { container: dock / inline-size; align-self: stretch; }
 .run-dock:empty { display: none; }
 
 /* Narrower headers keep only the icons of the actions. */
@@ -1006,10 +1014,14 @@ label.filter-choice > .filter-choice-name { flex: 1; }
   .model-leaderboard-table:has(th.model-column-adjusted) .score-level-0 .model-column-track { grid-column: 2 / 4; }
   .model-leaderboard-table:has(th.model-column-adjusted) .score-level-0 .model-column-observed { grid-row: 2; font-size: 12px; }
   .score-track { margin: 0 4px; }
-  .model-leaderboard-table .score-level-1, .model-leaderboard-table .score-level-2 { display: flex; min-height: 34px; }
+  .model-leaderboard-table .score-level-1, .model-leaderboard-table .score-level-2 { display: flex; min-height: 34px; padding-left: 26px; }
   .score-level-1 .model-column-model, .score-level-2 .model-column-model { flex: 1; min-width: 0; }
   .score-level-1 .model-column-track, .score-level-1 td:empty, .score-level-2 .model-column-track, .score-level-2 td:empty { display: none; }
-  .model-leaderboard-table :is(.score-level-1, .score-level-2) .model-column-rank { display: block; flex: 0 0 26px; }
+  .score-level-1 .model-column-rank, .score-level-2 .model-column-rank { display: none; }
+  .model-leaderboard-table:has(.model-leaderboard-row) :is(.score-level-1, .score-level-2) .model-column-rank { display: block; flex: 0 0 26px; text-indent: 0; }
+  .model-leaderboard-table:has(.model-leaderboard-row) .score-level-1 { padding-left: 54px; }
+  .model-leaderboard-table:has(.model-leaderboard-row) .score-level-2 { padding-left: 86px; }
+  .model-leaderboard-table:has(.model-leaderboard-row) .score-level-2 .score-name { padding-left: 0 !important; }
   .score-level-1 .model-column-observed, .score-level-1 .model-column-adjusted { order: 1; }
   .is-estimated .model-column-adjusted { order: 2 !important; }
   .score-name { padding: 0 !important; }

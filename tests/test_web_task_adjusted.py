@@ -377,6 +377,7 @@ class TaskAdjustedBrowserTests(unittest.TestCase):
                 point_labels = page.locator(".time-series-point-label")
                 view_option("Labels").uncheck()
                 self.assertEqual(sorted(point_labels.all_text_contents()), ["complete", "partial"])
+                self.assertEqual(page.locator(".time-series-point-label.is-pareto").count(), 2)
                 view_option("Labels").check()
                 crowded = page.evaluate("""() => {
                     const point = { x: 200, y: 200, half: 40, width: 400, bottom: 400 };
@@ -591,6 +592,17 @@ class TaskAdjustedBrowserTests(unittest.TestCase):
                 partial_run = compact.locator(".score-level-0").filter(has=page.locator(".model-detail-run", has_text=re.compile("^partial$"))).first
                 self.assertEqual(partial_run.locator(".model-column-coverage").inner_text(), "4")
                 self.assertEqual(compact.get_by_text("TOP", exact=True).count(), 0)
+                # Run details stay in view when a run further down the page is opened.
+                page.set_viewport_size({"width": 1440, "height": 400})
+                last_run = compact.locator(".clickable-row").last
+                last_run.scroll_into_view_if_needed()
+                last_run.locator(".model-column-track").click()
+                self.assertGreater(page.evaluate("scrollY"), 100)
+                card = page.locator("#runDock .modal-card").bounding_box()
+                self.assertGreaterEqual(card["y"], 0)
+                self.assertLess(card["y"], 200)
+                page.locator("#runModalClose").click()
+                page.set_viewport_size({"width": 1440, "height": 960})
                 view_option("Best run per task").check()
                 self.assertEqual(compact.locator(".score-level-0").count(), len(TASKS))
                 view_option("Best run per task").uncheck()

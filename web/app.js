@@ -3872,6 +3872,8 @@ function setupResponsiveShell() {
     window.addEventListener("resize", handleViewportChange);
   }
   window.addEventListener("resize", keepActiveLeaderboardTabVisible);
+  window.addEventListener("resize", fitDockedRunModal);
+  window.addEventListener("scroll", fitDockedRunModal, { passive: true });
 
   document.addEventListener("keydown", (event) => {
     if (event.key !== "Escape" || event.defaultPrevented) {
@@ -6842,7 +6844,7 @@ function drawScatterPlot(container, entries, view, scale, layout, index) {
     const box = placeScatterLabel({ x, y, half: label.length * 3.3 + 3, width, bottom, occupied, required: Boolean(entry.pareto) });
     if (box) {
       occupied.push(box);
-      const nodes = [text(label, { x: (box.left + box.right) / 2, y: box.top + 11.5, "text-anchor": "middle", class: "time-series-point-label" })];
+      const nodes = [text(label, { x: (box.left + box.right) / 2, y: box.top + 11.5, "text-anchor": "middle", class: `time-series-point-label${entry.pareto ? " is-pareto" : ""}` })];
       const endX = Math.max(box.left, Math.min(x, box.right));
       const endY = Math.max(box.top, Math.min(y, box.bottom));
       const distance = Math.hypot(endX - x, endY - y);
@@ -9614,6 +9616,7 @@ function openRunModal(run, options = {}) {
   } else {
     fillRunDetailsContent(run.fullDetails || run);
   }
+  fitDockedRunModal();
   if (options.syncUrl !== false) {
     updateUrlFromState();
   }
@@ -9648,6 +9651,16 @@ function dockRunModal(docked) {
     els.runModal.setAttribute("aria-modal", "true");
     document.body.append(els.runModal);
   }
+  fitDockedRunModal();
+}
+
+// The docked details stay in view while the page scrolls. Where a long table
+// ends, they get shorter so that their top is not pushed off the screen.
+function fitDockedRunModal() {
+  const card = els.runModal.querySelector(".modal-card");
+  const table = els.leaderboardChart.getBoundingClientRect();
+  const atTableEnd = isRunDocked() && table.height > window.innerHeight && table.bottom < window.innerHeight - 12;
+  card.style.maxHeight = atTableEnd ? `${Math.max(200, table.bottom - 12)}px` : "";
 }
 
 function closeRunModal() {

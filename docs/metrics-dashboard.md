@@ -355,7 +355,8 @@ task-adjusted score, the tick the observed mean and the band the 95% interval.
 - Expand a model to see its tasks, and a task to see its runs. Hollow dots mark
   estimated scores for tasks the model has not run, and `Estimate` has a hover
   explanation. Click a run, or a task with a single run, to open its details. They
-  appear beside the table on wide windows and in a dialog on narrower ones.
+  appear beside the table on wide windows, where they stay in view while you scroll,
+  and in a dialog on narrower ones.
 - The `#` column of an expanded model shows its rank within each task: the place of
   the run among all completed runs for that task. With several runs, the task row
   shows the best rank and each run its own. With `No group`, the same rank is in the
@@ -431,7 +432,7 @@ Points stand for `Models` (default), `Tasks` or `Single runs`. Options below the
 - `Markers` tells models and tasks apart by colour and shape. For models, the colour is the producer and the shape the model. Seven producers have their own colour and the others share grey. For single runs, the colour is the task and the shape the model. Switched off, all points look alike
 - `Split by task` draws one small plot per task, all on the same scale
 - `Intervals` shows the regression's 95% prediction ranges and approximate confidence intervals for measured scores
-- `Labels` writes names beside the points where there is room. Points on the Pareto line are always labelled, also with `Labels` off, and a thin line connects a label that had to move away from its point
+- `Labels` writes names beside the points where there is room. Points on the Pareto line are always labelled and underlined, also with `Labels` off, and a thin line connects a label that had to move away from its point
 - `Task-adjusted` switches model points between the leaderboard's adjusted comparison and observed means
 
 With task adjustment, filled markers show ranked models at their adjusted scores
